@@ -519,6 +519,7 @@ export function rebaseTakes(
       plugins?.validate("take", take.id, take.extensions);
     },
     "take",
+    (namespace) => plugins?.fields(namespace),
   );
 }
 

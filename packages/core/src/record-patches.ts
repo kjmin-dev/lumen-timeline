@@ -1,9 +1,13 @@
 import { jsonEqual } from "./entity-data.ts";
+import { mergeExtensions } from "./text.ts";
+import type { DeclaredFields } from "./text.ts";
+import type { JsonObject } from "./types.ts";
 import { requireEdit } from "./validation.ts";
 
 /** A record keyed by a stable ID, such as a marker or a take. */
 export interface Entity {
   readonly id: string;
+  readonly extensions?: JsonObject | undefined;
   readonly [field: string]: unknown;
 }
 
@@ -55,13 +59,15 @@ function conflict(id: string, reason: string): never {
 /**
  * Maps recorded patches onto the current records by ID. An addition needs a
  * free ID. A removal needs the whole recorded record. An update keeps fields
- * changed since and owns only its own. `validate` checks each resulting record.
+ * changed since and owns only its own, with extensions owned by namespace and
+ * by the fields plugins declare. `validate` checks each resulting record.
  */
 export function rebaseRecords<T extends Entity>(
   patches: readonly RecordPatch<T>[],
   current: RecordLookup<T>,
   validate: (record: T) => void,
   noun: string,
+  declared: DeclaredFields = () => undefined,
 ): readonly RecordPatch<T>[] {
   let changed = false;
   const result = patches.map((patch) => {
@@ -90,6 +96,18 @@ export function rebaseRecords<T extends Entity>(
     ];
     for (const key of keys) {
       if (jsonEqual(before[key], after[key])) continue;
+      if (key === "extensions" && !jsonEqual(found[key], before[key])) {
+        const extensions = mergeExtensions(
+          patch.id,
+          found.extensions,
+          before.extensions,
+          after.extensions,
+          declared,
+        );
+        if (extensions === undefined) Reflect.deleteProperty(merged, key);
+        else Reflect.set(merged, key, extensions);
+        continue;
+      }
       if (!jsonEqual(found[key], before[key])) conflict(patch.id, "History field changed: " + key);
       if (Object.hasOwn(after, key)) Reflect.set(merged, key, after[key]);
       else Reflect.deleteProperty(merged, key);

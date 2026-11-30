@@ -20,6 +20,7 @@ import { migrate, openMigrated } from "./migrate.ts";
 import { createPluginRegistry } from "./plugins.ts";
 import type { PluginRegistry } from "./plugins.ts";
 import { parseReplay, replayOf } from "./replay.ts";
+import { mergeText, parseTextEdits } from "./text.ts";
 import type { Records } from "./replay.ts";
 import { reportListenerError } from "./host.ts";
 import { idAllocator } from "./ids.ts";
@@ -70,6 +71,7 @@ import type {
   GateDecision,
   GatedTransaction,
   ExpectClipCommand,
+  EditTextCommand,
   ExpectDataCommand,
   HistoryState,
   JsonObject,
@@ -133,6 +135,7 @@ export interface Commands {
   expectClip(args: Arguments<ExpectClipCommand>): ExpectClipCommand;
   expectData(args: Arguments<ExpectDataCommand>): ExpectDataCommand;
   replay(args: Arguments<ReplayCommand>): ReplayCommand;
+  editText(args: Arguments<EditTextCommand>): EditTextCommand;
 }
 
 export const commands: Readonly<Commands> = Object.freeze({
@@ -162,6 +165,7 @@ export const commands: Readonly<Commands> = Object.freeze({
   expectClip: (args) => ({ ...args, type: "expect-clip" }),
   expectData: (args) => ({ ...args, type: "expect-data" }),
   replay: (args) => ({ ...args, type: "replay" }),
+  editText: (args) => ({ ...args, type: "edit-text" }),
 } satisfies Commands);
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -462,6 +466,81 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
     )
       return Object.freeze({ ...command, newId: ids.next(takeTaken) });
     return command;
+  }
+
+  // The update an edit-text command makes, and the command as it applies: its
+  // base is the field's text now and its edits are moved onto that text.
+  function textEdit(
+    command: EditTextCommand,
+    clips: ClipDraft,
+    markers: MarkerDraft,
+    tracks: TrackDraft,
+  ): {
+    recorded: EditTextCommand;
+    update: UpdateClipCommand | UpdateTrackCommand | UpdateMarkerCommand;
+  } {
+    const { target, id, namespace, field, base } = command;
+    requireEdit(
+      (target === "clip" || target === "track" || target === "marker") &&
+        validId(id) &&
+        validId(namespace) &&
+        validId(field) &&
+        typeof base === "string",
+      "invalid-text-edit",
+      id,
+      "Expected a clip, track or marker ID, a namespace, a field and the base text",
+    );
+    const record =
+      target === "clip" ? clips.get(id) : target === "track" ? tracks.get(id) : markers.get(id);
+    requireEdit(
+      record,
+      target === "clip" ? "missing-clip" : target === "track" ? "missing-track" : "missing-marker",
+      id,
+      "The text's " + target + " does not exist",
+    );
+    const declared = registry.fields(namespace)?.get(field);
+    requireEdit(
+      declared === undefined || declared === "text",
+      "invalid-text-edit",
+      id,
+      namespace + "." + field + " is not a text field",
+    );
+    const payload = record.extensions?.[namespace];
+    requireEdit(
+      payload === undefined || isRecord(payload),
+      "invalid-text-edit",
+      id,
+      "Text lives in an object payload: " + namespace,
+    );
+    const value = payload?.[field];
+    requireEdit(
+      value === undefined || typeof value === "string",
+      "invalid-text-edit",
+      id,
+      namespace + "." + field + " does not hold text",
+    );
+    const current = value ?? "";
+    const merged = mergeText(base, parseTextEdits(base, command.edits, id), current);
+    const recorded: EditTextCommand = Object.freeze({
+      type: "edit-text",
+      target,
+      id,
+      namespace,
+      field,
+      base: current,
+      edits: merged.edits,
+    });
+    const extensions = Object.freeze({
+      ...record.extensions,
+      [namespace]: Object.freeze({ ...payload, [field]: merged.text }),
+    });
+    const update: UpdateClipCommand | UpdateTrackCommand | UpdateMarkerCommand =
+      target === "clip"
+        ? { type: "update-clip", clipId: id, extensions }
+        : target === "track"
+          ? { type: "update-track", trackId: id, extensions }
+          : { type: "update-marker", markerId: id, extensions };
+    return { recorded, update };
   }
 
   // A split is recorded by content position, so a replay after a concurrent
@@ -1044,8 +1123,17 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
       minimum: rules.minimum,
     });
     for (const dispatched of list) {
-      const command = withIds(dispatched, clips, markers, takes, tracks);
-      if (command) resolved.push(command);
+      const given = withIds(dispatched, clips, markers, takes, tracks);
+      let command: Exclude<EditCommand, EditTextCommand> | null;
+      if (given?.type === "edit-text") {
+        // Staged as the update it amounts to, and recorded as applied.
+        const text = textEdit(given, clips, markers, tracks);
+        resolved.push(text.recorded);
+        command = text.update;
+      } else {
+        if (given) resolved.push(given);
+        command = given;
+      }
       if (command?.type === "set-data" || command?.type === "remove-data") fields.stage(command);
       else if (
         command?.type === "add-marker" ||
@@ -1126,10 +1214,16 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
         ? applyTracks(snapshot.tracks, trackPatches, forward.trackOrder)
         : snapshot.tracks;
     const nextRules = trackPatches.length ? rulesFor(nextTracks) : rules;
-    const clips = rebase(forward.clips, snapshot.clips, byId, (clip) => {
-      validateClip(clip, nextRules);
-      registry.validate("clip", clip.id, clip.extensions);
-    });
+    const clips = rebase(
+      forward.clips,
+      snapshot.clips,
+      byId,
+      (clip) => {
+        validateClip(clip, nextRules);
+        registry.validate("clip", clip.id, clip.extensions);
+      },
+      (namespace) => registry.fields(namespace),
+    );
     const markers = rebaseMarkers(forward.markers, snapshot.markers, nextRules, registry);
     const delta = referenceDelta(clips);
     const takes = rebaseTakes(

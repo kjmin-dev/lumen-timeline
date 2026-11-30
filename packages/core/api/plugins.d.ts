@@ -3,6 +3,8 @@ import type { Clip, JsonObject, Tick, TimelinePlugin, ValidateExtensionContext }
 export declare function definePlugin(plugin: TimelinePlugin): TimelinePlugin;
 export interface PluginRegistry {
     readonly hasPlugins: boolean;
+    /** The fields the plugin that reads a namespace declares, by key. */
+    fields(namespace: string): ReadonlyMap<string, "text" | "value"> | undefined;
     validate(target: ValidateExtensionContext["target"], id: string, extensions: JsonObject | undefined): void;
     split(clip: Clip, left: Clip, right: Clip, at: Tick): {
         readonly left: JsonObject | undefined;

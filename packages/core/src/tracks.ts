@@ -471,6 +471,7 @@ export function rebaseTracks(
     (id) => byId.get(id),
     (track) => checkTrackFields(track, plugins),
     "track",
+    (namespace) => plugins?.fields(namespace),
   );
   // Preserve `follows` from the original patches when rebaseRecords rebuilt an entry.
   if (rebased === patches) return patches;

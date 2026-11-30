@@ -1,4 +1,4 @@
-import type { AddClipCommand, AddMarkerCommand, AddTakeCommand, AddTrackCommand, Editor, EditorOptions, ExpectClipCommand, ExpectDataCommand, MoveMarkerCommand, MoveCommand, PruneTakesCommand, RemoveClipCommand, RemoveDataCommand, RemoveMarkerCommand, RemoveTakeCommand, RetimeCommand, RemoveTrackCommand, ReorderTakesCommand, ReorderTracksCommand, ReplayCommand, SelectTakeCommand, SetDataCommand, SplitCommand, TrimCommand, UpdateClipCommand, UpdateMarkerCommand, UpdateTakeCommand, UpdateTrackCommand } from "./types.ts";
+import type { AddClipCommand, AddMarkerCommand, AddTakeCommand, AddTrackCommand, Editor, EditorOptions, ExpectClipCommand, EditTextCommand, ExpectDataCommand, MoveMarkerCommand, MoveCommand, PruneTakesCommand, RemoveClipCommand, RemoveDataCommand, RemoveMarkerCommand, RemoveTakeCommand, RetimeCommand, RemoveTrackCommand, ReorderTakesCommand, ReorderTracksCommand, ReplayCommand, SelectTakeCommand, SetDataCommand, SplitCommand, TrimCommand, UpdateClipCommand, UpdateMarkerCommand, UpdateTakeCommand, UpdateTrackCommand } from "./types.ts";
 type Arguments<C> = C extends unknown ? Omit<C, "type"> : never;
 export interface Commands {
     addClip(args: Arguments<AddClipCommand>): AddClipCommand;
@@ -27,6 +27,7 @@ export interface Commands {
     expectClip(args: Arguments<ExpectClipCommand>): ExpectClipCommand;
     expectData(args: Arguments<ExpectDataCommand>): ExpectDataCommand;
     replay(args: Arguments<ReplayCommand>): ReplayCommand;
+    editText(args: Arguments<EditTextCommand>): EditTextCommand;
 }
 export declare const commands: Readonly<Commands>;
 export declare function createEditor({ project, history: limits, actor, plugins }: EditorOptions): Editor;

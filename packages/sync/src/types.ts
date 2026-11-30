@@ -5,6 +5,7 @@ import type {
   JsonObject,
   Project,
   ProjectSnapshot,
+  TimelinePlugin,
 } from "@lumen-timeline/core";
 
 /** Each actor's last processed sequence number. */
@@ -132,6 +133,11 @@ export interface SequencerOptions {
   readonly retain?: number | undefined;
   /** Issues an actor for a new session. Defaults to random. */
   readonly newActor?: (() => string) | undefined;
+  /**
+   * The plugins every editor of the project registers. The sequencer validates
+   * payloads with them and merges their text fields when it replays an undo.
+   */
+  readonly plugins?: readonly TimelinePlugin[] | undefined;
 }
 
 export interface Sequencer {
@@ -181,6 +187,8 @@ export interface SessionOptions {
   readonly retain?: number | undefined;
   readonly history?: HistoryLimits | undefined;
   readonly clock?: SyncClock | undefined;
+  /** The plugins the session's editors register, the same as the sequencer's. */
+  readonly plugins?: readonly TimelinePlugin[] | undefined;
 }
 
 export type SessionStatus = "connecting" | "connected" | "disconnected";

@@ -6,4 +6,4 @@ import type { SessionOptions, SyncSession } from "./types.ts";
  * another participant's entry, it replaces the visible document with the
  * confirmed one and replays what is pending on top.
  */
-export declare function connectSession({ id, transport: first, policy, deadline, retry, poll, retain, history, clock, }: SessionOptions): SyncSession;
+export declare function connectSession({ id, transport: first, policy, deadline, retry, poll, retain, history, clock, plugins, }: SessionOptions): SyncSession;
