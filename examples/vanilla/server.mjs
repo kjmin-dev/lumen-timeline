@@ -14,6 +14,7 @@ export async function serve(port = 0) {
     ".css": "text/css",
     ".webm": "video/webm",
     ".ogg": "audio/ogg",
+    ".mp4": "video/mp4",
   };
   const tokens = createTokens();
   // The three-hour session's media: ten-second segments and waveform

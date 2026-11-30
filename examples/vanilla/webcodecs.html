@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WebCodecs reader · Lumen Timeline</title>
+    <script type="importmap">
+      {
+        "imports": {
+          "@lumen-timeline/media": "/packages/media/dist/index.js",
+          "@lumen-timeline/media/internal": "/packages/media/dist/internal.js",
+          "@lumen-timeline/core": "/packages/core/dist/index.js",
+          "@lumen-timeline/core/internal": "/packages/core/dist/internal.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <p>
+      Reads the tone fixtures by byte range through the WebCodecs reader. Run by
+      <code>verify-webcodecs.mjs</code>.
+    </p>
+    <script type="module" src="./webcodecs.mjs"></script>
+  </body>
+</html>

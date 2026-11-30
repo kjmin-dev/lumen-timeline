@@ -20,3 +20,6 @@ export { createTileBuilder, defaultWasmFrom } from "./peak-builder.ts";
 export type { BuiltBatch, TileBuilder, TileBuilderOptions } from "./peak-builder.ts";
 export { isFromPeakWorker, isToPeakWorker } from "./peak-messages.ts";
 export type { BuildTiles, BuiltTiles, ConfigureWorker, FailedTiles } from "./peak-messages.ts";
+export { packetAt, parseMovie, readMovie } from "./movie-index.ts";
+export type { Mp4AudioTrack } from "./movie-index.ts";
+export { byteRanges } from "./webcodecs-reader.ts";
