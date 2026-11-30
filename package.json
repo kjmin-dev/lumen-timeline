@@ -54,6 +54,7 @@
     "verify:peaks": "node examples/vanilla/verify-peaks.mjs",
     "verify:long": "node examples/vanilla/verify-long.mjs",
     "verify:scale": "node examples/vanilla/verify-scale.mjs",
+    "verify:lod": "node examples/vanilla/verify-lod.mjs",
     "verify:renderers": "node examples/vanilla/verify-renderers.mjs",
     "verify:mounts": "node examples/vanilla/verify-mounts.mjs",
     "verify:reusability": "node examples/vanilla/verify-reusability.mjs",

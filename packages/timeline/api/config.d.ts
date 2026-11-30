@@ -14,6 +14,7 @@ export declare function sameUiLabels(a: ResolvedUiLabels, b: ResolvedUiLabels): 
 export interface ResolvedLayout {
     readonly laneHeight: number;
     readonly rowInset: number;
+    readonly aggregateBelow: number;
 }
 export declare function resolveLayout(layout?: TimelineLayoutOptions): ResolvedLayout;
 export declare function sameLayout(a: ResolvedLayout, b: ResolvedLayout): boolean;

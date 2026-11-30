@@ -7,6 +7,7 @@ import {
   rowInset as defaultRowInset,
 } from "./geometry.ts";
 import type { Box, Packed, Viewport } from "./geometry.ts";
+import { coverageLevels } from "./lod.ts";
 import { placeWaveform } from "./waveforms.ts";
 import type { WaveformSource } from "./waveforms.ts";
 import type { ClipStyleFn, WaveformRequest } from "./types.ts";
@@ -243,6 +244,18 @@ export interface RowLayout {
   readonly takeLanes?: TakeLanes | undefined;
   /** Collects the take lanes' rectangles. */
   readonly takeBoxes?: TakeBox[] | undefined;
+  /**
+   * Lanes drawn as coverage instead of clip by clip, far zoomed out. Each run
+   * shades columns `x` to `x + width` at `level` of `coverageLevels`.
+   */
+  readonly coverage?: readonly LaneCoverage[] | undefined;
+}
+
+/** A lane drawn as the share of each column its clips cover. */
+export interface LaneCoverage {
+  readonly lane: number;
+  /** Runs as `x, width, level` triples, in CSS pixels from the viewport's left edge. */
+  readonly runs: readonly number[];
 }
 
 /** Where a label starts after its clip's left edge. */
@@ -394,6 +407,21 @@ export function layoutRow(
       ? (theme.locked ?? entry)
       : entry;
   if (!rowColors) return;
+
+  // Coverage first, so the clips drawn on their own lie over it. It takes the
+  // track's colors: a column stands for many clips, not one clip's style.
+  if (layout.coverage) {
+    const alpha = rowColors.fill >>> 24;
+    const rgb = rowColors.fill & 0xffffff;
+    for (const { lane, runs } of layout.coverage) {
+      const y = top + inset + laneH * lane;
+      for (let i = 0; i + 2 < runs.length; i += 3) {
+        const level = runs[i + 2] ?? 0;
+        const shade = (rgb | (Math.round((alpha * level) / coverageLevels) << 24)) >>> 0;
+        quads.rect(runs[i] ?? 0, y, runs[i + 1] ?? 0, laneH - 3, shade);
+      }
+    }
+  }
 
   for (const clip of clips) {
     // pack() assigned a lane to every clip on this track.
