@@ -1,6 +1,6 @@
 # Draw a far zoomed-out timeline at any clip count
 
-**Status.** Delivered in one pull request, from a396ddb, after #68. A follow-up of [long media](long-media.md#follow-ups). [Scale](../vanilla-timeline.md#scale) · [Rendering](../vanilla-timeline.md#rendering)
+**Status.** Delivered in [#70](https://github.com/kjmin-dev/lumen-timeline/pull/70), from a396ddb, after #68. A follow-up of [long media](long-media.md#follow-ups). [Scale](../vanilla-timeline.md#scale) · [Rendering](../vanilla-timeline.md#rendering)
 
 **User outcome.** A session with hundreds of thousands of clips zooms out to its whole length as smoothly as the 20,000-clip benchmark. Where clips are too narrow to see one by one, each lane shows how much of every pixel column its clips cover, so cuts, gaps and dense passages still read at a glance. Clips wide enough to see, the selected clip and the clip showing its take lanes stay real clips that a pointer can pick, drag and trim. Zooming back in shows exactly the clips again.
 
