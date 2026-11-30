@@ -1,4 +1,5 @@
 import type { Editor, PlanIssue, StreamCatalog } from "@lumen-timeline/core";
+import { ClockRateEstimator } from "./clock-rate.ts";
 import { VoiceScheduler } from "./voice-scheduler.ts";
 import type { Anchor, Voice } from "./voice-scheduler.ts";
 import type { AudioContextLike, AudioNodeLike, MediaCache, MediaErrorHandler, ResolveBuffer, StretchAudio, SeekResult, VideoElementLike } from "./types.ts";
@@ -25,6 +26,8 @@ export declare class VideoTransport {
     readonly scheduler: VoiceScheduler;
     readonly onFrame: (seconds: number) => void;
     readonly useVideoFrameCallback: boolean;
+    /** How fast the audio device runs against the video, from the frames presented. */
+    readonly clock: ClockRateEstimator;
     phaseResets: number;
     /** The largest gap between booked audio and the video clock at the last frame, in seconds. */
     phaseError: number;

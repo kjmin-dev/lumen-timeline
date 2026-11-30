@@ -16,6 +16,7 @@ import type {
   VideoFrameMetadataLike,
 } from "@lumen-timeline/media";
 import type { TestContext } from "node:test";
+import { ClockRateEstimator } from "@lumen-timeline/media/internal";
 import { FakeContext, FakeSource, FakeVideo, sink } from "./fakes.ts";
 
 const rate = 48000;
@@ -103,12 +104,34 @@ class PlayingVideo extends EventTarget implements VideoElementLike {
   }
 }
 
+interface Drift {
+  readonly media?: MediaCache;
+  readonly whole?: boolean;
+  /** Parts per million the audio device runs fast; negative for slow. */
+  readonly ppm?: number;
+  /** The largest error, in seconds, of a frame's presentation timestamp, uniform. */
+  readonly jitter?: number;
+  readonly fps?: number;
+  readonly seconds?: number;
+  /** Book at nominal rate from the latest frame, as before the clock was estimated. */
+  readonly nominal?: boolean;
+}
+
 /**
- * Plays three hours against a video clock while the audio device runs 100 ppm
- * fast, one frame every half second, and reports what the transport saw.
+ * Plays a session against a video clock while the audio device runs `ppm`
+ * fast, presenting frames whose timestamps err by up to `jitter`, and reports
+ * what the transport saw and where the stem's segments end against the true
+ * clock.
  */
-function playDrifting(t: TestContext, options: { media?: MediaCache; whole?: boolean }) {
+function playDrifting(t: TestContext, options: Drift) {
+  const { ppm = 100, jitter = 0, fps = 2, seconds = hours * 3600 } = options;
   t.mock.timers.enable({ apis: ["setInterval"] });
+  if (options.nominal)
+    t.mock.method(
+      ClockRateEstimator.prototype,
+      "observe",
+      (_media: number, audio: number) => audio,
+    );
   const editor = longProject();
   const context = new FakeContext(rate);
   const video = new PlayingVideo();
@@ -126,40 +149,72 @@ function playDrifting(t: TestContext, options: { media?: MediaCache; whole?: boo
     transport.dispose();
     editor.dispose();
   });
+  // A fixed sequence, so every run sees the same timestamps.
+  let seed = 7;
+  const noise = (): number => {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    return (seed / 2 ** 32) * 2 - 1;
+  };
+  const truth = (media: number): number => 1 + media * (1 + ppm * 1e-6);
   let worstPhase = 0;
   let mostSegments = 0;
-  for (let step = 0; step <= hours * 3600 * 2; step++) {
-    const media = step / 2;
-    const audio = 1 + media * (1 + 100e-6);
-    context.currentTime = audio;
-    context.outputTime = audio;
+  for (let step = 0; step <= seconds * fps; step++) {
+    const media = step / fps;
+    context.currentTime = truth(media);
+    context.outputTime = truth(media) + jitter * noise();
     video.present(media);
-    t.mock.timers.tick(25);
+    t.mock.timers.tick(1000 / fps);
     worstPhase = Math.max(worstPhase, transport.playback().phaseError);
     mostSegments = Math.max(mostSegments, transport.diagnostics("stem").segments);
   }
-  return { transport, context, playback: transport.playback(), worstPhase, mostSegments };
+  // Each stem segment ends on a ten-second chunk edge. The gap between its
+  // end sample and the true audio time of that edge is the booked error.
+  const stem = context.nodes.filter(
+    (node: FakeSource) => node.buffer !== null && requests.get(node.buffer)?.assetId === "stem",
+  );
+  const edges = stem
+    .map((node, i) => ({ edge: (i + 1) * 10, error: (node.stops[0] ?? NaN) - truth((i + 1) * 10) }))
+    .filter(({ edge }) => edge < seconds);
+  const worst = (from: number): number =>
+    Math.max(...edges.filter(({ edge }) => edge >= from).map(({ error }) => Math.abs(error)));
+  const settled = edges.filter(({ edge }) => edge >= 60).map(({ error }) => error);
+  return {
+    transport,
+    context,
+    stem,
+    playback: transport.playback(),
+    worstPhase,
+    mostSegments,
+    /** The largest booked error at a chunk edge, and after the first minute. */
+    worstEdge: worst(0),
+    settledEdge: worst(60),
+    settledRms: Math.sqrt(settled.reduce((sum, e) => sum + e * e, 0) / settled.length),
+  };
 }
+
+const ms = (seconds: number): string => (seconds * 1000).toFixed(3) + " ms";
+/** One output sample at 48 kHz. */
+const sample = 1 / rate;
 
 test("a three-hour stem read in chunks follows a 100 ppm clock difference without a reset", (t) => {
   const media = createMediaCache({ reader: syncReader, budgetBytes: 64 * 1024 * 1024 });
   t.after(() => media.dispose());
-  const { context, playback, worstPhase, mostSegments } = playDrifting(t, { media });
+  const { stem, playback, worstPhase, mostSegments, settledEdge } = playDrifting(t, { media });
   // Each ten-second segment starts on the previous one's end sample, and its
   // far edge follows the clock, so the phase never drifts far enough to reset.
-  // A segment is booked about twelve seconds before its far edge plays, so
-  // the error stays within 12 s × 100 ppm.
+  // Until the observed frames span ten seconds the clocks are assumed to agree,
+  // and a segment booked twelve seconds before its far edge errs by at most
+  // 12 s × 100 ppm. After that, its far edge lands on the estimated clock.
   assert.equal(playback.phaseResets, 0);
   assert.ok(worstPhase < 0.0013, "worst phase error " + worstPhase);
+  assert.ok(settledEdge <= sample, "settled edge error " + ms(settledEdge));
+  assert.ok(Math.abs(playback.clockRate - 1.0001) < 1e-9, "clock rate " + playback.clockRate);
   assert.ok(playback.seams >= hours * 360 - 2, "seams " + playback.seams);
   assert.ok(playback.corrections > 0);
   assert.equal(playback.underruns, 0);
   assert.equal(playback.lateStarts, 0);
   assert.ok(mostSegments <= 2, "segments " + mostSegments);
   // The stem's nodes tile the output without a gap or an overlap.
-  const stem = context.nodes.filter(
-    (node: FakeSource) => node.buffer !== null && requests.get(node.buffer)?.assetId === "stem",
-  );
   assert.equal(stem.length, hours * 360);
   for (let i = 1; i < stem.length; i++) {
     const previous = stem[i - 1];
@@ -174,12 +229,72 @@ test("a three-hour stem read in chunks follows a 100 ppm clock difference withou
   assert.ok(stats.evictions > 0);
 });
 
+/** Plays the same session booked at nominal rate and at the estimated one. */
+async function compareDrift(t: TestContext, options: Drift) {
+  const results: ReturnType<typeof playDrifting>[] = [];
+  for (const nominal of [true, false])
+    await t.test(nominal ? "nominal" : "estimated", (t) => {
+      const media = options.whole
+        ? undefined
+        : createMediaCache({ reader: syncReader, budgetBytes: 64 * 1024 * 1024 });
+      if (media) t.after(() => media.dispose());
+      results.push(playDrifting(t, { ...options, ...(media ? { media } : {}), nominal }));
+    });
+  const [nominal, estimated] = results;
+  assert.ok(nominal && estimated);
+  t.diagnostic(
+    `${options.ppm ?? 100} ppm, ±${ms(options.jitter ?? 0)} at ${options.fps ?? 2} fps: ` +
+      `edge error after the first minute ${ms(nominal.settledEdge)} nominal, ${ms(estimated.settledEdge)} estimated, ` +
+      `rms ${ms(nominal.settledRms)} / ${ms(estimated.settledRms)}; ` +
+      `worst ${ms(nominal.worstEdge)} / ${ms(estimated.worstEdge)}; ` +
+      `resets ${nominal.playback.phaseResets} / ${estimated.playback.phaseResets}; ` +
+      `clock rate ${estimated.playback.clockRate}`,
+  );
+  return { nominal, estimated };
+}
+
+test("estimating the clock difference leaves edges within a sample instead of 12 s × the difference", async (t) => {
+  for (const ppm of [100, -100, 30]) {
+    const { nominal, estimated } = await compareDrift(t, { ppm, seconds: 1200 });
+    assert.ok(nominal.settledEdge > Math.abs(ppm) * 1e-6 * 11, ms(nominal.settledEdge));
+    // Within the rounding of segment lengths to whole samples.
+    assert.ok(estimated.settledEdge <= 2 * sample, ms(estimated.settledEdge));
+    assert.equal(estimated.playback.phaseResets, 0);
+  }
+});
+
+test("with jittered frame timestamps the edges land within a fraction of the jitter", async (t) => {
+  for (const jitter of [0.001, 0.004]) {
+    const { nominal, estimated } = await compareDrift(t, {
+      ppm: 100,
+      jitter,
+      fps: 30,
+      seconds: 1200,
+    });
+    assert.ok(nominal.settledEdge > 0.0012, ms(nominal.settledEdge));
+    // A segment is booked from the trimmed mean of ten seconds of frames.
+    assert.ok(estimated.settledEdge < jitter / 4, ms(estimated.settledEdge));
+    assert.ok(estimated.settledRms < jitter / 10, ms(estimated.settledRms));
+    assert.equal(estimated.playback.phaseResets, 0);
+  }
+});
+
 test("one whole-stream node drifts until the video clock books it again", (t) => {
-  const { playback, worstPhase } = playDrifting(t, { whole: true });
+  const { playback, worstPhase } = playDrifting(t, { whole: true, nominal: true });
   // The baseline the chunked path removes: every few minutes the stem is cut
   // and booked again, which is audible.
   assert.ok(playback.phaseResets >= 30, "resets " + playback.phaseResets);
   assert.ok(worstPhase > 0.02);
+});
+
+test("a whole-stream node booked at the estimated rate stays locked after one reset", (t) => {
+  const { playback, worstPhase } = playDrifting(t, { whole: true });
+  // It was booked at play, before ten seconds of frames gave a rate, so it
+  // drifts until its one reset; booked again at the estimated rate, it plays
+  // the remaining hours in lock.
+  t.diagnostic(`resets ${playback.phaseResets}, worst phase error ${ms(worstPhase)}`);
+  assert.equal(playback.phaseResets, 1);
+  assert.ok(Math.abs(playback.clockRate - 1.0001) < 1e-9, "clock rate " + playback.clockRate);
 });
 
 interface Pending {

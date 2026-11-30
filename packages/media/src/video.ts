@@ -309,7 +309,8 @@ export function createVideoTransport({
       driver.setCatalog(next);
     },
     diagnostics: (id) => driver.scheduler.diagnostics(id),
-    playback: () => driver.scheduler.playback(driver.phaseResets, driver.phaseError),
+    playback: () =>
+      driver.scheduler.playback(driver.phaseResets, driver.phaseError, driver.clock.rate),
     dispose() {
       if (events.signal.aborted) return;
       request++;
