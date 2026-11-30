@@ -1,6 +1,6 @@
 # Text that several people type into
 
-**Status.** Delivered in one pull request. [Sync guide](../sync.md#text-typed-by-several-people) · [Plugins](../plugins-and-persistence.md#write-a-plugin)
+**Status.** Delivered in [#71](https://github.com/kjmin-dev/lumen-timeline/pull/71). [Sync guide](../sync.md#text-typed-by-several-people) · [Plugins](../plugins-and-persistence.md#write-a-plugin)
 
 **User outcome.** Two people type into the same script line at once, in two editors of a shared session: one fixes the start while the other finishes the end, or both type at the same point. Both keep every keystroke, both end on the same line, and each one's undo removes only their own typing. A Korean syllable, an accented letter or an emoji is never cut in two by the merge. A line typed by one person alone, a saved project and an editor without the sync package work as before. [Shared sessions](shared-sessions.md#outside-the-document)
 
@@ -30,7 +30,7 @@ A sequence CRDT gives every character an identity, which removes all guessing ab
 
 | PR  | Scope                                                                                                                                | Gate                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T1  | Field declarations, `edit-text`, `diffText`, `mergeText`, `mapTextPosition`, history by namespace and field, sync `plugins`, example | `packages/core/test/text.test.ts`: the difference is a smallest one by cluster and never splits one; 2,000 seeded merges with distinct characters equal a model of both edits by position; clusters stay whole; edits are refused for range, overlap, surrogates and declaration; undo and redo keep others' typing and other fields. `packages/sync/test/text.test.ts`: below. `verify:shared` in three engines. `npm run check`. |
+| #71 | Field declarations, `edit-text`, `diffText`, `mergeText`, `mapTextPosition`, history by namespace and field, sync `plugins`, example | `packages/core/test/text.test.ts`: the difference is a smallest one by cluster and never splits one; 2,000 seeded merges with distinct characters equal a model of both edits by position; clusters stay whole; edits are refused for range, overlap, surrogates and declaration; undo and redo keep others' typing and other fields. `packages/sync/test/text.test.ts`: below. `verify:shared` in three engines. `npm run check`. |
 
 ## Gates
 
