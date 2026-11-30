@@ -81,6 +81,23 @@ export interface TimelineLabels {
      * "{name} moved to position {position} of {count}".
      */
     readonly trackMoved?: string | undefined;
+    /**
+     * Announced after the view splits a clip. `{name}` and `{time}` are filled
+     * in. Defaults to "{name} split at {time}".
+     */
+    readonly clipSplit?: string | undefined;
+    /**
+     * Announced after a clip is moved, trimmed or retimed from the keyboard or
+     * the edit form. `{name}`, `{start}` and `{end}` are filled in. Defaults to
+     * "{name}, {start} to {end}".
+     */
+    readonly clipEdited?: string | undefined;
+    /** Announced after several clips move at once. `{count}` is filled in. Defaults to "{count} clips moved". */
+    readonly clipsMoved?: string | undefined;
+    /** Announced after an undo from the view. Defaults to "Undone". */
+    readonly undone?: string | undefined;
+    /** Announced after a redo from the view. Defaults to "Redone". */
+    readonly redone?: string | undefined;
     /** The toolbar's snapping switch. Defaults to "Snap". */
     readonly snap?: string | undefined;
     /** The selected clip's split button. Defaults to "Split". */

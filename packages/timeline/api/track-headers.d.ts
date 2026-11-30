@@ -53,6 +53,8 @@ export interface TrackHeaderOptions {
     readonly renderer: () => TrackHeaderRenderer | undefined;
     readonly scrollToTrack: (trackId: string) => void;
     readonly report: (result: EditResult) => void;
+    /** Speaks a result through the view's live region. */
+    readonly announce: (text: string) => void;
 }
 export interface TrackHeaders {
     /** Shows a header for each visible row and removes the others. */

@@ -41,6 +41,10 @@ export interface EditingOptions {
     readonly getView: () => Viewport;
     readonly setGhost: (clips: readonly Clip[]) => void;
     readonly message: HTMLElement;
+    /** Speaks a result through the view's live region. */
+    readonly announce: (text: string) => void;
+    /** Formats a timeline position as the view shows it. */
+    readonly formatTick: (tick: Tick) => string;
     /** Where the undo and redo buttons go: the view's toolbar. */
     readonly history: HTMLElement;
     /** The snap settings now, which the host can change while the view is mounted. */
@@ -75,4 +79,4 @@ export declare function snapDelta(delta: number, clips: readonly DragClip[], edg
  */
 export declare function stretchLength(clip: Clip, edge: "left" | "right", delta: Tick): Tick;
 export declare function snapConfig(snap?: SnapOptions): SnapConfig;
-export declare function bindEditing({ root, surface, editor, transport, listen, point, getView, setGhost, message, history, config, readOnly, shortcuts, chrome, uiLabels, events, edgeMode, }: EditingOptions): EditingBinding;
+export declare function bindEditing({ root, surface, editor, transport, listen, point, getView, setGhost, message, announce, formatTick, history, config, readOnly, shortcuts, chrome, uiLabels, events, edgeMode, }: EditingOptions): EditingBinding;

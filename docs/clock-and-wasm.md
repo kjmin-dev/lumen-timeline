@@ -48,7 +48,26 @@ Google Chrome 157.0.8103.79, 30 fps, 48 kHz, Apple M1. Both runs used real wall-
 | Independent clock projections at seams |   1,791/1,800 |                   135 |      5.63 ms |     43.34 ms |                        +0.83 / -0.22 ms |
 | Shared sample with phase correction    |   1,800/1,800 |                     0 |      6.29 ms |     33.46 ms |                        -0.12 / +0.35 ms |
 
-The first implementation failed signal integrity even though its paired p95 was below one frame. The final run matched all 1,800 signals and passed the 33.33 ms p95 target. Its worst event reached 33.46 ms, just above one frame. The signed mean changed by 0.47 ms between the first and last minute. The final detector also filters short resampling transients. The 90-second regression above isolates the seam fix with the original detector. These measurements support the browser clock experiment. The wired display/speaker release gate remains open. [Full run records](measurements/clock-and-wasm.json)
+The first implementation failed signal integrity even though its paired p95 was below one frame. The final run matched all 1,800 signals and passed the 33.33 ms p95 target. Its worst event reached 33.46 ms, just above one frame. The signed mean changed by 0.47 ms between the first and last minute. The final detector also filters short resampling transients. The 90-second regression above isolates the seam fix with the original detector. These measurements support the browser clock experiment. [Full run records](measurements/clock-and-wasm.json)
+
+### Captured output
+
+`node experiments/sync/captured.mjs 1800` measures the same 30-minute playback where it leaves the browser. Google Chrome plays the fixture in a window it opens in the background, so it never takes focus, and plays its pulses to a loopback device, so nothing is audible. A native helper captures the window with ScreenCaptureKit, which stamps each complete frame with the host time the window server displayed it, and reads the device's input through an IOProc, which stamps each buffer with the host time of its first sample on the device's clock. It decodes the flash and frame number from the pixels and the take and source second from the samples. The page measures the same pairs at the audio graph in the same run. Chrome's clock on macOS is the host clock, so each in-page event also lands on the helper's clock, which splits the captured offset between the two paths.
+
+Apple M2 Pro (Mac14,9), macOS 26.6.2, Google Chrome 158.0.8127.37, the window on an LG UltraFine 5K over Thunderbolt at 60 Hz, audio through BlackHole 2ch at 16 kHz (zero reported latency, 512-frame buffer), load average about 3:
+
+| Measured at                      | Matched pairs | Absolute p95 | Absolute max | Mean signed offset, first / last minute | Drift          |
+| -------------------------------- | ------------: | -----------: | -----------: | --------------------------------------: | -------------- |
+| Display and device (captured)    |   1,795/1,800 |      8.71 ms |     22.39 ms |                       +10.55 / +4.97 ms | −0.03 ms / min |
+| Audio graph and expected display |   1,800/1,800 |      1.72 ms |     16.42 ms |                        +4.82 / +0.11 ms |                |
+
+- **Within one frame.** The captured p95 is a quarter of the 33.33 ms budget, and the offset did not drift over 30 minutes.
+- **Where it comes from.** The device played each pulse within 0.24 ms of the graph's output timestamp (median −0.09 ms). The window server displayed each flash a median 5.5 ms before Chrome's expected display time (−13.8 to +14.5 ms), so the captured offset is the graph's plus about 5.5 ms of display timing. Both terms sit inside one refresh.
+- **Missing pairs.** The five missing seconds are consecutive, 1,260 to 1,264. The graph paired all five and no pulse was rejected, so the window capture stopped delivering frames for those five seconds.
+- **The first minute.** Both measurements start about 5 ms later and settle within the first minute, so that offset belongs to playback, not to capture.
+- **Negative control.** `--delay 0.1` inserts 100 ms before both outputs. A 60-second run measured a captured mean of +105.39 ms and p95 109.62 ms and failed the one-frame check, as it must.
+
+The display time is the window server's, before the panel's own processing; the device time is the loopback device's, before a DAC and a speaker. A wired device reports its latency, which the browser includes in `outputLatency` and the engine schedules against. A camera and a microphone in front of the screen and speaker would add the transducers, and need a quiet room and the keyboard focus. [Captured runs](measurements/av-capture.json)
 
 ## Where WASM helps
 

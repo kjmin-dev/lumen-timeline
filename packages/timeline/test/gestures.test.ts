@@ -8,7 +8,7 @@ import {
   TICKS_PER_SECOND as hz,
 } from "@lumen-timeline/core";
 import type { Clip } from "@lumen-timeline/core";
-import { handleAt, snapDelta, stretchLength } from "@lumen-timeline/timeline/internal";
+import { handleAt, shortcutKey, snapDelta, stretchLength } from "@lumen-timeline/timeline/internal";
 
 test("viewport clipping does not invent a trim handle", () => {
   assert.equal(handleAt({ left: -5, right: 30 }, 1, 100), "move");
@@ -83,4 +83,24 @@ test("a stretch drag keeps the clip's rate in range and its start at or after ze
     const preview = editor.preview(commands.retimeClip({ clipId: "line", duration, anchor }));
     assert.ok(preview.ok, JSON.stringify(preview));
   }
+});
+
+test("shortcut keys read the physical key when the layout types another script", () => {
+  const key = (k: string, code: string) => shortcutKey({ key: k, code });
+  // Latin layouts keep their own letters, including where they sit elsewhere.
+  assert.equal(key("s", "KeyS"), "s");
+  assert.equal(key("S", "KeyS"), "s");
+  assert.equal(key("o", "KeyS"), "o", "Dvorak's O sits on the S key");
+  assert.equal(key("q", "KeyA"), "q", "AZERTY's Q sits on the A key");
+  // Korean 2-Set and Russian report the letter they type; the key decides.
+  assert.equal(key("ㄴ", "KeyS"), "s");
+  assert.equal(key("ㅡ", "KeyM"), "m");
+  assert.equal(key("ㅋ", "KeyZ"), "z");
+  assert.equal(key("ы", "KeyS"), "s");
+  assert.equal(key("х", "BracketLeft"), "[");
+  assert.equal(key("ъ", "BracketRight"), "]");
+  // Named keys and printable symbols are unchanged.
+  assert.equal(key("ArrowLeft", "ArrowLeft"), "arrowleft");
+  assert.equal(key("[", "BracketLeft"), "[");
+  assert.equal(key("é", "Digit2"), "é", "no physical letter to fall back to");
 });

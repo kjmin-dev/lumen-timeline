@@ -27,6 +27,23 @@ export function element<K extends keyof HTMLElementTagNameMap>(
   return found;
 }
 
+/**
+ * The key a shortcut means, in lower case, whatever the keyboard's language.
+ * A non-Latin layout or input method reports the letter it types (Korean
+ * 2-Set gives "ㄴ" for S, a Russian layout "ы"), so a letter or bracket that
+ * is not printable ASCII falls back to its physical key, read as on a US
+ * layout. Latin layouts keep their own letters; named keys stay as they are.
+ */
+export function shortcutKey(event: Pick<KeyboardEvent, "key" | "code">): string {
+  const key = event.key;
+  if (key.length !== 1 || (key >= " " && key <= "~")) return key.toLowerCase();
+  const letter = /^Key([A-Z])$/.exec(event.code)?.[1];
+  if (letter) return letter.toLowerCase();
+  if (event.code === "BracketLeft") return "[";
+  if (event.code === "BracketRight") return "]";
+  return key.toLowerCase();
+}
+
 /** The upper-case tag name of an event target, or undefined for non-elements. */
 export function tagName(target: EventTarget | null): unknown {
   return target ? Reflect.get(target, "tagName") : undefined;

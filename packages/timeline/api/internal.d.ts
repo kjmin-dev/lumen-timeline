@@ -11,3 +11,4 @@ export { readPixels } from "./probe.ts";
 export type { PixelRect, Pixels } from "./renderer.ts";
 export { resolveChrome, resolveTheme, resolveUiLabels, sameChrome, sameTheme, sameUiLabels, } from "./config.ts";
 export { dropSlot, fillTemplate, gainText, moveToSlot, renamedTo } from "./track-headers.ts";
+export { shortcutKey } from "./dom.ts";
