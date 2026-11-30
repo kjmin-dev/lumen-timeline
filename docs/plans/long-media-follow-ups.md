@@ -1,6 +1,6 @@
 # Follow the clock's rate and read MP4 by byte range
 
-**Status.** In review. The first two [long media follow-ups](long-media.md#follow-ups). [Long media](../long-media.md) · [Media transports](../media-transports.md)
+**Status.** In review in [#72](https://github.com/kjmin-dev/lumen-timeline/pull/72). The first two [long media follow-ups](long-media.md#follow-ups). [Long media](../long-media.md) · [Media transports](../media-transports.md)
 
 **User outcome.** A dubbing editor's stems stay within a fraction of a millisecond of the picture however far the audio device's clock is from the video's, not only within 12 s × the difference. A host whose media is ordinary MP4 or M4A files, on a server that answers range requests or in the origin private file system, gives the media cache a reader that fetches only the packets each chunk needs and decodes them with WebCodecs, without writing a demuxer.
 
