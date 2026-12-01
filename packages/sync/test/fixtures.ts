@@ -6,6 +6,7 @@ import type {
   Editor,
   Project,
   ProjectSnapshot,
+  TimelinePlugin,
 } from "@lumen-timeline/core";
 import { connectSession, createLink, createSequencer } from "@lumen-timeline/sync";
 import type {
@@ -96,7 +97,11 @@ export function network({
   review,
   seed = 1,
   deadline = 500,
+  plugins,
+  start = project(),
 }: {
+  plugins?: readonly TimelinePlugin[];
+  start?: Project;
   deadline?: number;
   size?: number;
   policy?: ConfirmationPolicy;
@@ -118,9 +123,10 @@ export function network({
   });
   let sequencer: Sequencer = createSequencer({
     id: "tidal",
-    project: project(),
+    project: start,
     review,
     retain: 100000,
+    plugins,
   });
   const join = (transport?: MemoryLink): Peer => {
     const link = transport ?? createLink({ random: () => random(), ...chaos });
@@ -134,6 +140,7 @@ export function network({
       poll: 200,
       deadline,
       retain: 100000,
+      plugins,
     });
     const reports: SyncReport[] = [];
     session.subscribe((report) => reports.push(report));

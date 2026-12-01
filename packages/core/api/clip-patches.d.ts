@@ -1,3 +1,4 @@
+import type { DeclaredFields } from "./text.ts";
 import type { Clip, ClipFieldChanges, ClipPatch } from "./types.ts";
 export declare function sameFields(a: Clip, b: Clip): boolean;
 /** What a clip patch changed, field by field, with placement in content space. */
@@ -35,9 +36,10 @@ export declare function mergeList(found: readonly string[], before: readonly str
 /**
  * Maps recorded clip patches onto the current clips by ID. An addition needs a
  * free ID. A removal needs the whole recorded clip. An update is merged field
- * by field. `validate` checks each resulting clip.
+ * by field, and its extensions by namespace and by the fields plugins declare.
+ * `validate` checks each resulting clip.
  */
-export declare function rebase(patches: readonly ClipPatch[], clips: readonly Clip[], positions: ReadonlyMap<string, number>, validate: (clip: Clip) => void): readonly ClipPatch[];
+export declare function rebase(patches: readonly ClipPatch[], clips: readonly Clip[], positions: ReadonlyMap<string, number>, validate: (clip: Clip) => void, declared?: DeclaredFields): readonly ClipPatch[];
 /**
  * Applies patches whose `before` states match the clips. A new clip goes after
  * the clip it follows, or to the end when that clip is absent. `positions`

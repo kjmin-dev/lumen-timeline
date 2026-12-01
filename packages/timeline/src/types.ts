@@ -236,6 +236,16 @@ export interface TimelineLayoutOptions {
   readonly laneHeight?: number | undefined;
   /** Top and bottom padding per track row in CSS pixels (`>= 0`). Defaults to `10`. */
   readonly rowInset?: number | undefined;
+  /**
+   * Level of detail far zoomed out. A lane whose visible clips would be on
+   * average narrower than this many CSS pixels draws the share of each pixel
+   * column its clips cover, in its track's colors, instead of clip by clip.
+   * Clips at least 12 pixels wide, selected clips and the clip showing take
+   * lanes are still drawn, and hit, on their own. `0` always draws every clip.
+   * Defaults to `1`: a lane aggregates once it has more visible clips than
+   * the view has columns.
+   */
+  readonly aggregateBelow?: number | undefined;
 }
 
 /** Per-clip visual overrides returned by `clipStyle`. */
@@ -485,8 +495,15 @@ export interface TimelineDiagnostics {
   readonly deviceLosses: number;
   /** Bytes of GPU buffers and textures the drawing backend holds: geometry and the label atlas. */
   readonly gpuBytes: number;
-  /** Clips in the current layout: the clips of visible rows in the visible range. */
+  /**
+   * Clips laid out one by one in the current layout: the clips of visible rows
+   * in the visible range, less those drawn as coverage.
+   */
   readonly visibleClips: number;
+  /** Lanes of visible rows drawn as coverage in the current layout. */
+  readonly aggregatedLanes: number;
+  /** Clips in the visible range that the current layout draws as coverage. */
+  readonly aggregatedClips: number;
   /** Labels rasterized into the label atlas since the view mounted. */
   readonly labelsRasterized: number;
 }
@@ -501,6 +518,11 @@ export interface TimelineHit {
   readonly trackId: string | null;
   /** The timeline tick at the point's horizontal position. */
   readonly tick: Tick;
+  /**
+   * Whether the point lies on a lane drawn as coverage, over clips too narrow
+   * to draw one by one. `clipId` is then `null`: zoom in to pick one of them.
+   */
+  readonly aggregated: boolean;
 }
 
 export interface TimelineView {

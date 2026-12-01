@@ -30,6 +30,8 @@ export interface PointerInfo {
     readonly tick: Tick;
     readonly box: Box<Clip> | undefined;
     readonly trackId: string | undefined;
+    /** Whether the point lies on a lane drawn as coverage. */
+    readonly aggregated: boolean;
 }
 export interface EditingOptions {
     readonly root: HTMLElement;

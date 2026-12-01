@@ -14,7 +14,9 @@ import {
 import { bindEditing, handleAt, snapConfig } from "./gestures.ts";
 import type { PointerInfo } from "./gestures.ts";
 import { inkOn, layoutRow, QuadList, stripGap, takeLanePitch, takeLanesHeight } from "./layout.ts";
-import type { TakeBox } from "./layout.ts";
+import type { LaneCoverage, TakeBox } from "./layout.ts";
+import { coverage, coverageRuns, longClips, summarize, uncover, visibleRange } from "./lod.ts";
+import type { TrackSummary } from "./lod.ts";
 import type { RowQuads } from "./renderer.ts";
 import { createRendererHost } from "./renderers.ts";
 import { registerReader } from "./probe.ts";
@@ -85,6 +87,24 @@ interface Row extends Packed {
   /** The row's height without the take lanes under it. */
   readonly base: number;
 }
+
+/** A track's lanes, with its level-of-detail summary once a paint needed one. */
+interface Lanes extends Packed {
+  summary?: TrackSummary;
+}
+
+/** A visible row's layout, kept between paints. */
+interface Scene {
+  readonly quads: QuadList;
+  /** The assets whose waveforms its clips show. */
+  readonly assets: Set<string>;
+  /** Its lanes drawn as coverage, and the clips they stand for. */
+  coverage: LaneCoverage[];
+  aggregatedClips: number;
+}
+
+/** In an aggregated lane, clips at least this wide in CSS pixels keep their own body and hits. */
+const keepWidth = 12;
 
 /** A marker's flag in the ruler, for hit tests. */
 interface Chip {
@@ -256,16 +276,19 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     visible: Row[] = [],
     boxes: Box<Clip>[] = [],
     ghosts: readonly Clip[] = [];
-  const packed = new Map<string, Packed>();
+  const packed = new Map<string, Lanes>();
   const diagnostics: Counters = {
     layoutBuilds: 0,
     staticPaints: 0,
     overlayPaints: 0,
   };
   let disposed = false;
-  // Each visible row's quads, kept between paints so a backend can draw them
-  // all, and the assets whose waveforms its clips show.
-  const scenes = new Map<number, { readonly quads: QuadList; readonly assets: Set<string> }>();
+  // Each visible row's layout, kept between paints so a backend can draw them all.
+  const scenes = new Map<number, Scene>();
+  // The columns of one lane's coverage, reused by every aggregated lane.
+  let columnShares = new Float32Array(0);
+  // The selection the last paint and overlay drew.
+  let shownSelection: readonly string[] = editor.session.getSelection();
   const rulerContext = context2d(ruler),
     overlayContext = context2d(overlay);
   let atlas: LabelAtlas | null = null;
@@ -706,19 +729,23 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
         if (!visible.some((row) => row.index === index)) scenes.delete(index);
     } else boxes = boxes.filter((b) => !dirty.has(b.clip.trackId));
     const changed: RowQuads[] = [];
+    // Read only by a row that aggregates, at most once a paint.
+    let selection: ReadonlySet<string> | undefined;
+    const selectedIds = (): ReadonlySet<string> => (selection ??= new Set(shownSelection));
     for (const row of visible) {
       if (dirty && !dirty.has(row.track.id)) continue;
       let scene = scenes.get(row.index);
       if (!scene) {
-        scene = { quads: new QuadList(), assets: new Set() };
+        scene = { quads: new QuadList(), assets: new Set(), coverage: [], aggregatedClips: 0 };
         scenes.set(row.index, scene);
       }
       const { quads, assets } = scene;
       assets.clear();
       const top = row.top - scrollTop;
+      const clips = rowClips(row, range, selectedIds, scene);
       layoutRow(
         row,
-        read.clipsIn(range, { trackIds: [row.track.id] }),
+        clips,
         {
           view,
           width,
@@ -740,6 +767,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
               ? { clipId: open.clip.id, takes: open.takes }
               : undefined,
           takeBoxes,
+          coverage: scene.coverage.length ? scene.coverage : undefined,
         },
         quads,
         boxes,
@@ -778,6 +806,100 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     frame();
   }
   let relaying = false;
+  /**
+   * The clips a row lays out one by one. A lane with more visible clips than
+   * `aggregateBelow` allows draws the share of each column they cover instead,
+   * found from the track's summary in time that follows the columns. Its clips
+   * wide enough to show, the selected ones and the one showing take lanes are
+   * still laid out on their own, over that coverage and out of it.
+   */
+  function rowClips(
+    row: Row,
+    range: { readonly start: Tick; readonly end: Tick },
+    selectedIds: () => ReadonlySet<string>,
+    scene: Scene,
+  ): readonly Clip[] {
+    scene.coverage = [];
+    scene.aggregatedClips = 0;
+    const below = layoutConfig.aggregateBelow;
+    const limit = below > 0 ? width / below : Infinity;
+    const entry = packed.get(row.track.id);
+    // A track with fewer clips than the limit cannot show more of them.
+    if (!entry || !(entry.lanes.size > limit))
+      return read.clipsIn(range, { trackIds: [row.track.id] });
+    // Built once per track and edit, from the same start order pack() read.
+    const summary = (entry.summary ??= summarize(
+      read.clipsIn({ start: 0, end: maxTick }, { trackIds: [row.track.id] }),
+      entry.lanes,
+    ));
+    const clips: Clip[] = [];
+    const columns = Math.max(0, Math.ceil(width));
+    if (columnShares.length < columns) columnShares = new Float32Array(columns);
+    const shares = columnShares;
+    const selection = selectedIds();
+    const minimum = (keepWidth * hz) / view.pixelsPerSecond;
+    summary.lanes.forEach((lane, index) => {
+      const { from, to } = visibleRange(lane, range.start, range.end);
+      if (to - from <= limit) {
+        for (let i = from; i < to; i++) {
+          const clip = lane.clips[i];
+          if (clip) clips.push(clip);
+        }
+        return;
+      }
+      coverage(lane, view, columns, shares);
+      let kept = 0;
+      const keep = (clip: Clip): void => {
+        clips.push(clip);
+        uncover(clip, view, columns, shares);
+        kept++;
+      };
+      longClips(lane, from, to, minimum, keep);
+      // Narrower clips of this lane that are selected or show take lanes.
+      const own = (id: string): Clip | undefined => {
+        const at = summary.position.get(id);
+        const clip = at && at.lane === index ? lane.clips[at.index] : undefined;
+        return clip && at && at.index >= from && at.index < to && clip.duration < minimum
+          ? clip
+          : undefined;
+      };
+      if (selection.size <= to - from) {
+        for (const id of selection) {
+          const clip = own(id);
+          if (clip) keep(clip);
+        }
+      } else {
+        for (let i = from; i < to; i++) {
+          const clip = lane.clips[i];
+          if (clip && clip.duration < minimum && selection.has(clip.id)) keep(clip);
+        }
+      }
+      const lanesOf = openTakes === null || selection.has(openTakes) ? undefined : own(openTakes);
+      if (lanesOf) keep(lanesOf);
+      const runs: number[] = [];
+      coverageRuns(shares, columns, (x, w, level) => runs.push(x, w, level));
+      scene.coverage.push({ lane: index, runs });
+      scene.aggregatedClips += to - from - kept;
+    });
+    return clips;
+  }
+  /** Whether a surface point lies on a covered column of an aggregated lane. */
+  function aggregatedAt(x: number, y: number, row: Row | undefined): boolean {
+    const scene = row && scenes.get(row.index);
+    if (!row || !scene?.coverage.length) return false;
+    const { laneHeight, rowInset } = layoutConfig;
+    const offset = y - (row.top - scrollTop) - rowInset;
+    const lane = Math.floor(offset / laneHeight);
+    if (offset < 0 || offset - lane * laneHeight >= laneHeight - 3) return false;
+    const runs = scene.coverage.find((c) => c.lane === lane)?.runs;
+    if (!runs) return false;
+    for (let i = 0; i + 2 < runs.length; i += 3) {
+      const start = runs[i] ?? 0;
+      if (x < start) return false;
+      if (x < start + (runs[i + 1] ?? 0)) return true;
+    }
+    return false;
+  }
   function place(): void {
     visible = rows.filter(
       (row) => row.top < scrollTop + height && row.top + row.height > scrollTop,
@@ -988,6 +1110,8 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     }
   }
   function selected(ids: readonly string[]): void {
+    const before = shownSelection;
+    shownSelection = ids;
     if (clipNavActive()) navigator.value = ids.at(-1) ?? "";
     // Take lanes belong to the one selected clip. Under a held pointer the rows
     // keep their heights, so the lanes close when it lifts.
@@ -995,7 +1119,25 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       if (pointerHeld) closeTakesOnRelease = true;
       else if (setTakeLanes(null)) return;
     }
-    paintOverlay();
+    // A clip selected or released in an aggregated lane is laid out on its own
+    // or folded back into coverage, so its row is laid out again.
+    const changedRows = selectionRows(before, ids);
+    if (changedRows.size) paint(changedRows);
+    else paintOverlay();
+  }
+  /** Visible tracks drawn as coverage that hold a clip whose selection changed. */
+  function selectionRows(before: readonly string[], after: readonly string[]): Set<string> {
+    const tracks = new Set<string>();
+    const aggregated = visible.filter((row) => scenes.get(row.index)?.coverage.length);
+    if (!aggregated.length) return tracks;
+    const was = new Set(before);
+    const now = new Set(after);
+    const changed = [...before.filter((id) => !now.has(id)), ...after.filter((id) => !was.has(id))];
+    for (const row of aggregated) {
+      const summary = packed.get(row.track.id)?.summary;
+      if (summary && changed.some((id) => summary.position.has(id))) tracks.add(row.track.id);
+    }
+    return tracks;
   }
   function setTakeLanes(clipId: string | null): boolean {
     if (disposed) return false;
@@ -1167,7 +1309,16 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       y = event.clientY - rect.top;
     const top = y + scrollTop;
     const row = visible.find((r) => y >= 0 && y < height && r.top <= top && top < r.top + r.height);
-    return { x, y, width, tick: tickAt(x, view), box: hit(boxes, x, y), trackId: row?.track.id };
+    const box = hit(boxes, x, y);
+    return {
+      x,
+      y,
+      width,
+      tick: tickAt(x, view),
+      box,
+      trackId: row?.track.id,
+      aggregated: !box && aggregatedAt(x, y, row),
+    };
   }
   function seek(tick: Tick): void {
     Promise.resolve(transport.seek(clampTick(tick, duration))).catch((error: unknown) => {
@@ -1289,6 +1440,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       edge: box ? handleAt(box, x, width) : null,
       trackId: row?.track.id ?? null,
       tick: tickAt(x, view),
+      aggregated: !box && aggregatedAt(x, y, row),
     };
   }
   function reveal(clipId: string): boolean {
@@ -1684,6 +1836,16 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       deviceLosses: renderers.losses,
       gpuBytes: renderers.gpuBytes,
       visibleClips: boxes.length,
+      ...visible.reduce(
+        (sum, row) => {
+          const scene = scenes.get(row.index);
+          return {
+            aggregatedLanes: sum.aggregatedLanes + (scene?.coverage.length ?? 0),
+            aggregatedClips: sum.aggregatedClips + (scene?.aggregatedClips ?? 0),
+          };
+        },
+        { aggregatedLanes: 0, aggregatedClips: 0 },
+      ),
       labelsRasterized: rasterized + (atlas?.rasterized ?? 0),
     }),
     dispose() {

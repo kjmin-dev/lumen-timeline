@@ -1,5 +1,6 @@
 import { TICKS_PER_SECOND as hz } from "@lumen-timeline/core";
 import type { Editor, PlanIssue, StreamCatalog } from "@lumen-timeline/core";
+import { ClockRateEstimator } from "./clock-rate.ts";
 import { VoiceScheduler } from "./voice-scheduler.ts";
 import type { Anchor, Voice } from "./voice-scheduler.ts";
 import type {
@@ -50,6 +51,8 @@ export class VideoTransport {
   readonly scheduler: VoiceScheduler;
   readonly onFrame: (seconds: number) => void;
   readonly useVideoFrameCallback: boolean;
+  /** How fast the audio device runs against the video, from the frames presented. */
+  readonly clock: ClockRateEstimator;
   phaseResets: number;
   /** The largest gap between booked audio and the video clock at the last frame, in seconds. */
   phaseError: number;
@@ -103,6 +106,7 @@ export class VideoTransport {
       this.scheduler.setPlaybackRate(video.playbackRate);
     }
     this.onFrame = onFrame;
+    this.clock = new ClockRateEstimator();
     this.phaseResets = 0;
     this.phaseError = 0;
     this.phaseExcursion = null;
@@ -186,7 +190,12 @@ export class VideoTransport {
       this.phaseResets++;
       this.invalidate();
     }
-    this.scheduler.setAnchor(Math.round(mediaTime * hz), audio);
+    // Booking follows the estimated rate from an anchor on the line through
+    // recent frames, so a segment's far edge, about twelve seconds out, lands
+    // within the frames' averaged jitter rather than the clock difference
+    // times twelve seconds.
+    const anchored = this.clock.observe(mediaTime, audio, speed);
+    this.scheduler.setAnchor(Math.round(mediaTime * hz), anchored, -Infinity, this.clock.rate);
   }
 
   observe(): void {
@@ -220,6 +229,8 @@ export class VideoTransport {
 
   invalidate(): void {
     this.phaseExcursion = null;
+    // The next frame may stand at a new offset from the audio clock, at the same rate.
+    this.clock.break();
     this.scheduler.invalidate();
   }
 

@@ -28,7 +28,7 @@ export const transport = createAudioTransport({ editor, context, catalog, media 
 ```
 
 - **Frames.** Resolve a buffer whose frame 0 is `request.start`, at `request.sampleRate`. It may end early where the stream does, and never holds more than `end - start` frames. `decodeAudioData` resamples to the context's rate, so a catalog read that way lists the context's rate.
-- **Sources.** Anything that yields those frames works: segments cut when the media is imported, as above; byte ranges of the original file decoded with WebCodecs `AudioDecoder`; or a disk cache in the origin private file system in front of either.
+- **Sources.** Anything that yields those frames works: segments cut when the media is imported, as above; byte ranges of the original file decoded with WebCodecs `AudioDecoder`, which [`createWebCodecsReader`](#read-mp4-files-by-byte-range) does for MP4 files; or a disk cache in the origin private file system in front of either.
 - **Cancellation.** The signal aborts once nothing needs the chunk: no voice plays it, no waveform reads it, no preload holds it and no transport wants it ahead. Two voices or a voice and a waveform that share a chunk share one read.
 - **Failures.** A read that throws or rejects is reported to the transport's `onError` for each voice that needed it, and in `subscribe` events. The cache does not keep the failure: the next voice or preload that needs the chunk reads it again. A chunk only wanted ahead is retried after one second, doubling to 30.
 - **Catalog.** The transports still plan from the [stream catalog](playback-read-api.md), so each stream's rate and length are known before anything is decoded, from the host's own metadata.
@@ -76,6 +76,47 @@ export function createReader(context) {
 
 Decoded chunks stay in the cache, so a token that expires later does not affect audio already loaded. A reference `<video>` cannot send headers: give it a signed URL, a cookie with `crossorigin="use-credentials"`, or Media Source Extensions fed by the same authenticated fetches.
 
+## Read MP4 files by byte range
+
+`createWebCodecsReader` is a reader for audio in MP4 and M4A files, the originals as recorded or exported. It reads a file's index once, then fetches only the packets a chunk needs and decodes them with WebCodecs `AudioDecoder`. The host supplies bytes:
+
+```js title="mp4.js"
+import { createMediaCache, createWebCodecsReader } from "@lumen-timeline/media";
+
+const reader = createWebCodecsReader({
+  // A file per stream. `read(start, end, signal)` resolves bytes start to end.
+  async open({ assetId }) {
+    const url = `/media/${assetId}.m4a`;
+    const head = await fetch(url, { method: "HEAD" });
+    return {
+      size: Number(head.headers.get("content-length")),
+      async read(start, end, signal) {
+        const response = await fetch(url, {
+          headers: { Range: `bytes=${start}-${end - 1}` },
+          signal,
+        });
+        if (response.status !== 206) throw new Error(`${url}: ${response.status}`);
+        return response.arrayBuffer();
+      },
+    };
+  },
+});
+
+// The catalog lists each stream at the rate and length the file declares.
+const { sampleRate, frames } = await reader.describe({
+  assetId: "stem",
+  streamId: "main",
+  assetVersion: 1,
+});
+export const media = createMediaCache({ reader });
+```
+
+- **Files.** ISO base media files (MP4, M4A, MOV) with their index in a `moov` box, before or after the media, and audio in AAC, Opus or FLAC. The first audio track is read, or the one `trackId(stream)` names; video and other tracks are skipped. Fragmented MP4 and other containers fail with `Mp4Error`; give those a reader of your own.
+- **Frames.** The stream's frames are the ones the file presents: the edit list trims the encoder's priming and padding, and a leading empty edit reads as silence. A chunk is decoded at the file's own rate, which `describe` reports for the catalog; the cache asks at that rate.
+- **Reads.** The index costs one read of 64 KiB when it comes first, three when it follows the media. A chunk reads its packets and those decoded before it, merging ranges less than `gapBytes` apart, 64 KiB by default, so audio interleaved with video costs a few requests. Each chunk decodes on its own: AAC from two packets earlier and Opus from 400 ms earlier, where it agrees with one continuous decode within 10⁻⁶; FLAC exactly. AAC coded with perceptual noise substitution decodes that noise differently from each starting point, so its chunks differ from one decode by noise at the codec's own level.
+- **Origin private file system.** A `File` is a byte source too: `{ size: file.size, read: (start, end) => file.slice(start, end).arrayBuffer() }`.
+- **Browsers.** On macOS, Chromium and Firefox decoded all three codecs and WebKit AAC and Opus; builds without proprietary codecs, as on Linux, may lack AAC. Where a codec is missing, the read fails and the voice reports it, rather than playing silence.
+
 ## Load ahead
 
 - **Following the playhead.** Each transport tells the cache which chunks it wants: those under the playhead, then `ahead` seconds after it, 30 by default, then `behind` seconds before it, 5 by default, in that order. It updates the list every 250 ms while playing, and at once when a seek or a pause moves the playhead. Reads for chunks that drop off the list are aborted.
@@ -98,7 +139,8 @@ The cache keeps decoded chunks within `budgetBytes`, 256 MiB by default. A chunk
 
 ## Timing
 
-- **Segments.** A clip read through the cache plays as one source node per chunk it crosses. Each segment starts on the output sample where the previous one stopped, and plays exactly the frames of its chunk. Its far edge follows the latest clock anchor: when the clock has moved more than one frame from the segment's nominal length, the segment absorbs the difference, by at most 0.1% of its length, and plays its frames over that length. The video transport's clock therefore stays locked to a stem of any length, and an error never accumulates past one segment and the two seconds it is booked ahead: 12 s × the clock difference for ten-second chunks.
+- **Segments.** A clip read through the cache plays as one source node per chunk it crosses. Each segment starts on the output sample where the previous one stopped, and plays exactly the frames of its chunk. Its far edge follows the latest clock anchor: when the clock has moved more than one frame from the segment's nominal length, the segment absorbs the difference, by at most 0.1% of its length, and plays its frames over that length. The video transport's clock therefore stays locked to a stem of any length, and an error never accumulates past one segment.
+- **Clock rate.** The video transport estimates how fast the audio device runs against the video from the frames it presents, over the last two minutes, and books at that rate once the frames span ten seconds and the difference is clear of their jitter. Each frame's anchor is the trimmed mean of the last ten seconds of frames, carried to it at that rate. A segment's far edge, twelve seconds ahead when it is booked, then lands within a fraction of the frame timestamps' jitter instead of 12 s × the clock difference, and a whole-stream node from `resolveBuffer` keeps its lock too. `transport.playback().clockRate` reports the rate in use: audio seconds per second of video, 1 until it is known.
 - **Clip speed.** A retimed clip read through the cache plays as varispeed: each chunk's frames play over its share of the timeline, faster and higher or slower and lower. A `stretch` engine renders a clip from its whole stream, so it applies only to clips given by `resolveBuffer`.
 - **Booking.** Segments are booked two seconds ahead of the playhead, so a long task on the main thread does not open a gap at a chunk edge.
 - **Late audio.** A voice whose first chunk arrives after its place on the timeline joins in time and counts a late start. A segment whose chunk arrives after it was due rejoins where playback is and counts an underrun. `transport.playback()` reports booked nodes, seams, clock corrections, late starts, underruns and, on the video transport, phase resets and the latest phase error. `diagnostics(clipId).segments` counts a voice's booked nodes.
@@ -143,8 +185,13 @@ export async function createLongTiles(assetIds) {
 - a budget that drops the least recently used unused chunk and never one in use, and a shared read aborted only when no holder needs it;
 - reader failures reported and read again, mismatched buffers refused, a short last chunk accepted, disposal;
 - peak sources that read across chunk edges, and a zoomed-out three-hour view drawn from its overview with no read;
-- three hours against a video clock that runs 100 ppm slower than the audio device: with chunks, 1,080 contiguous stem segments, no phase reset and a worst phase error of 1.2 ms; with one node per clip, a reset every few minutes;
+- three hours against a video clock that runs 100 ppm slower than the audio device: with chunks, 1,080 contiguous stem segments, no phase reset and a worst phase error of 1.2 ms, in the ten seconds before the clock rate is known, and after the first minute every segment edge within a sample of the video; with one node per clip, one reset, where at the nominal rate it resets every few minutes;
+- the same sessions booked at the nominal rate and at the estimated one, at ±100 and 30 ppm and with ±1 and ±4 ms of timestamp jitter, and in `clock-rate.test.ts` the estimate through jitter, seeks and late frames ([measurements](plans/long-media-follow-ups.md#measurements));
 - a play, an audition and a playing seek that wait for their audio, loading around a paused playhead, an underrun that rejoins in time, frame-centred seeks and option checks.
+
+`packages/media/test/webcodecs-reader.test.ts` reads the fixtures' indexes, edit lists, 64-bit offsets and compact sizes, and decodes through a fake `AudioDecoder` that trims or misplaces its output.
+
+`npm run verify:webcodecs` reads three MP4 files of a tone by range request in Chromium (pass `firefox` or `webkit` to `node examples/vanilla/verify-webcodecs.mjs` for the others): FLAC decodes to the tone exactly, Opus and AAC on the right frame, chunks equal one continuous read, a chunk of AAC interleaved with video reads only its own packets, and a codec the browser lacks fails the read.
 
 `npm run verify:pcm` renders chunked playback through native nodes at 44.1 and 48 kHz, with 256-frame chunks so a stem crosses twelve edges and two touching clips in one chain start mid-chunk, and compares every frame with the sources.
 

@@ -6,6 +6,11 @@ export interface Anchor {
     readonly tick: Tick;
     readonly audio: number;
     readonly earliestTick: number;
+    /**
+     * Audio-context seconds per second of the clock that supplied the anchor, at
+     * 1×: 1 when they agree, as for the audio transport, which is its own clock.
+     */
+    readonly rate: number;
 }
 /** One source node of a voice: a stretch of the clip inside one chunk. */
 export interface Segment {
@@ -127,7 +132,12 @@ export declare class VoiceScheduler {
     private prefetched;
     private woken;
     constructor({ context, output, trackOutput, fadeOutSeconds, editor, catalog, resolveBuffer, media, stretch, onError, onWake, }: VoiceSchedulerOptions);
-    setAnchor(tick: Tick, audio: number, earliestTick?: number): void;
+    setAnchor(tick: Tick, audio: number, earliestTick?: number, rate?: number): void;
+    /**
+     * Project ticks per audio-context second over `hz`: the transport's speed,
+     * over the rate at which the anchor's clock runs against the audio clock.
+     */
+    clockSpeed(anchor: Anchor): number;
     setPlaybackRate(rate: number): void;
     range(): TickRange;
     fill(changed?: ReadonlySet<string> | true): void;
@@ -208,7 +218,7 @@ export declare class VoiceScheduler {
      */
     phaseError(tick: Tick, audio: number): number;
     diagnostics(clipId: string): TransportDiagnostics;
-    playback(phaseResets?: number, phaseError?: number): PlaybackDiagnostics;
+    playback(phaseResets?: number, phaseError?: number, clockRate?: number): PlaybackDiagnostics;
     dispose(): void;
 }
 export {};

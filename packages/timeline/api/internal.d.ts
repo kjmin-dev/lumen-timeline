@@ -6,7 +6,9 @@ export { activeTake, captionWords, clipCaption, ratePercent, takeCaption } from 
 export { placeWaveform, unit } from "./waveforms.ts";
 export type { PlacedWaveform } from "./waveforms.ts";
 export { inkOn, isImage, labelInset, layoutRow, mixHex, nameRow, QuadList, quadFloats, radiusOf, rgba, stripGap, takeLanePitch, takeLanesHeight, } from "./layout.ts";
-export type { LabelSlot, LabelSource, LayoutRow, RowLayout, TakeBox } from "./layout.ts";
+export type { LabelSlot, LabelSource, LaneCoverage, LayoutRow, RowLayout, TakeBox, } from "./layout.ts";
+export { coverage, coverageLevel, coverageLevels, coverageRuns, longClips, summarize, uncover, visibleRange, } from "./lod.ts";
+export type { LaneSummary, TrackSummary } from "./lod.ts";
 export { readPixels } from "./probe.ts";
 export type { PixelRect, Pixels } from "./renderer.ts";
 export { resolveChrome, resolveTheme, resolveUiLabels, sameChrome, sameTheme, sameUiLabels, } from "./config.ts";

@@ -33,6 +33,11 @@ export interface Anchor {
   readonly tick: Tick;
   readonly audio: number;
   readonly earliestTick: number;
+  /**
+   * Audio-context seconds per second of the clock that supplied the anchor, at
+   * 1×: 1 when they agree, as for the audio transport, which is its own clock.
+   */
+  readonly rate: number;
 }
 
 /** One source node of a voice: a stretch of the clip inside one chunk. */
@@ -304,9 +309,17 @@ export class VoiceScheduler {
     }, 25);
   }
 
-  setAnchor(tick: Tick, audio: number, earliestTick: number = -Infinity): void {
-    this.anchor = { tick, audio, earliestTick };
+  setAnchor(tick: Tick, audio: number, earliestTick: number = -Infinity, rate: number = 1): void {
+    this.anchor = { tick, audio, earliestTick, rate };
     this.fill();
+  }
+
+  /**
+   * Project ticks per audio-context second over `hz`: the transport's speed,
+   * over the rate at which the anchor's clock runs against the audio clock.
+   */
+  clockSpeed(anchor: Anchor): number {
+    return this.playbackRate / anchor.rate;
   }
 
   setPlaybackRate(rate: number): void {
@@ -319,7 +332,8 @@ export class VoiceScheduler {
   range(): TickRange {
     const anchor = defined(this.anchor ?? undefined, "playback anchor");
     const projected =
-      anchor.tick + Math.ceil((this.context.currentTime - anchor.audio) * hz * this.playbackRate);
+      anchor.tick +
+      Math.ceil((this.context.currentTime - anchor.audio) * hz * this.clockSpeed(anchor));
     const start = Math.max(anchor.earliestTick, projected);
     const end = Math.min(start + Math.round((hz / 10) * this.playbackRate), this.until);
     return { start: Math.min(start, end), end };
@@ -714,7 +728,9 @@ export class VoiceScheduler {
     node.buffer = source.buffer;
     node.connect(gain ?? destination);
     const anchor = defined(this.anchor ?? undefined, "playback anchor");
-    const speed = this.playbackRate;
+    // Output times and node rates follow the anchor's clock, so a voice plays
+    // its frames at the pace the video presents them.
+    const speed = this.clockSpeed(anchor);
     const origin = anchor.audio - anchor.tick / (hz * speed);
     const rate = this.context.sampleRate;
     // A stretched rendering starts at the audible start and plays at the
@@ -862,7 +878,7 @@ export class VoiceScheduler {
     this.until = until;
     const anchor = this.anchor;
     if (!anchor) return;
-    const speed = this.playbackRate;
+    const speed = this.clockSpeed(anchor);
     const origin = anchor.audio - anchor.tick / (hz * speed);
     const rate = this.context.sampleRate;
     for (const voice of this.voices.values()) {
@@ -1047,12 +1063,16 @@ export class VoiceScheduler {
     });
   }
 
-  playback(phaseResets: number = 0, phaseError: number = 0): PlaybackDiagnostics {
+  playback(
+    phaseResets: number = 0,
+    phaseError: number = 0,
+    clockRate: number = 1,
+  ): PlaybackDiagnostics {
     const now = this.context.currentTime * this.context.sampleRate;
     let nodes = 0;
     for (const voice of this.voices.values())
       for (const segment of voice.segments) if (!segment.ended && segment.endSample > now) nodes++;
-    return Object.freeze({ nodes, ...this.counts, phaseResets, phaseError });
+    return Object.freeze({ nodes, ...this.counts, phaseResets, phaseError, clockRate });
   }
 
   dispose(): void {

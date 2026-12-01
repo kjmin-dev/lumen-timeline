@@ -468,6 +468,34 @@ export interface ExpectDataCommand {
     readonly value: JsonValue | undefined;
 }
 /**
+ * One replacement in a text: `insert` replaces `text.slice(from, to)`.
+ * Positions count UTF-16 code units, as JavaScript strings and the DOM's
+ * `selectionStart` do, and never fall inside a surrogate pair.
+ */
+export interface TextEdit {
+    readonly from: number;
+    readonly to: number;
+    readonly insert: string;
+}
+/**
+ * Edits a string field of a plugin payload on a clip, track or marker. `edits`
+ * were made on `base`, the text the author saw, in ascending order without
+ * overlapping. When the field has changed since, the edits are moved past what
+ * changed, so text typed elsewhere in the meantime is kept; where both
+ * inserted at one point, these edits go first. An absent field or payload
+ * reads as `""` and is created. A commit records the command as applied, with
+ * `base` the text it changed and `edits` moved onto it.
+ */
+export interface EditTextCommand {
+    readonly type: "edit-text";
+    readonly target: "clip" | "track" | "marker";
+    readonly id: string;
+    readonly namespace: string;
+    readonly field: string;
+    readonly base: string;
+    readonly edits: readonly TextEdit[];
+}
+/**
  * Applies recorded changes the way undo and redo do. Each patch replays by ID
  * against the current document, owns only the fields it changed and conflicts
  * where they changed since, so a conflicting replay is rejected whole. Undo
@@ -489,10 +517,10 @@ export type DataCommand = SetDataCommand | RemoveDataCommand;
 export type MarkerCommand = AddMarkerCommand | MoveMarkerCommand | UpdateMarkerCommand | RemoveMarkerCommand;
 export type TakeCommand = AddTakeCommand | SelectTakeCommand | RemoveTakeCommand | ReorderTakesCommand | UpdateTakeCommand | PruneTakesCommand;
 export type ExpectCommand = ExpectClipCommand | ExpectDataCommand;
-export type EditCommand = ClipCommand | TrackCommand | DataCommand | MarkerCommand | TakeCommand | ExpectCommand | ReplayCommand;
+export type EditCommand = ClipCommand | EditTextCommand | TrackCommand | DataCommand | MarkerCommand | TakeCommand | ExpectCommand | ReplayCommand;
 export type PreviewCommand = MoveCommand | TrimCommand | RetimeCommand;
 /** Every code an `EditError` or a rejected edit can carry. */
-export type EditErrorCode = "unknown-command" | "invalid-selection" | "invalid-delta" | "missing-clip" | "locked-track" | "missing-track" | "track-not-empty" | "invalid-edge" | "invalid-range" | "invalid-rate" | "invalid-gain" | "split-policy-required" | "invalid-extension" | "invalid-id" | "disposed" | "stale-revision" | "revision-overflow" | "unsupported-preview" | "invalid-history-policy" | "empty-history" | "history-conflict" | "invalid-project" | "unsupported-schema" | "invalid-timebase" | "invalid-track" | "invalid-clip" | "incompatible-kind" | "source-bounds" | "overlap" | "invalid-data-key" | "invalid-history" | "foreign-snapshot" | "missing-marker" | "invalid-marker" | "missing-take" | "invalid-take" | "active-take" | "listed-take" | "invalid-expectation" | "expectation-failed" | "invalid-replay" | "read-only";
+export type EditErrorCode = "unknown-command" | "invalid-selection" | "invalid-delta" | "missing-clip" | "locked-track" | "missing-track" | "track-not-empty" | "invalid-edge" | "invalid-range" | "invalid-rate" | "invalid-gain" | "split-policy-required" | "invalid-extension" | "invalid-id" | "disposed" | "stale-revision" | "revision-overflow" | "unsupported-preview" | "invalid-history-policy" | "empty-history" | "history-conflict" | "invalid-project" | "unsupported-schema" | "invalid-timebase" | "invalid-track" | "invalid-clip" | "incompatible-kind" | "source-bounds" | "overlap" | "invalid-data-key" | "invalid-history" | "foreign-snapshot" | "missing-marker" | "invalid-marker" | "missing-take" | "invalid-take" | "active-take" | "listed-take" | "invalid-expectation" | "expectation-failed" | "invalid-replay" | "invalid-text-edit" | "read-only";
 export type HistoryPolicy = "record" | "ignore";
 /** How a commit relates to history. `replace` is an adopted snapshot. */
 export type CommitHistory = HistoryPolicy | "undo" | "redo" | "replace";
@@ -944,6 +972,15 @@ export interface MigrateExtensionContext {
     readonly from: number;
 }
 /**
+ * How a plugin field merges. A `text` field holds a string that people type
+ * into: `edit-text` changes it by ranges, and undo, redo and replay merge it
+ * with what was typed there since instead of conflicting. A `value` field is
+ * replaced whole.
+ */
+export interface PluginField {
+    readonly type: "text" | "value";
+}
+/**
  * Registers domain semantics for one `extensions[namespace]` payload: optional
  * validation on load and edits, migration from earlier versions, and split
  * behavior for clips.
@@ -966,6 +1003,15 @@ export interface TimelinePlugin {
      * Without it, earlier payloads are read as they are.
      */
     readonly migrate?: ((context: MigrateExtensionContext) => JsonValue | undefined) | undefined;
+    /**
+     * The payload's fields by key, which makes the payload an object. In undo,
+     * redo and replay each declared field is owned on its own, so undoing a
+     * change of one does not conflict with a later change of another. A `text`
+     * field holds a string or is absent.
+     */
+    readonly fields?: {
+        readonly [key: string]: PluginField;
+    } | undefined;
 }
 /** One plugin namespace a migration upgraded. */
 export interface ExtensionUpgrade {

@@ -209,18 +209,31 @@ export function sameUiLabels(a: ResolvedUiLabels, b: ResolvedUiLabels): boolean 
 export interface ResolvedLayout {
   readonly laneHeight: number;
   readonly rowInset: number;
+  readonly aggregateBelow: number;
 }
 
 export function resolveLayout(layout?: TimelineLayoutOptions): ResolvedLayout {
   const laneHeight = layout?.laneHeight ?? defaultLaneHeight;
   const rowInset = layout?.rowInset ?? defaultRowInset;
-  if (!Number.isFinite(laneHeight) || laneHeight < 16 || !Number.isFinite(rowInset) || rowInset < 0)
+  const aggregateBelow = layout?.aggregateBelow ?? 1;
+  if (
+    !Number.isFinite(laneHeight) ||
+    laneHeight < 16 ||
+    !Number.isFinite(rowInset) ||
+    rowInset < 0 ||
+    !Number.isFinite(aggregateBelow) ||
+    aggregateBelow < 0
+  )
     throw new RangeError("Invalid timeline layout configuration");
-  return { laneHeight, rowInset };
+  return { laneHeight, rowInset, aggregateBelow };
 }
 
 export function sameLayout(a: ResolvedLayout, b: ResolvedLayout): boolean {
-  return a.laneHeight === b.laneHeight && a.rowInset === b.rowInset;
+  return (
+    a.laneHeight === b.laneHeight &&
+    a.rowInset === b.rowInset &&
+    a.aggregateBelow === b.aggregateBelow
+  );
 }
 
 export interface ResolvedTrackColors {

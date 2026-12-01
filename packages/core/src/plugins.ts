@@ -2,6 +2,7 @@ import type {
   Clip,
   JsonObject,
   JsonValue,
+  PluginField,
   Tick,
   TimelinePlugin,
   ValidateExtensionContext,
@@ -48,17 +49,42 @@ export function definePlugin(plugin: TimelinePlugin): TimelinePlugin {
     plugin.namespace,
     "Plugin migrate must be a function",
   );
+  let fields: { readonly [key: string]: PluginField } | undefined;
+  if (plugin.fields !== undefined) {
+    requireEdit(
+      typeof plugin.fields === "object" && plugin.fields !== null && !isArray(plugin.fields),
+      "invalid-extension",
+      plugin.namespace,
+      "Plugin fields map each key to { type }",
+    );
+    const entries: [string, PluginField][] = [];
+    for (const [key, field] of Object.entries(plugin.fields)) {
+      const type: unknown =
+        typeof field === "object" && field !== null ? Reflect.get(field, "type") : undefined;
+      requireEdit(
+        validId(key) && (type === "text" || type === "value"),
+        "invalid-extension",
+        plugin.namespace,
+        "A plugin field has a nonempty key and the type text or value",
+      );
+      entries.push([key, Object.freeze({ type })]);
+    }
+    fields = Object.freeze(Object.fromEntries(entries));
+  }
   return Object.freeze({
     namespace: plugin.namespace,
     version: plugin.version,
     ...(plugin.validate === undefined ? {} : { validate: plugin.validate }),
     ...(plugin.onSplit === undefined ? {} : { onSplit: plugin.onSplit }),
     ...(plugin.migrate === undefined ? {} : { migrate: plugin.migrate }),
+    ...(fields === undefined ? {} : { fields }),
   });
 }
 
 export interface PluginRegistry {
   readonly hasPlugins: boolean;
+  /** The fields the plugin that reads a namespace declares, by key. */
+  fields(namespace: string): ReadonlyMap<string, "text" | "value"> | undefined;
   validate(
     target: ValidateExtensionContext["target"],
     id: string,
@@ -74,6 +100,7 @@ export interface PluginRegistry {
 
 const emptyRegistry: PluginRegistry = Object.freeze<PluginRegistry>({
   hasPlugins: false,
+  fields: () => undefined,
   validate() {},
   split(clip) {
     requireEdit(
@@ -109,6 +136,14 @@ export function createPluginRegistry(
     );
     byNamespace.set(plugin.namespace, plugin);
   }
+  const declared = new Map<string, ReadonlyMap<string, "text" | "value">>();
+  for (const plugin of byNamespace.values()) {
+    if (!plugin.fields || unread.includes(plugin.namespace)) continue;
+    declared.set(
+      plugin.namespace,
+      new Map(Object.entries(plugin.fields).map(([key, field]) => [key, field.type])),
+    );
+  }
 
   function validateNamespace(
     target: ValidateExtensionContext["target"],
@@ -117,6 +152,19 @@ export function createPluginRegistry(
     value: JsonValue,
   ): void {
     const plugin = byNamespace.get(namespace);
+    const fields = declared.get(namespace);
+    if (fields) {
+      requireEdit(isRecord(value), "invalid-extension", id, "Expected an object for " + namespace);
+      for (const [key, type] of fields) {
+        const field = value[key];
+        requireEdit(
+          type !== "text" || field === undefined || typeof field === "string",
+          "invalid-extension",
+          id,
+          "The text field " + namespace + "." + key + " holds a string",
+        );
+      }
+    }
     if (!plugin?.validate) return;
     const reason = plugin.validate(Object.freeze({ target, id, value }));
     requireEdit(
@@ -129,6 +177,7 @@ export function createPluginRegistry(
 
   return Object.freeze<PluginRegistry>({
     hasPlugins: true,
+    fields: (namespace) => declared.get(namespace),
     validate(target, id, extensions) {
       if (!extensions) return;
       for (const [namespace, value] of Object.entries(extensions)) {

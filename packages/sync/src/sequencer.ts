@@ -35,12 +35,14 @@ export function createSequencer({
   review,
   retain = 1000,
   newActor = randomActor,
+  plugins,
 }: SequencerOptions): Sequencer {
   const resumed = isState(project) ? project : null;
   const editor: Editor = createEditor({
     project: isState(project) ? project.project : project,
     actor: "sequencer",
     history: { maxEntries: 0 },
+    plugins,
   });
   const actors = new Map<string, number>(Object.entries(resumed?.actors ?? {}));
   const log: AcceptedMessage[] = [];

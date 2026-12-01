@@ -6,4 +6,4 @@ import type { Sequencer, SequencerOptions } from "./types.ts";
  * own order: a resent one is answered again and a later one waits for the
  * one before it.
  */
-export declare function createSequencer({ id, project, review, retain, newActor, }: SequencerOptions): Sequencer;
+export declare function createSequencer({ id, project, review, retain, newActor, plugins, }: SequencerOptions): Sequencer;

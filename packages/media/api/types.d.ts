@@ -182,6 +182,12 @@ export interface PlaybackDiagnostics {
      * the last frame observed. `0` for the audio transport, which is the clock.
      */
     readonly phaseError: number;
+    /**
+     * Audio-device seconds per second of the video clock, estimated from the
+     * frames presented over the last two minutes and used to book audio. `1` until the
+     * difference can be told from none, and for the audio transport.
+     */
+    readonly clockRate: number;
 }
 /**
  * Samples `start` to `end` of one stream at `sampleRate`. A chunk cache asks

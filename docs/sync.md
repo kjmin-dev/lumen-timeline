@@ -225,6 +225,40 @@ Each editor applies its own edits at once and sends their commands. The sequence
 - **Undo and redo** travel as [`replay` commands](headless-editing.md#generated-ids-and-replay). Like any transaction they are decided by the sequencer.
 - **Rejections.** A transaction that no longer fits is rejected and reported, and the author's visible document rolls it out. A pending transaction that does not apply locally after another participant's entry is left out of the visible document until the sequencer answers it. One that was never sent is dropped and reported.
 
+## Text typed by several people
+
+A plugin field declared as text merges what two people type into it at once, where any other field keeps one person's value. Pass the same `plugins` to the sequencer and to every session, so the sequencer validates payloads and merges text in the undos and redos it orders:
+
+```js
+import { commands, definePlugin, diffText } from "@lumen-timeline/core";
+
+const script = definePlugin({
+  namespace: "app.script",
+  version: 1,
+  fields: { text: { type: "text" }, speaker: { type: "value" } },
+});
+const sequencer = createSequencer({ id, project, plugins: [script] });
+const session = connectSession({ id, transport, plugins: [script] });
+
+// In the field's input handler: the range the user replaced in the text the field showed.
+editor.dispatch(
+  commands.editText({
+    target: "clip",
+    id: "line-12",
+    namespace: "app.script",
+    field: "text",
+    base: shown,
+    edits: diffText(shown, input.value),
+  }),
+);
+```
+
+- **Edits by range.** `editText` carries the text the author saw and the ranges they replaced, in UTF-16 code units. When the field changed in the meantime, the edits are moved past the change: text either person inserted is kept, and where both inserted at one point, the edit applied later goes first. The commit records the edits as applied, so every other editor replays them without guessing.
+- **Undo.** Each person's undo removes only their own typing and keeps what others typed around it. Undo owns the plugin namespaces it changed, and within a namespace with declared fields each field, so undoing a line's text does not conflict with a later change of its speaker.
+- **Characters stay whole.** What changed is found between grapheme clusters, so a merge never separates a Hangul syllable written as jamo, a letter from its accent or an emoji sequence, and an edit cannot split a surrogate pair.
+- **The field on screen.** Keep the text the field shows. On input, send the change against it. When the document changes, set the field to the new text and carry the selection through `mapTextPosition(position, diffText(shown, text))`. Read the document once the session has finished with a message, for example in a microtask after the last commit: a rebuild commits the confirmed document before it replays the session's own unconfirmed typing, and read in between, that typing would seem to vanish and come back, with the caret before it. While an input method is composing, wait until it ends.
+- **Limits.** The change since `base` is found by comparing two strings. Where the text repeats around a concurrent change, the comparison may place that change at another occurrence of the same characters, and an edit then lands there; editors still converge, and no keystroke is lost or doubled. For the same reason, a caret mapped through `diffText` can end on the wrong side of an identical character another person typed at the same point at the same moment. Comparing costs time in the length of the text and of the change, so declare lines and paragraphs as text, not whole documents. [Plan and measurements](plans/text-merge.md)
+
 ## Confirmation policy
 
 Each session picks one policy for its own edits.
@@ -269,9 +303,10 @@ Run `npm run example:vanilla` and open `/examples/sync/index.html` in several ta
 
 - **Handover.** When the leading tab closes, the browser hands the lock to another tab. That tab asks the others for their confirmed state, starts the next sequencer from the most advanced one, and announces itself, and the other tabs rejoin.
 - **Policies.** Add `?policy=online` or `?policy=confirmed` to a tab's address to choose its policy, and `&deadline=` to set its deadline in milliseconds. **Go offline** simulates a dropped connection in a follower tab.
+- **Script.** The **Line** field types into the selected clip's line, a text field of the example's `app.script` plugin. Type into it in two tabs at once.
 - **Status.** The page shows the tab's role, actor, connection, pending count and confirmed revision, the other tabs' selections, and a log of the session's reports.
 
-`npm run verify:shared` drives four tabs through Playwright with no backend. Two tabs edit at once and converge. A move made before seeing another tab's move to the same place is rejected and rolled out of its author's tab. A tab goes offline under `queue`, keeps editing and catches up. A tab under `online` loses an edit, goes offline, is refused further edits as read-only and rolls back at the deadline. A tab under `confirmed` holds an edit until the leader accepts it. Then the leading tab closes, another takes over, and every remaining tab ends on the same document. CI runs it. Pass `firefox` or `webkit` to `node examples/sync/verify.mjs` for the other engines.
+`npm run verify:shared` drives four tabs through Playwright with no backend. Two tabs edit at once and converge. A move made before seeing another tab's move to the same place is rejected and rolled out of its author's tab. A tab goes offline under `queue`, keeps editing and catches up. A tab under `online` loses an edit, goes offline, is refused further edits as read-only and rolls back at the deadline. A tab under `confirmed` holds an edit until the leader accepts it. Two tabs type into one line from the keyboard at once, at both ends and then at one point; one, offline, inserts Hangul while the other types an emoji. Both fields show the same line with each caret after its own typing, and one tab's undo removes only its keystrokes. Then the leading tab closes, another takes over, and every remaining tab ends on the same document. CI runs it. Pass `firefox` or `webkit` to `node examples/sync/verify.mjs` for the other engines.
 
 ## Checks
 
@@ -282,4 +317,5 @@ Run `npm run example:vanilla` and open `/examples/sync/index.html` in several ta
 - **Shared records.** A session's two documents share every clip but the one its own unanswered edit changed.
 - **Policies.** Edits made offline under `queue` are sent later. Under `online`, editing is read-only and rolls back at the deadline, and an earlier reconnect keeps the edits. Under `confirmed`, edits are held, enter history when accepted, and are discarded when disconnected or overdue.
 - **Handover.** A successor sequencer keeps every entry any session saw and applies nothing twice.
+- **Text.** Under each policy, three typists writing CJK, Hangul syllables and astral emoji type, backspace, move their carets, undo and redo in one line over lossy links, and drop and rejoin. Every editor ends equal to the sequencer, with a well-formed line in which no keystroke appears twice. With insertions only, the line holds exactly the base and every accepted keystroke; without disconnects, each typist's keystrokes stay in the order typed. One person's undo removes only their typing while the other keeps typing, and two words typed at one point stay whole.
 - **Independence.** The core neither depends on nor imports the package.
