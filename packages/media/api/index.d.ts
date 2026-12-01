@@ -5,5 +5,6 @@ export { buildPeakOverview, bufferPeakSource, createWaveformTiles } from "./tile
 export { createMediaCache } from "./media-cache.ts";
 export { createWebCodecsReader } from "./webcodecs-reader.ts";
 export type { AudioDataLike, AudioDecoderConfigLike, AudioDecoderLike, StreamAddress, WebCodecsClasses, WebCodecsReader, WebCodecsReaderOptions, WebCodecsStreamInfo, } from "./webcodecs-reader.ts";
+export { ContainerError } from "./container.ts";
+export type { ByteRangeSource } from "./container.ts";
 export { Mp4Error } from "./movie-index.ts";
-export type { ByteRangeSource } from "./movie-index.ts";

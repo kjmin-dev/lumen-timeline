@@ -1,14 +1,12 @@
 /**
  * Reads the sample tables of one audio track in an ISO base media file (MP4,
- * M4A, MOV), so packets can be fetched by byte range and decoded with WebCodecs.
- * Only the `moov` box is read; media data stays where it is.
+ * M4A, MOV), including fragmented MP4 (`sidx` and per-fragment `moof` boxes),
+ * so packets can be fetched by byte range and decoded with WebCodecs.
  */
-/** Reads bytes `start` to `end` of a file. */
-export interface ByteRangeSource {
-    /** The file's length in bytes, when known. Without it the reader stops at the last box. */
-    readonly size?: number | undefined;
-    read(start: number, end: number, signal?: AbortSignal): PromiseLike<ArrayBuffer | Uint8Array>;
-}
+import { ContainerError, entry } from "./container.ts";
+import type { ByteRangeSource, ContainerTrack } from "./container.ts";
+export { entry };
+export type { ByteRangeSource };
 /** One audio track's decoder configuration and packet table. */
 export interface Mp4AudioTrack {
     readonly trackId: number;
@@ -33,14 +31,14 @@ export interface Mp4AudioTrack {
     readonly offsets: Float64Array;
     readonly sizes: Uint32Array;
 }
-export declare class Mp4Error extends Error {
+export declare class Mp4Error extends ContainerError {
     readonly name = "Mp4Error";
 }
-/** An entry of a typed array whose index the caller has bounded. */
-export declare const entry: (values: ArrayLike<number>, i: number) => number;
+/** The AAC audio object type, read past its escape. */
+export declare function audioObjectType(config: Uint8Array): number;
 /**
- * Parses the audio track `trackId`, or the first audio track, from a `moov`
- * box's payload.
+ * Parses the audio track `trackId`, or the first audio track, from a
+ * non-fragmented `moov` box's payload.
  */
 export declare function parseMovie(moov: Uint8Array, trackId?: number): Mp4AudioTrack;
 /**
@@ -49,5 +47,7 @@ export declare function parseMovie(moov: Uint8Array, trackId?: number): Mp4Audio
  * after its media costs a few small reads.
  */
 export declare function readMovie(source: ByteRangeSource, signal?: AbortSignal): Promise<Uint8Array>;
+/** Opens an MP4 or fragmented MP4 audio track as a `ContainerTrack`. */
+export declare function openMp4Track(source: ByteRangeSource, initialHead: Uint8Array, trackId?: number, signal?: AbortSignal): Promise<ContainerTrack>;
 /** The index of the first packet whose span ends after `time`. */
 export declare function packetAt(track: Mp4AudioTrack, time: number): number;

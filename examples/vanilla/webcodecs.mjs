@@ -6,7 +6,17 @@ import { createMediaCache, createWebCodecsReader } from "@lumen-timeline/media";
 import { packetAt, parseMovie, readMovie } from "@lumen-timeline/media/internal";
 import { tone } from "./media/tone.mjs";
 
-const url = (name) => "/examples/vanilla/media/tone-" + name + ".mp4";
+const files = {
+  flac: "tone-flac.mp4",
+  opus: "tone-opus.mp4",
+  aac: "tone-aac.mp4",
+  "fmp4-opus": "tone-fmp4-opus.mp4",
+  "fmp4-aac": "tone-fmp4-aac.mp4",
+  "webm-opus": "tone-opus.webm",
+  "ogg-opus": "tone-opus.ogg",
+  "ogg-flac": "tone-flac.ogg",
+};
+const url = (name) => "/examples/vanilla/media/" + (files[name] ?? `tone-${name}.mp4`);
 
 /** A file read by range request, logging each range it fetched. */
 async function httpSource(name, log) {
