@@ -109,6 +109,17 @@ export interface RowLayout {
     readonly takeLanes?: TakeLanes | undefined;
     /** Collects the take lanes' rectangles. */
     readonly takeBoxes?: TakeBox[] | undefined;
+    /**
+     * Lanes drawn as coverage instead of clip by clip, far zoomed out. Each run
+     * shades columns `x` to `x + width` at `level` of `coverageLevels`.
+     */
+    readonly coverage?: readonly LaneCoverage[] | undefined;
+}
+/** A lane drawn as the share of each column its clips cover. */
+export interface LaneCoverage {
+    readonly lane: number;
+    /** Runs as `x, width, level` triples, in CSS pixels from the viewport's left edge. */
+    readonly runs: readonly number[];
 }
 /** Where a label starts after its clip's left edge. */
 export declare const labelInset = 8;
