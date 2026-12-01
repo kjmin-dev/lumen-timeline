@@ -212,8 +212,9 @@ describe("built documentation site", () => {
         if (res.status() >= 400) errors.push(`HTTP ${res.status()} ${res.url()}`);
       });
 
+      // Wait for each demo's readiness signal; media requests can outlive initialization.
       // 1. Landing page + live studio demo inside srcdoc iframe
-      await page.goto(`${server.url}/`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/`, { waitUntil: "domcontentloaded" });
       const studioFrame = page.frameLocator('iframe[data-demo="studio"]');
       await studioFrame.locator('[data-demo-ready="studio"]').waitFor({ timeout: 15000 });
       const canvasBox = await studioFrame.locator("canvas.lt-clips").boundingBox();
@@ -253,7 +254,7 @@ describe("built documentation site", () => {
       });
 
       // 2. Korean landing page
-      await page.goto(`${server.url}/ko/`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/ko/`, { waitUntil: "domcontentloaded" });
       assert.match(await page.locator("h1").first().textContent(), /Lumen Timeline/);
       await page
         .frameLocator('iframe[data-demo="studio"]')
@@ -261,7 +262,7 @@ describe("built documentation site", () => {
         .waitFor({ timeout: 15000 });
 
       // 3. Shared sessions live two-editor demo on /guides/sync/
-      await page.goto(`${server.url}/guides/sync/`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/guides/sync/`, { waitUntil: "domcontentloaded" });
       const syncFrame = page.frameLocator('iframe[data-demo="sync"]');
       await syncFrame.locator('[data-demo-ready="sync"]').waitFor({ timeout: 15000 });
       const paneA = syncFrame.locator('[data-sync-pane="Editor A"]');
@@ -284,7 +285,7 @@ describe("built documentation site", () => {
         });
 
       // 4. The three example screens on /examples/: an edit in each reaches its panels
-      await page.goto(`${server.url}/examples/`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/examples/`, { waitUntil: "domcontentloaded" });
       const dubbing = page.frameLocator('iframe[data-demo="dubbing"]');
       await dubbing.locator('[data-demo-ready="dubbing"]').waitFor({ timeout: 20000 });
       assert.equal(await dubbing.locator("[data-dub-count]").textContent(), "9 lines");
@@ -322,7 +323,7 @@ describe("built documentation site", () => {
       await session.locator("[data-example-time]", { hasText: "9.1.1" }).first().waitFor();
 
       // 5. Interactive PackageMatrix filter on /packages/
-      await page.goto(`${server.url}/packages/`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/packages/`, { waitUntil: "domcontentloaded" });
       await page.locator('.pkg-matrix__filter button[data-show="wrapper"]').click();
       assert.match(await page.locator(".pkg-matrix__count").textContent(), /4 of 8 packages/);
 

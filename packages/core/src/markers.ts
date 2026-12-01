@@ -235,6 +235,7 @@ export function rebaseMarkers(
       plugins?.validate("marker", marker.id, marker.extensions);
     },
     "marker",
+    (namespace) => plugins?.fields(namespace),
   );
 }
 

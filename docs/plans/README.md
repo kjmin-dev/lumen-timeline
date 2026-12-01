@@ -20,5 +20,6 @@ Each plan states a user outcome, the commit it starts from, the pull requests th
 | [Clip speed and time stretch](clip-speed.md)               | Retime a clip by rate or length, played as varispeed or stretched at its own pitch                                                   | #62                |
 | [Validate the first release](first-release.md)             | Schema 2 with migrations and read-only later schemas, clip gain, the podcast editor's overlapping voices and level, external players | #66                |
 | [Draw a far zoomed-out timeline](timeline-lod.md)          | Lanes with more clips than columns draw each column's coverage; wide, selected and take-lane clips stay clips                        | #70                |
+| [Text that several people type into](text-merge.md)        | Plugin text fields typed into by ranges, merged in the sequencer's order, with undo that removes only one's own typing               | #71                |
 
 Milestones and their exit criteria are in the [roadmap](../../ROADMAP.md#milestones).

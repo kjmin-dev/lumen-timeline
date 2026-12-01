@@ -1,4 +1,10 @@
-import { TICKS_PER_SECOND as hz } from "@lumen-timeline/core";
+import {
+  TICKS_PER_SECOND as hz,
+  commands,
+  definePlugin,
+  diffText,
+  mapTextPosition,
+} from "@lumen-timeline/core";
 import { mountTimeline } from "@lumen-timeline/timeline";
 import { connectSession, createSequencer } from "@lumen-timeline/sync";
 
@@ -13,9 +19,19 @@ const id = "shared-tidal";
 const page = crypto.randomUUID();
 const channel = new BroadcastChannel("lumen-sync:" + id);
 
+// Each line's script is text that several tabs may type into at once.
+export const script = definePlugin({
+  namespace: "app.script",
+  version: 1,
+  fields: { text: { type: "text" } },
+  onSplit: ({ value }) => ({ left: value, right: { text: "" } }),
+});
+const plugins = [script];
+
 const line = (clipId, trackId, start, duration, name) => ({
   id: clipId,
   name,
+  extensions: { "app.script": { text: name } },
   trackId,
   kind: "audio",
   start: start * hz,
@@ -114,7 +130,7 @@ async function lead() {
   const best = [own, ...offers]
     .filter(Boolean)
     .reduce((a, b) => (!a || b.project.revision > a.project.revision ? b : a), null);
-  const sequencer = createSequencer({ id, project: best ?? project });
+  const sequencer = createSequencer({ id, project: best ?? project, plugins });
   const connections = new Map();
   leader = {
     sequencer,
@@ -151,6 +167,7 @@ export const session = connectSession({
   deadline,
   retry: 500,
   poll: 2000,
+  plugins,
 });
 const log = document.querySelector("#log");
 function note(text) {
@@ -200,9 +217,100 @@ export const ready = session.ready.then((editor) => {
     (s) => s.revision,
     () => show(),
   );
+  bindScript(editor);
   show();
   return editor;
 });
+
+// --- The script line -------------------------------------------------------
+// The field edits the selected clip's line, or the first one. Each change the
+// user makes is sent as the range it replaced, against the text the field
+// showed; text typed in other tabs arrives in the field with the caret carried
+// past it. While an input method is composing, other tabs' typing waits.
+const field = document.querySelector("#script");
+const scriptOf = (editor, clipId) => {
+  const clip = editor.getSnapshot().clips.find((candidate) => candidate.id === clipId);
+  const text = clip?.extensions?.["app.script"]?.text;
+  return typeof text === "string" ? text : "";
+};
+function bindScript(editor) {
+  let clipId = null;
+  let shown = "";
+  let composing = false;
+  const target = () => editor.session.getSelection()[0] ?? editor.getSnapshot().clips[0]?.id;
+  function refresh() {
+    const next = target() ?? null;
+    if (next !== clipId) {
+      clipId = next;
+      shown = clipId ? scriptOf(editor, clipId) : "";
+      field.value = shown;
+      field.disabled = !clipId;
+      document.querySelector("#script-clip").textContent = clipId ?? "—";
+      return;
+    }
+    if (!clipId || composing) return;
+    const text = scriptOf(editor, clipId);
+    if (text === shown) return;
+    const changes = diffText(shown, text);
+    const focused = document.activeElement === field;
+    const start = field.selectionStart ?? 0;
+    const end = field.selectionEnd ?? 0;
+    field.value = text;
+    shown = text;
+    if (focused)
+      field.setSelectionRange(mapTextPosition(start, changes), mapTextPosition(end, changes));
+  }
+  field.addEventListener("input", () => {
+    if (!clipId || field.value === shown) return;
+    // The field already shows this edit, so the commit it makes is not news.
+    const base = shown;
+    shown = field.value;
+    const result = editor.dispatch(
+      commands.editText({
+        target: "clip",
+        id: clipId,
+        namespace: "app.script",
+        field: "text",
+        base,
+        edits: diffText(base, field.value),
+      }),
+    );
+    if (result.ok) return;
+    // Held under confirmed, the typing appears once the leader accepts it.
+    // Refused, as while offline under online, it never does.
+    if (!result.held) note("Typing refused (" + result.code + ")");
+    shown = base;
+    field.value = base;
+  });
+  field.addEventListener("compositionstart", () => (composing = true));
+  field.addEventListener("compositionend", () => {
+    composing = false;
+    refresh();
+  });
+  // The field's own undo is the editor's: it removes only this tab's typing.
+  field.addEventListener("beforeinput", (event) => {
+    if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return;
+    event.preventDefault();
+    if (event.inputType === "historyUndo") editor.history.undo();
+    else editor.history.redo();
+  });
+  // A rebuild commits the confirmed document first and then each pending
+  // edit, so the field reads the text once the session is done with it.
+  // Read between those commits, this tab's own unconfirmed typing would seem
+  // to vanish and return, and the caret would land before it.
+  let queued = false;
+  const later = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      refresh();
+    });
+  };
+  editor.subscribe((s) => s, later);
+  editor.session.subscribeSelection(later);
+  refresh();
+}
 
 // --- Going offline and back ----------------------------------------------
 export function goOffline() {

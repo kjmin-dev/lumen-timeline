@@ -18,9 +18,11 @@ const backends = (process.argv[3] ?? "canvas2d,webgl2,webgpu").split(",");
 const server = await serve();
 // Chromium runs in its new headless mode, where a WebGPU canvas survives being
 // shown. LUMEN_SOFTWARE_GPU=1 forces SwiftShader for WebGL2 and WebGPU, as on a
-// CI machine without a GPU, where the 8 ms target is reported but not checked:
-// its figures come from real hardware.
+// CI machine without a GPU.
 const software = process.env.LUMEN_SOFTWARE_GPU === "1";
+// Shared CI runners and software rendering report timings. Enforce the
+// absolute target on reference hardware; check relative costs everywhere.
+const enforcePaintBudget = !process.env.CI && !software;
 const browser = await { chromium, firefox, webkit }[engine].launch(
   engine === "chromium"
     ? {
@@ -359,7 +361,8 @@ try {
     assert.equal(fewer.diagnostics.aggregatedLanes, counts.rows, backend + " fewer: aggregated");
     assert.equal(every.diagnostics.aggregatedLanes, 0, backend + " aggregateBelow 0");
     // Work within the rendering target, and not growing with the clips.
-    if (!software) assert.ok(paint.p95 <= 8, `${backend}: paint p95 ${paint.p95.toFixed(2)} ms`);
+    if (enforcePaintBudget)
+      assert.ok(paint.p95 <= 8, `${backend}: paint p95 ${paint.p95.toFixed(2)} ms`);
     // A quarter of the clips lays out the same clips one by one, and takes about
     // as long: medians, with room for engines whose timers count whole milliseconds.
     assert.equal(

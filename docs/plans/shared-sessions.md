@@ -111,7 +111,7 @@ Each item is useful without sync, and none adds a dependency or network code to 
 ## Outside the document
 
 - **Presence.** Selection, playhead and audition state travel as `presence`. Each editor draws the others' from the last message.
-- **Text.** Script lines and translations that two people type into at once need a text merge. Entity data replaces whole values. A field declared as text should delegate to a text CRDT. The field `type` in the plugin design is where that declaration belongs, and plugins are not built yet, so this plan leaves text to a later one.
+- **Text.** Script lines and translations that two people type into at once need a text merge. Entity data replaces whole values. A field declared as text should delegate to a text CRDT. The field `type` in the plugin design is where that declaration belongs, and plugins are not built yet, so this plan leaves text to a later one. _Delivered by the [text merge plan](text-merge.md): a plugin declares its text fields, and typing travels as ranges merged in the sequencer's order rather than through a CRDT, so the payload stays a plain string._
 - **Persistence.** The package exposes the sequencer's snapshot and the accepted entries after it. Where and when they are stored is the host's choice.
 - **Disconnects.** The confirmation policy decides whether editing continues. Pending transactions are submitted after `hello` while their deadline holds. Under `queue`, the longer an editor stays away, the more of its pending work may no longer apply when it returns; each such transaction is dropped and reported, never applied in part.
 
