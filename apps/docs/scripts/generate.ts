@@ -705,11 +705,16 @@ async function generateMeasurements(): Promise<void> {
   const peaks = await readJson("peaks.json");
   const commit = await readJson("commit.json");
   const session = await readJson("session.json");
+  const capture = await readJson("av-capture.json");
 
   // 1. Rendering benchmark
   const renderMachine = readObj(render["machine"], "render.machine");
   const renderBrowser = readObj(render["browser"], "render.browser");
   const renderBackends = readObj(render["backends"], "render.backends");
+  // Repeated runs record medians and the run-to-run spread per backend.
+  const renderSummary =
+    render["summary"] === undefined ? undefined : readObj(render["summary"], "render.summary");
+  const renderRuns = typeof render["runs"] === "number" ? render["runs"] : 1;
   const renderRows: string[][] = [];
   for (const [key, label] of [
     ["webgl2", "WebGL2"],
@@ -727,10 +732,17 @@ async function generateMeasurements(): Promise<void> {
     const warmBuilt = readObj(warm["built"], `${key}.warm.built`);
     const warmDrawn = readObj(warm["drawn"], `${key}.warm.drawn`);
     const memory = readObj(entry["memory"], `${key}.memory`);
+    const spread = renderSummary && readObj(renderSummary[key], `render.summary.${key}`);
     renderRows.push([
       label,
       `${readNum(work, "p50", "work").toFixed(1)} / ${readNum(work, "p95", "work").toFixed(1)} / ${readNum(work, "p99", "work").toFixed(1)} ms`,
       `${(readNum(trace, "missedShare", "trace") * 100).toFixed(2)}%`,
+      ...(spread
+        ? [
+            `${readNum(spread, "workP95", key).toFixed(1)} ± ${readNum(spread, "workP95Spread", key).toFixed(1)} ms (max ${readNum(spread, "workP95Max", key).toFixed(1)})`,
+            `${(readNum(spread, "missedShare", key) * 100).toFixed(2)} ± ${(readNum(spread, "missedShareSpread", key) * 100).toFixed(2)}% (max ${(readNum(spread, "missedShareMax", key) * 100).toFixed(2)}%)`,
+          ]
+        : []),
       `${Math.round(readNum(coldBuilt, "p50", "coldBuilt"))} / ${Math.round(readNum(coldDrawn, "p50", "coldDrawn"))} ms`,
       `${Math.round(readNum(warmBuilt, "p50", "warmBuilt"))} / ${Math.round(readNum(warmDrawn, "p50", "warmDrawn"))} ms`,
       mib(readNum(memory, "jsHeap", "memory")),
@@ -738,6 +750,29 @@ async function generateMeasurements(): Promise<void> {
       mib(readNum(memory, "gpu", "memory")),
     ]);
   }
+
+  // A/V sync measured from captured output.
+  const captureRuns = Array.isArray(capture["runs"]) ? capture["runs"] : [];
+  const captureRows: string[][] = captureRuns.map((value, i) => {
+    const run = readObj(value, `av-capture.runs.${i}`);
+    const captured = readObj(run["captured"], `av-capture.runs.${i}.captured`);
+    const graph = readObj(run["graph"], `av-capture.runs.${i}.graph`);
+    const browser = readObj(run["browser"], `av-capture.runs.${i}.browser`);
+    const machine = readObj(run["machine"], `av-capture.runs.${i}.machine`);
+    const delay = readNum(run, "injectedDelayMs", "run");
+    const signed = (n: number): string => (n >= 0 ? "+" : "") + n.toFixed(2);
+    return [
+      `${Math.round(readNum(run, "seconds", "run") / 60)} min${delay ? `, ${delay} ms delay inserted` : ""}`,
+      `${readStr(machine, "cpu", "machine")}, ${readStr(browser, "name", "browser")} ${readStr(browser, "version", "browser")}`,
+      `${readNum(captured, "pairs", "captured")}/${readNum(run, "seconds", "run")}`,
+      `${readNum(captured, "p95AbsoluteMs", "captured").toFixed(2)} ms`,
+      `${readNum(captured, "maxAbsoluteMs", "captured").toFixed(2)} ms`,
+      `${signed(readNum(captured, "firstMinuteMeanMs", "captured"))} / ${signed(readNum(captured, "lastMinuteMeanMs", "captured"))} ms`,
+      `${signed(readNum(captured, "driftMsPerMinute", "captured"))} ms/min`,
+      `${readNum(graph, "p95AbsoluteMs", "graph").toFixed(2)} ms`,
+      run["passed"] === true ? "yes" : "no",
+    ];
+  });
 
   // 2. Framework wrappers benchmark
   const wrapMachine = readObj(wrappers["machine"], "wrappers.machine");
@@ -814,12 +849,13 @@ async function generateMeasurements(): Promise<void> {
       `${REPO}/docs/measurements` +
       "). Reproduce them locally with the `npm run bench:*` scripts.",
     "## 20,000-clip rendering trace",
-    `Recorded ${readStr(render, "recorded", "render").slice(0, 10)} on ${readStr(renderMachine, "cpu", "render.machine")} (${readStr(renderBrowser, "name", "render.browser")} ${readStr(renderBrowser, "version", "render.browser")}). 60-second pan, zoom and drag trace over 40 tracks, 20,000 clips, 1080p video and eight audio sources. [Raw JSON](${REPO}/docs/measurements/render.json)`,
+    `Recorded ${readStr(render, "recorded", "render").slice(0, 10)} on ${readStr(renderMachine, "cpu", "render.machine")} (${readStr(renderBrowser, "name", "render.browser")} ${readStr(renderBrowser, "version", "render.browser")}). 60-second pan, zoom and drag trace over 40 tracks, 20,000 clips, 1080p video and eight audio sources.${renderSummary ? ` ${renderRuns} runs: the detailed columns are each backend's median run by p95, and the run columns give the median ± the spread between the largest and smallest run, with the worst run.` : ""} [Raw JSON](${REPO}/docs/measurements/render.json)`,
     table(
       [
         "Backend",
         "Frame work p50 / p95 / p99",
         "Missed refreshes",
+        ...(renderSummary ? ["p95 over runs", "Missed over runs"] : []),
         "Cold seek: built / drawn",
         "Warm seek: built / drawn",
         "JS heap",
@@ -827,6 +863,22 @@ async function generateMeasurements(): Promise<void> {
         "GPU",
       ],
       renderRows,
+    ),
+    "## A/V sync from captured output",
+    `Each run plays the 30 fps flash-and-pulse fixture in Google Chrome with its audio routed to a loopback device. ScreenCaptureKit times each flash at the window server's display time and an IOProc times each pulse at the device, on the same host clock; the same run also measures each pair at the audio graph. A run passes when p95 is within one frame (33.33 ms) with at most 1% of pairs missing; one with a delay inserted must fail. [Raw JSON](${REPO}/docs/measurements/av-capture.json)`,
+    table(
+      [
+        "Run",
+        "Machine and browser",
+        "Pairs",
+        "p95 |offset|",
+        "Max |offset|",
+        "Mean, first / last minute",
+        "Drift",
+        "Graph p95",
+        "As expected",
+      ],
+      captureRows,
     ),
     "## Framework wrappers vs. vanilla",
     `Recorded ${readStr(wrappers, "recorded", "wrappers").slice(0, 10)} on ${readStr(wrapMachine, "cpu", "wrappers.machine")} (${readStr(wrapBrowser, "name", "wrappers.browser")} ${readStr(wrapBrowser, "version", "wrappers.browser")}), five production runs over WebGL2. [Raw JSON](${REPO}/docs/measurements/wrappers.json)`,

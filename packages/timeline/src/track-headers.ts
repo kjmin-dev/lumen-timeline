@@ -1,6 +1,7 @@
 import { commands } from "@lumen-timeline/core";
 import type { EditResult, Editor, Track } from "@lumen-timeline/core";
 import type { ResolvedChrome, ResolvedUiLabels } from "./config.ts";
+import { shortcutKey } from "./dom.ts";
 import type { TrackHeaderRenderer } from "./types.ts";
 
 /** A track row as the header list needs it, in content CSS pixels. */
@@ -104,6 +105,8 @@ export interface TrackHeaderOptions {
   readonly renderer: () => TrackHeaderRenderer | undefined;
   readonly scrollToTrack: (trackId: string) => void;
   readonly report: (result: EditResult) => void;
+  /** Speaks a result through the view's live region. */
+  readonly announce: (text: string) => void;
 }
 
 export interface TrackHeaders {
@@ -158,7 +161,7 @@ const maxScrollStep = 14;
  */
 export function createTrackHeaders(options: TrackHeaderOptions): TrackHeaders {
   const { root, list, pin, scroll, editor, signal } = options;
-  const { rows, chrome, readOnly, shortcuts, uiLabels, renderer, report } = options;
+  const { rows, chrome, readOnly, shortcuts, uiLabels, renderer, report, announce } = options;
   const doc = list.ownerDocument;
   const windowProxy = doc.defaultView;
   if (!windowProxy) throw new Error("Mount the timeline in a document with a window");
@@ -178,11 +181,6 @@ export function createTrackHeaders(options: TrackHeaderOptions): TrackHeaders {
   let scrollFrame = 0;
   let swallowClick = false;
   let refocusing = false;
-  const live = doc.createElement("div");
-  live.className = "lt-live";
-  live.setAttribute("aria-live", "polite");
-  live.setAttribute("aria-atomic", "true");
-  root.append(live);
   list.setAttribute("role", "list");
 
   const canRename = (): boolean => {
@@ -447,10 +445,6 @@ export function createTrackHeaders(options: TrackHeaderOptions): TrackHeaders {
     setTabStop(trackId);
     options.scrollToTrack(trackId);
     headerOf(trackId)?.element.focus({ preventScroll: true, focusVisible: ring });
-  }
-
-  function announce(text: string): void {
-    live.textContent = live.textContent === text ? text + " " : text;
   }
 
   function reorder(trackId: string, slot: number): boolean {
@@ -785,7 +779,7 @@ export function createTrackHeaders(options: TrackHeaderOptions): TrackHeaders {
       if (edits && startRename(header)) e.preventDefault();
       return;
     }
-    const letter = e.key.toLowerCase();
+    const letter = shortcutKey(e);
     if (plain && onHeader && edits && !isCustom(header) && (letter === "m" || letter === "s")) {
       if (!canSwitch()) return;
       e.preventDefault();
@@ -826,7 +820,6 @@ export function createTrackHeaders(options: TrackHeaderOptions): TrackHeaders {
       for (const header of headers.values()) header.element.remove();
       headers.clear();
       byElement.clear();
-      live.remove();
     },
   };
 }

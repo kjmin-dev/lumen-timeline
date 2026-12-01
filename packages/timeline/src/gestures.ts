@@ -14,7 +14,8 @@ import type {
   TickRange,
 } from "@lumen-timeline/core";
 import type { ResolvedChrome, ResolvedUiLabels } from "./config.ts";
-import { element, tagName } from "./dom.ts";
+import { element, shortcutKey, tagName } from "./dom.ts";
+import { fillTemplate } from "./track-headers.ts";
 import type { Listen } from "./dom.ts";
 import type { Box, Span, Viewport } from "./geometry.ts";
 import type {
@@ -67,6 +68,10 @@ export interface EditingOptions {
   readonly getView: () => Viewport;
   readonly setGhost: (clips: readonly Clip[]) => void;
   readonly message: HTMLElement;
+  /** Speaks a result through the view's live region. */
+  readonly announce: (text: string) => void;
+  /** Formats a timeline position as the view shows it. */
+  readonly formatTick: (tick: Tick) => string;
   /** Where the undo and redo buttons go: the view's toolbar. */
   readonly history: HTMLElement;
   /** The snap settings now, which the host can change while the view is mounted. */
@@ -243,6 +248,8 @@ export function bindEditing({
   getView,
   setGhost,
   message,
+  announce,
+  formatTick,
   history,
   config,
   readOnly,
@@ -318,6 +325,22 @@ export function bindEditing({
     redoButton.textContent = redoButton.title = text.redo;
     buttons();
   }
+  // Speaks where an edited clip now lies.
+  function announceClip(clipId: string): void {
+    const clip = editor.getSnapshot().clips.find((c) => c.id === clipId);
+    if (!clip) return;
+    announce(
+      fillTemplate(uiLabels().clipEdited, {
+        name: clip.name ?? clip.id,
+        start: formatTick(clip.start),
+        end: formatTick(clip.start + clip.duration),
+      }),
+    );
+  }
+  function announceHistory(result: EditResult, mode: "undo" | "redo"): void {
+    if (result.ok && !result.unchanged)
+      announce(mode === "undo" ? uiLabels().undone : uiLabels().redone);
+  }
   function apply(edge: Edge, delta: number): void {
     if (readOnly()) return;
     const ids = editor.session.getSelection();
@@ -327,7 +350,10 @@ export function bindEditing({
       edge === "move"
         ? commands.moveClips({ clipIds: ids, delta })
         : commands.trimClip({ clipId: first, edge, delta });
-    report(editor.dispatch(cmd));
+    const result = report(editor.dispatch(cmd));
+    if (!result.ok || result.unchanged) return;
+    if (ids.length === 1) announceClip(first);
+    else announce(fillTemplate(uiLabels().clipsMoved, { count: ids.length }));
   }
   /** Sets the single selected clip's speed, in percent of normal. */
   function retime(percent: number): void {
@@ -335,15 +361,22 @@ export function bindEditing({
     const ids = editor.session.getSelection();
     const only = ids[0];
     if (ids.length !== 1 || only === undefined) return;
-    report(editor.dispatch(commands.retimeClip({ clipId: only, rate: percent / 100 })));
+    const result = report(
+      editor.dispatch(commands.retimeClip({ clipId: only, rate: percent / 100 })),
+    );
+    if (result.ok && !result.unchanged) announceClip(only);
   }
   function split(): void {
     if (readOnly()) return;
     const ids = editor.session.getSelection();
     const only = ids[0];
     if (ids.length !== 1 || only === undefined) return;
-    const result = report(editor.dispatch(commands.splitClip({ clipId: only, at: playhead() })));
-    if (result.ok && !result.unchanged) editor.session.select(result.createdIds);
+    const at = playhead();
+    const name = editor.getSnapshot().clips.find((c) => c.id === only)?.name ?? only;
+    const result = report(editor.dispatch(commands.splitClip({ clipId: only, at })));
+    if (!result.ok || result.unchanged) return;
+    editor.session.select(result.createdIds);
+    announce(fillTemplate(uiLabels().clipSplit, { name, time: formatTick(at) }));
   }
   // Stretching shows a column cursor, trimming the plain resize arrows.
   const edgeCursor = (): string => (edgeMode() === "stretch" ? "col-resize" : "ew-resize");
@@ -541,10 +574,11 @@ export function bindEditing({
       return;
     }
     if (drag || readOnly() || !shortcuts() || tagName(e.target) === "BUTTON") return;
-    const key = e.key.toLowerCase();
+    const key = shortcutKey(e);
     if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
       e.preventDefault();
-      report(key === "y" || e.shiftKey ? editor.history.redo() : editor.history.undo());
+      const mode = key === "y" || e.shiftKey ? "redo" : "undo";
+      announceHistory(report(editor.history[mode]()), mode);
     } else if (e.target === surface) {
       if (key === "s" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -589,10 +623,10 @@ export function bindEditing({
   });
   listen(splitButton, "click", split);
   listen(undoButton, "click", () => {
-    if (!readOnly()) report(editor.history.undo());
+    if (!readOnly()) announceHistory(report(editor.history.undo()), "undo");
   });
   listen(redoButton, "click", () => {
-    if (!readOnly()) report(editor.history.redo());
+    if (!readOnly()) announceHistory(report(editor.history.redo()), "redo");
   });
   const offSelection = editor.session.subscribeSelection(() => {
     cancel();

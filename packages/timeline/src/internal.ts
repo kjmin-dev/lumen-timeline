@@ -51,3 +51,4 @@ export {
   sameUiLabels,
 } from "./config.ts";
 export { dropSlot, fillTemplate, gainText, moveToSlot, renamedTo } from "./track-headers.ts";
+export { shortcutKey } from "./dom.ts";

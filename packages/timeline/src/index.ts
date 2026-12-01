@@ -35,7 +35,7 @@ import type {
 } from "@lumen-timeline/core";
 import { captionWords } from "./captions.ts";
 import type { CaptionWords } from "./captions.ts";
-import { element, isTag } from "./dom.ts";
+import { element, isTag, shortcutKey } from "./dom.ts";
 import type { Listen } from "./dom.ts";
 import type { Box, Packed, Viewport } from "./geometry.ts";
 import type {
@@ -165,7 +165,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
   root.innerHTML = `
     <div class="lt-tools">
       <button type="button" data-play>Play</button>
-      <span class="lt-lcd"><output class="lt-time"></output><span class="lt-duration"></span></span>
+      <span class="lt-lcd"><output class="lt-time" role="timer"></output><span class="lt-duration"></span></span>
       <label data-clip-nav><span data-clip-label>Clip</span> <select aria-label="Clip navigator"></select></label>
       <label data-marker-nav><span data-marker-label>Marker</span> <select aria-label="Marker navigator"></select></label>
       <span class="lt-spacer"></span><span class="lt-history"></span>
@@ -188,7 +188,8 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     <form class="lt-marker-edit"><label><span data-marker-input-label>Marker label</span> <input type="text" aria-label="Marker label"></label>
       <button type="submit" data-marker-rename>Rename marker</button>
       <button type="button" data-marker-remove>Remove marker</button></form>
-    <div class="lt-message" role="status"></div>`;
+    <div class="lt-message" role="status"></div>
+    <div class="lt-live" aria-live="polite" aria-atomic="true"></div>`;
   container.append(root);
   const tools = element(root, ".lt-tools", "div"),
     rulerRow = element(root, "[data-ruler-row]", "div"),
@@ -208,7 +209,8 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     head = element(root, ".lt-head", "div");
   const navigator = element(root, "select", "select"),
     pan = element(root, ".lt-pan input", "input"),
-    message = element(root, ".lt-message", "div");
+    message = element(root, ".lt-message", "div"),
+    live = element(root, ".lt-live", "div");
   const play = element(root, "[data-play]", "button"),
     time = element(root, ".lt-time", "output"),
     total = element(root, ".lt-duration", "span");
@@ -297,6 +299,10 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
 
   const formatTick = (tick: Tick): string =>
     customFormatTime ? customFormatTime(tick) : defaultFormatTime(tick);
+  // Results a screen reader speaks. Repeating the same text still announces.
+  function announce(text: string): void {
+    live.textContent = live.textContent === text ? text + " " : text;
+  }
 
   function applyChrome(): void {
     tools.hidden = !chrome.toolbar;
@@ -1086,8 +1092,9 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
   }
   // `[` and `]` step between markers; `M` adds one at the playhead.
   function markerKey(e: KeyboardEvent): void {
-    if (!shortcuts || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-    const key = e.key.toLowerCase();
+    if (!shortcuts || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey)
+      return;
+    const key = shortcutKey(e);
     if (key === "m") {
       if (readOnly) return;
       e.preventDefault();
@@ -1261,8 +1268,9 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
   win.addEventListener("pointerup", released, { signal: events.signal });
   win.addEventListener("pointercancel", released, { signal: events.signal });
   listen(surface, "keydown", (e) => {
-    if (!shortcuts || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key.toLowerCase() !== "t") return;
+    if (!shortcuts || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey)
+      return;
+    if (shortcutKey(e) !== "t") return;
     const ids = editor.session.getSelection();
     const only = ids.length === 1 ? ids[0] : undefined;
     if (only === undefined) return;
@@ -1279,8 +1287,9 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
   });
   // R flips edge drags between trimming and stretching.
   listen(surface, "keydown", (e) => {
-    if (!shortcuts || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key.toLowerCase() !== "r" || e.target !== surface) return;
+    if (!shortcuts || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey)
+      return;
+    if (shortcutKey(e) !== "r" || e.target !== surface) return;
     e.preventDefault();
     setEdgeMode(edgeMode === "stretch" ? "trim" : "stretch", true);
   });
@@ -1394,6 +1403,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       scrollToTrack(trackId);
     },
     report: reportEdit,
+    announce,
   });
   const editing = bindEditing({
     root,
@@ -1408,6 +1418,8 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       paintOverlay();
     },
     message,
+    announce,
+    formatTick,
     history: historySlot,
     config: () => (snapOn ? config : freeConfig),
     readOnly: () => readOnly,

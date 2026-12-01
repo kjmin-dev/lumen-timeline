@@ -3,13 +3,23 @@ import { bufferCatalog, bufferTakes, listTakes } from "./buffer-fixture.mjs";
 import { VideoTransport } from "./transport.mjs";
 import { createTake, frameObserver } from "./browser.mjs";
 
-export async function soak(seconds) {
+// Plays `seconds` of the looping fixture and pairs each flash with its pulse at
+// the audio graph. With `sinkId`, the same output also plays to that device so
+// an external capture can measure it there; `delaySeconds` delays both, as a
+// negative control.
+export async function soak(seconds, { sinkId, delaySeconds = 0, times = false } = {}) {
   const video = document.querySelector("video");
-  const ctx = new AudioContext({ latencyHint: "interactive" });
+  const ctx = new AudioContext({ latencyHint: "interactive", ...(sinkId ? { sinkId } : {}) });
   await ctx.resume();
   await ctx.audioWorklet.addModule("/experiments/sync/probe.js");
   const probe = new AudioWorkletNode(ctx, "sample-probe");
   probe.connect(ctx.destination);
+  // The scheduler plays into `output`, which feeds the silent probe and, when
+  // a device is named, the device itself.
+  const output = ctx.createDelay(1);
+  output.delayTime.value = delaySeconds;
+  output.connect(probe);
+  if (sinkId) output.connect(ctx.destination);
   const pulses = [];
   probe.port.onmessage = ({ data }) => {
     if (data.code < 128) return;
@@ -39,7 +49,7 @@ export async function soak(seconds) {
       takes: bufferTakes(takes),
     },
   });
-  const transport = new VideoTransport(video, ctx, probe, {
+  const transport = new VideoTransport(video, ctx, output, {
     editor,
     catalog: bufferCatalog(takes),
     resolveBuffer: (span) => takes[span.assetId].buffer,
@@ -74,7 +84,12 @@ export async function soak(seconds) {
         continue;
       }
       used.add(matches[0]);
-      samples.push({ second, offset: matches[0].time - f.time });
+      samples.push({
+        second,
+        offset: matches[0].time - f.time,
+        flash: f.time,
+        pulse: matches[0].time,
+      });
     }
     const absolute = samples.map((x) => Math.abs(x.offset)).sort((a, b) => a - b);
     const p95 = absolute[Math.ceil(absolute.length * 0.95) - 1] ?? Infinity;
@@ -93,6 +108,10 @@ export async function soak(seconds) {
     return {
       seconds,
       segments,
+      // With `times`, each pair's flash and pulse on the page's clock.
+      ...(times
+        ? { times: samples.map(({ second, flash, pulse }) => [second, flash, pulse]) }
+        : {}),
       phaseResets: transport.phaseResets,
       elapsedSeconds: (performance.now() - wallStart) / 1000,
       observed: samples.length,
@@ -100,6 +119,9 @@ export async function soak(seconds) {
       missingSeconds,
       observations,
       sampleRate: ctx.sampleRate,
+      baseLatencyMs: ctx.baseLatency * 1000,
+      outputLatencyMs: ctx.outputLatency * 1000,
+      visibility: document.visibilityState,
       firstMinuteMeanMs: mean(samples.filter((x) => x.second <= 60)),
       lastMinuteMeanMs: mean(samples.filter((x) => x.second > seconds - 60)),
       maxAbsoluteMs: absolute.at(-1),
@@ -113,6 +135,7 @@ export async function soak(seconds) {
     frames.stop();
     transport.dispose();
     editor.dispose();
+    output.disconnect();
     probe.disconnect();
     video.pause();
     await ctx.close();
