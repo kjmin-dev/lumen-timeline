@@ -9,6 +9,7 @@ import type {
   ProjectSnapshot,
 } from "@lumen-timeline/core";
 import { canonical, isMessage, sameJson } from "./util.ts";
+import { computeTextChanges, pluginTextFields } from "./text-changes.ts";
 import type {
   AcceptedMessage,
   JoinedMessage,
@@ -98,6 +99,7 @@ export function connectSession({
   let timerKind: "retry" | "poll" | null = null;
   let deadlineTimer: unknown = null;
   const listeners = new Set<(report: SyncReport) => void>();
+  const textFields = pluginTextFields(plugins);
   const { promise: ready, resolve, reject: fail } = Promise.withResolvers<Editor>();
   // A session disposed before it is ready rejects `ready`, which a host may not await.
   ready.catch(() => {});
@@ -192,12 +194,20 @@ export function connectSession({
   // its history entry. One that no longer applies is left out of the visible
   // document. If it was sent, the sequencer still decides it, so it waits for
   // the answer; if not, it is dropped and reported.
-  function rebuild(): void {
+  function rebuild(
+    remoteCommit: EditCommit | null = null,
+    pendingCommits: readonly EditCommit[] = [],
+    priorVisible?: ProjectSnapshot,
+    priorApplied: readonly EditCommit[] = [],
+  ): void {
     if (!visible || !confirmed) return;
     const view = visible;
+    const beforeVisible = priorVisible ?? view.getSnapshot();
+    const appliedCommits: EditCommit[] = [...priorApplied];
     replaying = true;
     try {
-      view.replace(confirmed.getSnapshot());
+      const replaced = view.replace(confirmed.getSnapshot());
+      if (replaced.ok && !replaced.unchanged) appliedCommits.push(replaced);
       for (const item of pending.slice()) {
         if (item.held) continue;
         const result = view.dispatch(
@@ -213,11 +223,23 @@ export function connectSession({
             reason: result.reason,
             commands: item.commands,
           });
-        } else if (!result.unchanged) item.commit = result;
+        } else if (!result.unchanged) {
+          item.commit = result;
+          appliedCommits.push(result);
+        }
       }
     } finally {
       replaying = false;
     }
+    const changes = computeTextChanges({
+      beforeVisible,
+      afterVisible: view.getSnapshot(),
+      remoteCommit,
+      pendingCommits,
+      appliedCommits,
+      pluginFields: textFields,
+    });
+    if (changes.length) report({ type: "text", changes });
     report({ type: "pending", count: pending.length });
   }
 
@@ -292,6 +314,9 @@ export function connectSession({
       hello();
       return;
     }
+    const pendingCommits = pending.flatMap((candidate) =>
+      !candidate.held && candidate.commit ? [candidate.commit] : [],
+    );
     const result = confirmed.dispatch(message.commands, { history: "ignore" });
     if (!result.ok || result.unchanged || result.revision !== message.revision) {
       // The confirmed document no longer matches the sequencer's: start over from its snapshot.
@@ -307,34 +332,50 @@ export function connectSession({
     if (item) {
       const ahead = pending.indexOf(item) > 0;
       remove(item);
-      if (item.held) return applyHeld(item, message);
+      if (item.held) return applyHeld(item, message, result);
       // The visible document already shows exactly this.
       if (!ahead && canonical(item.commands) === canonical(message.commands)) {
         report({ type: "pending", count: pending.length });
         return;
       }
+      rebuild();
+      return;
     }
-    rebuild();
+    rebuild(result, pendingCommits);
   }
   // A held transaction was accepted: apply it as the user's own edit, so it
   // enters local history, then match the confirmed document exactly.
-  function applyHeld(item: Pending, message: AcceptedMessage): void {
+  function applyHeld(item: Pending, message: AcceptedMessage, remoteCommit: EditCommit): void {
     if (!visible || !confirmed) return;
     const view = visible;
+    const beforeVisible = view.getSnapshot();
+    const appliedCommits: EditCommit[] = [];
     replaying = true;
     try {
-      if (item.history === "undo") view.history.undo();
-      else if (item.history === "redo") view.history.redo();
-      else
-        view.dispatch(message.commands, {
-          history: item.history === "ignore" ? "ignore" : "record",
-        });
+      const applied =
+        item.history === "undo"
+          ? view.history.undo()
+          : item.history === "redo"
+            ? view.history.redo()
+            : view.dispatch(message.commands, {
+                history: item.history === "ignore" ? "ignore" : "record",
+              });
+      if (applied.ok && !applied.unchanged) appliedCommits.push(applied);
     } finally {
       replaying = false;
     }
-    if (sameDocument(view.getSnapshot(), confirmed.getSnapshot()))
+    if (sameDocument(view.getSnapshot(), confirmed.getSnapshot())) {
+      const changes = computeTextChanges({
+        beforeVisible,
+        afterVisible: view.getSnapshot(),
+        remoteCommit,
+        pendingCommits: [],
+        appliedCommits,
+        pluginFields: textFields,
+      });
+      if (changes.length) report({ type: "text", changes });
       report({ type: "pending", count: pending.length });
-    else rebuild();
+    } else rebuild(null, [], beforeVisible, appliedCommits);
   }
   function rejected(message: RejectedMessage): void {
     if (message.actor !== actor) return;

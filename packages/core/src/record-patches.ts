@@ -1,5 +1,5 @@
 import { jsonEqual } from "./entity-data.ts";
-import { mergeExtensions } from "./text.ts";
+import { mergeExtensions, mergeTextValue } from "./text.ts";
 import type { DeclaredFields } from "./text.ts";
 import type { JsonObject } from "./types.ts";
 import { requireEdit } from "./validation.ts";
@@ -68,6 +68,7 @@ export function rebaseRecords<T extends Entity>(
   validate: (record: T) => void,
   noun: string,
   declared: DeclaredFields = () => undefined,
+  textFields?: ReadonlySet<string>,
 ): readonly RecordPatch<T>[] {
   let changed = false;
   const result = patches.map((patch) => {
@@ -107,6 +108,19 @@ export function rebaseRecords<T extends Entity>(
         if (extensions === undefined) Reflect.deleteProperty(merged, key);
         else Reflect.set(merged, key, extensions);
         continue;
+      }
+      if (textFields?.has(key) && !jsonEqual(found[key], before[key])) {
+        const was = before[key];
+        const will = after[key];
+        const now = found[key];
+        if (
+          (was === undefined || typeof was === "string") &&
+          (will === undefined || typeof will === "string") &&
+          typeof now === "string"
+        ) {
+          Reflect.set(merged, key, mergeTextValue(was, will, now));
+          continue;
+        }
       }
       if (!jsonEqual(found[key], before[key])) conflict(patch.id, "History field changed: " + key);
       if (Object.hasOwn(after, key)) Reflect.set(merged, key, after[key]);

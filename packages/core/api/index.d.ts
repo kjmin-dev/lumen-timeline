@@ -11,6 +11,6 @@ export type { SequenceExtent } from "./extent.ts";
 export type * from "./types.ts";
 export { watchMarkerCrossings } from "./crossings.ts";
 export { clipFieldChanges } from "./clip-patches.ts";
-export { applyTextEdits, diffText, mapTextPosition, mergeText } from "./text.ts";
+export { applyTextEdits, composeTextEdits, diffText, mapTextPosition, mergeText, transformTextEdits, } from "./text.ts";
 export { shallowEqual, watchEditor, watchSelect, watchSnapshots } from "./watch.ts";
 export type { EditorState, SnapshotSource, Watchable } from "./watch.ts";

@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { commands, definePlugin, diffText, mapTextPosition } from "@lumen-timeline/core";
+import {
+  applyTextEdits,
+  commands,
+  definePlugin,
+  diffText,
+  mapTextPosition,
+} from "@lumen-timeline/core";
 import type { Editor, Project, ProjectSnapshot } from "@lumen-timeline/core";
-import type { ConfirmationPolicy } from "@lumen-timeline/sync";
+import type { ConfirmationPolicy, SyncTextChange } from "@lumen-timeline/sync";
 import { assertValid, documentOf, editorOf, network, project } from "./fixtures.ts";
 import type { Peer } from "./fixtures.ts";
 
@@ -321,4 +327,223 @@ test("two people typing at one point keep their words whole", () => {
     assert.ok(text.includes(ana.typed.join("")), text);
     assert.ok(text.includes(ben.typed.join("")), text);
   }
+});
+
+test("session text reports map carets accurately on an exact tie with identical characters", () => {
+  // Both sessions type the exact same leading characters ("!!" or "가") at the
+  // exact same index at the exact same moment, then type distinct markers ("A"
+  // vs "B"). Mapping each caret through the session's reported moved edits keeps
+  // every person's typing in one piece, where diffText cannot tell whose "!" is whose.
+  for (const [prefix, seed] of [
+    ["!", 70],
+    ["!!", 71],
+    ["가", 72],
+    ["🌊", 73],
+  ] as const) {
+    const net = network({ seed, plugins: [script], start: start(), chaos: { reorder: true } });
+    net.settle();
+    const [ana, ben] = net.peers;
+    assert.ok(ana && ben);
+    const caret = new Map<Peer, number>([
+      [ana, base.length],
+      [ben, base.length],
+    ]);
+    const reports: SyncTextChange[] = [];
+    for (const peer of [ana, ben]) {
+      peer.session.subscribe((report) => {
+        if (report.type !== "text") return;
+        for (const change of report.changes) {
+          assert.equal(applyTextEdits(change.before, change.edits), change.after);
+          reports.push(change);
+          if (
+            change.target === "clip" &&
+            change.id === "line" &&
+            change.namespace === "app.script" &&
+            change.field === "text"
+          ) {
+            caret.set(peer, mapTextPosition(caret.get(peer) ?? 0, change.edits));
+          }
+        }
+      });
+    }
+    const typeChars = (peer: Peer, text: string): void => {
+      const editor = editorOf(peer);
+      for (const ch of Array.from(text)) {
+        const at = caret.get(peer) ?? 0;
+        const current = textOf(editor);
+        const result = editor.dispatch(
+          commands.editText({
+            target: "clip",
+            id: "line",
+            namespace: "app.script",
+            field: "text",
+            base: current,
+            edits: [{ from: at, to: at, insert: ch }],
+          }),
+        );
+        assert.ok(result.ok);
+        caret.set(peer, at + ch.length);
+      }
+    };
+
+    // Both type the identical prefix before either hears from the other.
+    typeChars(ana, prefix);
+    typeChars(ben, prefix);
+    net.settle();
+    assert.ok(reports.length > 0);
+    // Now each types a distinguishing suffix at their mapped caret.
+    typeChars(ana, "A");
+    typeChars(ben, "B");
+    net.settle();
+
+    const final = textOf(editorOf(ana));
+    assert.equal(textOf(editorOf(ben)), final);
+    const wordA = prefix + "A";
+    const wordB = prefix + "B";
+    assert.ok(
+      final === base + wordA + wordB || final === base + wordB + wordA,
+      `prefix=${prefix}: expected unbroken words, got ${final}`,
+    );
+    // Each caret sits directly after its own word.
+    const caretA = caret.get(ana) ?? -1;
+    const caretB = caret.get(ben) ?? -1;
+    assert.equal(final.slice(caretA - wordA.length, caretA), wordA);
+    assert.equal(final.slice(caretB - wordB.length, caretB), wordB);
+  }
+});
+
+test("session text reports cover core text fields (clip.name, track.name, marker.label) without plugins", () => {
+  const plain = project();
+  const initial: Project = {
+    ...plain,
+    tracks: plain.tracks.map((track) =>
+      track.id === "voice" ? { ...track, name: "Narrator" } : track,
+    ),
+    clips: plain.clips.map((clip) => (clip.id === "line" ? { ...clip, name: "Opening" } : clip)),
+    markers: [{ id: "m1", start: 100, label: "Cue" }],
+  };
+  const net = network({ seed: 91, start: initial, chaos: { loss: 0.1, reorder: true } });
+  net.settle();
+  const [ana, ben] = net.peers;
+  assert.ok(ana && ben);
+  const seenChanges: SyncTextChange[] = [];
+  ben.session.subscribe((report) => {
+    if (report.type === "text") seenChanges.push(...report.changes);
+  });
+
+  // Both type concurrently into clip.name, track.name and marker.label.
+  const clipName = (peer: Peer): string =>
+    editorOf(peer)
+      .getSnapshot()
+      .clips.find((c) => c.id === "line")?.name ?? "";
+  const trackName = (peer: Peer): string =>
+    editorOf(peer)
+      .getSnapshot()
+      .tracks.find((t) => t.id === "voice")?.name ?? "";
+  const markerLabel = (peer: Peer): string =>
+    editorOf(peer)
+      .getSnapshot()
+      .markers?.find((m) => m.id === "m1")?.label ?? "";
+
+  assert.ok(
+    editorOf(ana).dispatch(
+      commands.editText({
+        target: "clip",
+        id: "line",
+        field: "name",
+        base: "Opening",
+        edits: [{ from: 0, to: 0, insert: "A: " }],
+      }),
+    ).ok,
+  );
+  assert.ok(
+    editorOf(ben).dispatch(
+      commands.editText({
+        target: "clip",
+        id: "line",
+        field: "name",
+        base: "Opening",
+        edits: [{ from: 7, to: 7, insert: " (B)" }],
+      }),
+    ).ok,
+  );
+  assert.ok(
+    editorOf(ana).dispatch(
+      commands.editText({
+        target: "track",
+        id: "voice",
+        field: "name",
+        base: "Narrator",
+        edits: [{ from: 8, to: 8, insert: " (KO)" }],
+      }),
+    ).ok,
+  );
+  assert.ok(
+    editorOf(ben).dispatch(
+      commands.editText({
+        target: "track",
+        id: "voice",
+        field: "name",
+        base: "Narrator",
+        edits: [{ from: 0, to: 0, insert: "Lead " }],
+      }),
+    ).ok,
+  );
+  assert.ok(
+    editorOf(ana).dispatch(
+      commands.editText({
+        target: "marker",
+        id: "m1",
+        field: "label",
+        base: "Cue",
+        edits: [{ from: 3, to: 3, insert: " 1" }],
+      }),
+    ).ok,
+  );
+  assert.ok(
+    editorOf(ben).dispatch(
+      commands.editText({
+        target: "marker",
+        id: "m1",
+        field: "label",
+        base: "Cue",
+        edits: [{ from: 0, to: 0, insert: "Act 1 - " }],
+      }),
+    ).ok,
+  );
+  net.settle();
+
+  assert.equal(clipName(ana), "A: Opening (B)");
+  assert.equal(clipName(ben), "A: Opening (B)");
+  assert.equal(trackName(ana), "Lead Narrator (KO)");
+  assert.equal(trackName(ben), "Lead Narrator (KO)");
+  assert.equal(markerLabel(ana), "Act 1 - Cue 1");
+  assert.equal(markerLabel(ben), "Act 1 - Cue 1");
+  assert.ok(
+    seenChanges.some(
+      (c) =>
+        c.target === "clip" && c.id === "line" && c.namespace === undefined && c.field === "name",
+    ),
+  );
+  assert.ok(
+    seenChanges.some(
+      (c) =>
+        c.target === "track" && c.id === "voice" && c.namespace === undefined && c.field === "name",
+    ),
+  );
+  assert.ok(
+    seenChanges.some(
+      (c) =>
+        c.target === "marker" && c.id === "m1" && c.namespace === undefined && c.field === "label",
+    ),
+  );
+
+  // Ana undoes her edits; Ben's edits on all three core fields remain intact.
+  assert.ok(editorOf(ana).history.undo().ok);
+  assert.ok(editorOf(ana).history.undo().ok);
+  assert.ok(editorOf(ana).history.undo().ok);
+  net.settle();
+  assert.equal(markerLabel(ben), "Act 1 - Cue");
+  assert.equal(trackName(ben), "Lead Narrator");
+  assert.equal(clipName(ben), "Opening (B)");
 });

@@ -238,6 +238,15 @@ function bindScript(editor) {
   let shown = "";
   let composing = false;
   const target = () => editor.session.getSelection()[0] ?? editor.getSnapshot().clips[0]?.id;
+  function applyText(text, edits) {
+    const focused = document.activeElement === field;
+    const start = field.selectionStart ?? 0;
+    const end = field.selectionEnd ?? 0;
+    field.value = text;
+    shown = text;
+    if (focused)
+      field.setSelectionRange(mapTextPosition(start, edits), mapTextPosition(end, edits));
+  }
   function refresh() {
     const next = target() ?? null;
     if (next !== clipId) {
@@ -251,15 +260,24 @@ function bindScript(editor) {
     if (!clipId || composing) return;
     const text = scriptOf(editor, clipId);
     if (text === shown) return;
-    const changes = diffText(shown, text);
-    const focused = document.activeElement === field;
-    const start = field.selectionStart ?? 0;
-    const end = field.selectionEnd ?? 0;
-    field.value = text;
-    shown = text;
-    if (focused)
-      field.setSelectionRange(mapTextPosition(start, changes), mapTextPosition(end, changes));
+    applyText(text, diffText(shown, text));
   }
+  // Exact moved edits from the session keep carets on the right side even when
+  // two tabs type identical characters at the same point at the same moment.
+  session.subscribe((report) => {
+    if (report.type !== "text" || !clipId || composing) return;
+    for (const change of report.changes) {
+      if (
+        change.target === "clip" &&
+        change.id === clipId &&
+        change.namespace === "app.script" &&
+        change.field === "text" &&
+        change.before === shown
+      ) {
+        applyText(change.after, change.edits);
+      }
+    }
+  });
   field.addEventListener("input", () => {
     if (!clipId || field.value === shown) return;
     // The field already shows this edit, so the commit it makes is not news.

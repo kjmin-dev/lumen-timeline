@@ -216,6 +216,8 @@ export function invertMarkers(patches: readonly MarkerPatch[]): readonly MarkerP
   return invertRecords(patches);
 }
 
+const MARKER_TEXT_FIELDS: ReadonlySet<string> = new Set(["label"]);
+
 /**
  * Maps recorded marker patches onto the current markers by ID. An update keeps
  * fields changed since and owns only its own. A removal needs the whole marker.
@@ -236,6 +238,7 @@ export function rebaseMarkers(
     },
     "marker",
     (namespace) => plugins?.fields(namespace),
+    MARKER_TEXT_FIELDS,
   );
 }
 

@@ -5,6 +5,7 @@ import type {
   JsonObject,
   Project,
   ProjectSnapshot,
+  TextEdit,
   TimelinePlugin,
 } from "@lumen-timeline/core";
 
@@ -193,11 +194,29 @@ export interface SessionOptions {
 
 export type SessionStatus = "connecting" | "connected" | "disconnected";
 
+/**
+ * One text field changed on the visible editor by the session, with the exact
+ * edits turning `before` into `after`, moved past this session's pending typing.
+ * Mapping a caret through `edits` keeps it on the right side of identical text
+ * another participant typed at the same point at the same moment.
+ */
+export interface SyncTextChange {
+  readonly target: "clip" | "track" | "marker";
+  readonly id: string;
+  readonly namespace?: string | undefined;
+  readonly field: string;
+  readonly before: string;
+  readonly after: string;
+  readonly edits: readonly TextEdit[];
+}
+
 /** What the session tells its host. Each report names the commands it concerns. */
 export type SyncReport =
   | { readonly type: "status"; readonly status: SessionStatus }
   /** How many transactions wait for the sequencer. */
   | { readonly type: "pending"; readonly count: number }
+  /** Text fields changed on the visible document by the session, as exact moved edits. */
+  | { readonly type: "text"; readonly changes: readonly SyncTextChange[] }
   | {
       readonly type: "rejected";
       readonly code: string;

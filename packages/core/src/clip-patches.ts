@@ -1,6 +1,6 @@
 import { jsonEqual } from "./entity-data.ts";
 import { defined } from "./invariant.ts";
-import { mergeExtensions } from "./text.ts";
+import { mergeExtensions, mergeTextValue } from "./text.ts";
 import type { DeclaredFields } from "./text.ts";
 import { contentEnd, rateOf, roundTick } from "./time.ts";
 import type { Clip, ClipFieldChanges, ClipPatch, Tick } from "./types.ts";
@@ -404,6 +404,16 @@ function merge(found: Clip, before: Clip, after: Clip, declared: DeclaredFields)
       );
       if (extensions === undefined) delete merged.extensions;
       else merged.extensions = extensions;
+      continue;
+    }
+    if (
+      key === "name" &&
+      !jsonEqual(found.name, before.name) &&
+      (before.name === undefined || typeof before.name === "string") &&
+      (after.name === undefined || typeof after.name === "string") &&
+      typeof found.name === "string"
+    ) {
+      merged.name = mergeTextValue(before.name, after.name, found.name);
       continue;
     }
     if (!jsonEqual(found[key], before[key])) conflict(found.id, "History field changed: " + key);

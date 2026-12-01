@@ -269,10 +269,16 @@ function push(op: Operation, component: Component): void {
 /**
  * Rewrites `a` to apply after `b`, where both were made on the same text. An
  * insertion `b` made inside a range `a` deletes survives. Where both insert at
- * one point, `a`'s text goes first, unless `once` is set and `b`'s text
- * there already contains it: then `a` does not insert it again.
+ * one point, `tie` decides which goes first (`"before"` puts `a` first,
+ * `"after"` puts `b` first), unless `once` is set and `b`'s text there already
+ * contains `a`'s: then `a` does not insert it again.
  */
-function transform(a: Operation, b: Operation, once = false): Operation {
+function transform(
+  a: Operation,
+  b: Operation,
+  once = false,
+  tie: "before" | "after" = "before",
+): Operation {
   const result: Operation = [];
   let i = 0;
   let j = 0;
@@ -288,6 +294,11 @@ function transform(a: Operation, b: Operation, once = false): Operation {
     // Text b already inserted here is not inserted again.
     if (once && typeof x === "string" && typeof y === "string" && y.includes(x)) {
       nextA();
+      continue;
+    }
+    if (tie === "after" && typeof y === "string") {
+      push(result, y.length);
+      nextB();
       continue;
     }
     if (typeof x === "string") {
@@ -312,6 +323,132 @@ function transform(a: Operation, b: Operation, once = false): Operation {
     if (y === 0) nextB();
   }
   return result;
+}
+
+/** Composes two sequential operations: `b` applied after `a`. */
+function compose(a: Operation, b: Operation): Operation {
+  const result: Operation = [];
+  let i = 0;
+  let j = 0;
+  let x = a[0];
+  let y = b[0];
+  const nextA = (): void => {
+    x = a[++i];
+  };
+  const nextB = (): void => {
+    y = b[++j];
+  };
+  while (x !== undefined || y !== undefined) {
+    if (typeof x === "number" && x < 0) {
+      push(result, x);
+      nextA();
+      continue;
+    }
+    if (typeof y === "string") {
+      push(result, y);
+      nextB();
+      continue;
+    }
+    if (x === undefined || y === undefined) throw new Error("Text operations of different lengths");
+    const lenX = typeof x === "string" ? x.length : x;
+    const lenY = Math.abs(y);
+    const length = Math.min(lenX, lenY);
+    if (typeof x === "string") {
+      if (y > 0) push(result, x.slice(0, length));
+      x = x.slice(length);
+      if (!x) nextA();
+    } else {
+      push(result, y > 0 ? length : -length);
+      x -= length;
+      if (x === 0) nextA();
+    }
+    y = y > 0 ? y - length : y + length;
+    if (y === 0) nextB();
+  }
+  return result;
+}
+
+/** Validates edits against a text length without requiring the text itself. */
+function checkEditsForLength(length: number, edits: readonly TextEdit[]): readonly TextEdit[] {
+  requireEdit(
+    Number.isSafeInteger(length) && length >= 0,
+    "invalid-text-edit",
+    null,
+    "Expected a nonnegative integer text length",
+  );
+  requireEdit(isArray(edits), "invalid-text-edit", null, "Expected a list of text edits");
+  const result: TextEdit[] = [];
+  let end = 0;
+  for (const edit of edits) {
+    const value: object | undefined =
+      typeof edit === "object" && edit !== null && !isArray(edit) ? edit : undefined;
+    const from: unknown = value && Reflect.get(value, "from");
+    const to: unknown = value && Reflect.get(value, "to");
+    const insert: unknown = value && Reflect.get(value, "insert");
+    requireEdit(
+      Number.isSafeInteger(from) &&
+        Number.isSafeInteger(to) &&
+        typeof from === "number" &&
+        typeof to === "number" &&
+        typeof insert === "string",
+      "invalid-text-edit",
+      null,
+      "A text edit has integer from and to and a string insert",
+    );
+    requireEdit(
+      from >= end && to >= from && to <= length,
+      "invalid-text-edit",
+      null,
+      "Text edits are ascending, do not overlap and lie within the text",
+    );
+    requireEdit(
+      insert.isWellFormed(),
+      "invalid-text-edit",
+      null,
+      "Inserted text must be well-formed UTF-16",
+    );
+    end = to;
+    if (from === to && !insert) continue;
+    const last = result.at(-1);
+    if (last && last.to === from)
+      result[result.length - 1] = { from: last.from, to, insert: last.insert + insert };
+    else result.push({ from, to, insert });
+  }
+  return result;
+}
+
+/**
+ * Rewrites `edits` to apply after `prior`, where both were made on a text of
+ * `length` UTF-16 code units. Text inserted by either side survives a deletion
+ * by the other. Where both insert at one point, `tie` decides which goes first:
+ * `"before"` (the default) places `edits` before `prior`, and `"after"` places
+ * `prior` before `edits`.
+ */
+export function transformTextEdits(
+  length: number,
+  edits: readonly TextEdit[],
+  prior: readonly TextEdit[],
+  tie: "before" | "after" = "before",
+): readonly TextEdit[] {
+  const a = checkEditsForLength(length, edits);
+  const b = checkEditsForLength(length, prior);
+  return editsOf(transform(operationOf(length, a), operationOf(length, b), false, tie));
+}
+
+/**
+ * Combines two sequential text edit lists into one: `first` made on a text of
+ * `length` UTF-16 code units, followed by `second` made on the result of `first`.
+ */
+export function composeTextEdits(
+  length: number,
+  first: readonly TextEdit[],
+  second: readonly TextEdit[],
+): readonly TextEdit[] {
+  const a = checkEditsForLength(length, first);
+  let afterFirst = length;
+  for (const { from, to, insert } of a) afterFirst += insert.length - (to - from);
+  const b = checkEditsForLength(afterFirst, second);
+  return editsOf(compose(operationOf(length, a), operationOf(afterFirst, b)));
 }
 
 /**
@@ -340,6 +477,24 @@ function merge(
   const theirs = operationOf(base.length, diffText(base, current));
   const moved = editsOf(transform(operationOf(base.length, edits), theirs, once));
   return { text: applyTextEdits(current, moved), edits: moved };
+}
+
+/**
+ * Merges a history replay of one text field (`was` -> `will`) onto its current
+ * value `now`, deduplicating insertions already present at the same point.
+ */
+export function mergeTextValue(
+  was: string | undefined,
+  will: string | undefined,
+  now: string,
+): string {
+  const base = was ?? "";
+  return merge(base, diffText(base, will ?? ""), now, true).text;
+}
+
+/** Whether `(target, field)` names a built-in core text field (`clip.name`, `track.name`, `marker.label`). */
+export function isCoreTextField(target: "clip" | "track" | "marker", field: string): boolean {
+  return target === "clip" || target === "track" ? field === "name" : field === "label";
 }
 
 /**
@@ -434,8 +589,7 @@ function mergePayload(
       (will === undefined || typeof will === "string") &&
       typeof now === "string"
     ) {
-      const base = was ?? "";
-      merged = merge(base, diffText(base, will ?? ""), now, true).text;
+      merged = mergeTextValue(was, will, now);
     } else conflict(id, "History field changed: extensions." + namespace + "." + key);
     if (merged === undefined) result.delete(key);
     else result.set(key, merged);

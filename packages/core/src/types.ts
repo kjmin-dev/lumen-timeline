@@ -513,11 +513,13 @@ export interface TextEdit {
 }
 
 /**
- * Edits a string field of a plugin payload on a clip, track or marker. `edits`
- * were made on `base`, the text the author saw, in ascending order without
- * overlapping. When the field has changed since, the edits are moved past what
- * changed, so text typed elsewhere in the meantime is kept; where both
- * inserted at one point, these edits go first. An absent field or payload
+ * Edits a string field on a clip, track or marker by range: either a field of
+ * a plugin payload (when `namespace` is given) or a core text field (`clip`
+ * `name`, `track` `name`, or `marker` `label`, when `namespace` is omitted).
+ * `edits` were made on `base`, the text the author saw, in ascending order
+ * without overlapping. When the field has changed since, the edits are moved
+ * past what changed, so text typed elsewhere in the meantime is kept; where
+ * both inserted at one point, these edits go first. An absent field or payload
  * reads as `""` and is created. A commit records the command as applied, with
  * `base` the text it changed and `edits` moved onto it.
  */
@@ -525,7 +527,7 @@ export interface EditTextCommand {
   readonly type: "edit-text";
   readonly target: "clip" | "track" | "marker";
   readonly id: string;
-  readonly namespace: string;
+  readonly namespace?: string | undefined;
   readonly field: string;
   readonly base: string;
   readonly edits: readonly TextEdit[];

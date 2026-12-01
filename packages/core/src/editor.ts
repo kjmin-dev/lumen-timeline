@@ -20,7 +20,7 @@ import { migrate, openMigrated } from "./migrate.ts";
 import { createPluginRegistry } from "./plugins.ts";
 import type { PluginRegistry } from "./plugins.ts";
 import { parseReplay, replayOf } from "./replay.ts";
-import { mergeText, parseTextEdits } from "./text.ts";
+import { isCoreTextField, mergeText, parseTextEdits } from "./text.ts";
 import type { Records } from "./replay.ts";
 import { reportListenerError } from "./host.ts";
 import { idAllocator } from "./ids.ts";
@@ -483,21 +483,48 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
     requireEdit(
       (target === "clip" || target === "track" || target === "marker") &&
         validId(id) &&
-        validId(namespace) &&
+        (namespace === undefined || validId(namespace)) &&
         validId(field) &&
         typeof base === "string",
       "invalid-text-edit",
       id,
-      "Expected a clip, track or marker ID, a namespace, a field and the base text",
+      "Expected a clip, track or marker ID, an optional namespace, a field and the base text",
     );
-    const record =
-      target === "clip" ? clips.get(id) : target === "track" ? tracks.get(id) : markers.get(id);
+    const clip = target === "clip" ? clips.get(id) : undefined;
+    const track = target === "track" ? tracks.get(id) : undefined;
+    const marker = target === "marker" ? markers.get(id) : undefined;
+    const record = clip ?? track ?? marker;
     requireEdit(
       record,
       target === "clip" ? "missing-clip" : target === "track" ? "missing-track" : "missing-marker",
       id,
       "The text's " + target + " does not exist",
     );
+    if (namespace === undefined) {
+      requireEdit(
+        isCoreTextField(target, field),
+        "invalid-text-edit",
+        id,
+        target + "." + field + " is not a core text field",
+      );
+      const current = (clip ? clip.name : track ? track.name : marker?.label) ?? "";
+      const merged = mergeText(base, parseTextEdits(base, command.edits, id), current);
+      const recorded: EditTextCommand = Object.freeze({
+        type: "edit-text",
+        target,
+        id,
+        field,
+        base: current,
+        edits: merged.edits,
+      });
+      const update: UpdateClipCommand | UpdateTrackCommand | UpdateMarkerCommand =
+        target === "clip"
+          ? { type: "update-clip", clipId: id, name: merged.text }
+          : target === "track"
+            ? { type: "update-track", trackId: id, name: merged.text }
+            : { type: "update-marker", markerId: id, label: merged.text };
+      return { recorded, update };
+    }
     const declared = registry.fields(namespace)?.get(field);
     requireEdit(
       declared === undefined || declared === "text",
