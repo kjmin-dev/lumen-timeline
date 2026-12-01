@@ -44,7 +44,7 @@ jobs:
           node-version-file: .node-version
       - run: npm ci
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
+      - run: node scripts/install-browsers.mjs chromium
       - run: npm run verify:pcm
       - run: npm run verify:timeline
       - run: npm run verify:audio
@@ -102,7 +102,7 @@ jobs:
           node-version-file: .node-version
       - run: npm ci
       - run: npm run build
-      - run: npx playwright install --with-deps ${{ matrix.engine }}
+      - run: node scripts/install-browsers.mjs ${{ matrix.engine }}
       # Firefox starts an AudioContext only with an output device; the Linux runner has none, so
       # give it a silent one.
       - name: Silent audio output
@@ -140,7 +140,7 @@ jobs:
           node-version-file: .node-version
       - run: npm ci
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
+      - run: node scripts/install-browsers.mjs chromium
       - run: npm run check:docs
         env:
           DOCS_SITE: https://lumen-timeline.studiocyf.app
