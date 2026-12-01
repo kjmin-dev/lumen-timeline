@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { createMediaCache, createWebCodecsReader, Mp4Error } from "@lumen-timeline/media";
+import {
+  ContainerError,
+  createMediaCache,
+  createWebCodecsReader,
+  Mp4Error,
+} from "@lumen-timeline/media";
 import type {
   AudioDataLike,
   ByteRangeSource,
@@ -11,10 +16,11 @@ import type {
 import { byteRanges, packetAt, parseMovie, readMovie } from "@lumen-timeline/media/internal";
 import type { Mp4AudioTrack } from "@lumen-timeline/media/internal";
 
-const fixture = (name: string): Uint8Array =>
+const fixtureFile = (filename: string): Uint8Array =>
   new Uint8Array(
-    readFileSync(new URL(`../../../examples/vanilla/media/tone-${name}.mp4`, import.meta.url)),
+    readFileSync(new URL(`../../../examples/vanilla/media/${filename}`, import.meta.url)),
   );
+const fixture = (name: string): Uint8Array => fixtureFile(`tone-${name}.mp4`);
 
 /** A file in memory, logging each range read. */
 function memory(bytes: Uint8Array, known = true) {
@@ -545,4 +551,205 @@ test("options are checked", () => {
     () => createWebCodecsReader({ open: () => memory(new Uint8Array()).source, gapBytes: -1 }),
     RangeError,
   );
+});
+
+test("fragmented MP4, WebM and Ogg fixtures describe and decode across boundaries", async () => {
+  const cases = [
+    {
+      file: "tone-fmp4-opus.mp4",
+      codec: "opus",
+      sampleRate: 48000,
+      frames: 216000,
+      mediaStart: 312,
+    },
+    {
+      file: "tone-fmp4-aac.mp4",
+      codec: "mp4a.40.2",
+      sampleRate: 48000,
+      frames: 216000,
+      mediaStart: 1024,
+    },
+    { file: "tone-opus.webm", codec: "opus", sampleRate: 48000, frames: 216000, mediaStart: 312 },
+    { file: "tone-opus.ogg", codec: "opus", sampleRate: 48000, frames: 216000, mediaStart: 312 },
+    { file: "tone-flac.ogg", codec: "flac", sampleRate: 48000, frames: 216000, mediaStart: 0 },
+  ] as const;
+
+  for (const item of cases) {
+    const bytes = fixtureFile(item.file);
+    for (const knownSize of [true, false]) {
+      const { classes } = fakeCodecs();
+      const { source, reads } = memory(bytes, knownSize);
+      const reader = createWebCodecsReader({
+        open: () => source,
+        webCodecs: classes,
+        createBuffer: planar,
+      });
+      const info = await reader.describe(stream);
+      assert.deepEqual(
+        { ...info },
+        {
+          trackId: 1,
+          codec: item.codec,
+          sampleRate: item.sampleRate,
+          numberOfChannels: 2,
+          frames: item.frames,
+        },
+        `${item.file} (knownSize=${knownSize})`,
+      );
+      // Read start, middle across fragment/cluster/page boundaries, and the very end.
+      for (const [from, to] of [
+        [0, 12000],
+        [45000, 99000],
+        [190000, item.frames],
+      ] as const) {
+        const buf = await reader.read(
+          { ...stream, sampleRate: item.sampleRate, start: from, end: to },
+          new AbortController().signal,
+        );
+        assert.equal(buf.length, to - from, `${item.file} [${from}..${to})`);
+        assert.equal(buf.numberOfChannels, 2);
+        const left = buf.getChannelData(0);
+        // The fake decoder encodes sample value = (mediaSample % 4096) / 4096.
+        const firstMedia = from + item.mediaStart;
+        const lastMedia = to - 1 + item.mediaStart;
+        assert.equal(left[0], (firstMedia % 4096) / 4096, `${item.file} first sample at ${from}`);
+        assert.equal(
+          left[left.length - 1],
+          (lastMedia % 4096) / 4096,
+          `${item.file} last sample at ${to}`,
+        );
+      }
+      assert.ok(reads.length > 0);
+    }
+  }
+});
+
+test("fragmented MP4 falls back to walking moof boxes when sidx is absent", async () => {
+  const bytes = fixtureFile("tone-fmp4-opus.mp4");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // Strip top-level sidx boxes so the reader must index by walking moof headers.
+  const kept: Uint8Array[] = [];
+  for (let at = 0; at + 8 <= bytes.byteLength;) {
+    const size = view.getUint32(at);
+    const type = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
+    if (type !== "sidx") kept.push(bytes.subarray(at, at + size));
+    at += size;
+  }
+  const total = kept.reduce((s, part) => s + part.byteLength, 0);
+  const stripped = new Uint8Array(total);
+  let pos = 0;
+  for (const part of kept) {
+    stripped.set(part, pos);
+    pos += part.byteLength;
+  }
+  const { classes } = fakeCodecs();
+  const reader = createWebCodecsReader({
+    open: () => memory(stripped).source,
+    webCodecs: classes,
+    createBuffer: planar,
+  });
+  const info = await reader.describe(stream);
+  assert.equal(info.codec, "opus");
+  assert.equal(info.frames, 216000);
+  const buf = await reader.read(
+    { ...stream, sampleRate: 48000, start: 96000, end: 144000 },
+    new AbortController().signal,
+  );
+  assert.equal(buf.length, 48000);
+  assert.equal(buf.getChannelData(0)[0], ((96000 + 312) % 4096) / 4096);
+});
+
+test("WebM without Cues indexes by walking Cluster headers", async () => {
+  // Truncate the trailing Cues element and zero out SeekHead's Cues entry so the
+  // reader must fall back to walking Cluster headers.
+  const bytes = new Uint8Array(fixtureFile("tone-opus.webm"));
+  // Locate the Cues element ID (0x1c 0x53 0xbb 0x6b) in SeekHead and at the tail.
+  let cuesAt = -1;
+  for (let i = bytes.byteLength - 4; i >= 0; i--) {
+    if (
+      bytes[i] === 0x1c &&
+      bytes[i + 1] === 0x53 &&
+      bytes[i + 2] === 0xbb &&
+      bytes[i + 3] === 0x6b
+    ) {
+      cuesAt = i;
+      break;
+    }
+  }
+  assert.ok(cuesAt > 1000, "fixture has trailing Cues");
+  const withoutCues = bytes.slice(0, cuesAt);
+  // Change the SeekID 0x1c53bb6b in SeekHead to a dummy ID so SeekHead ignores Cues.
+  for (let i = 0; i < 200; i++) {
+    if (
+      withoutCues[i] === 0x1c &&
+      withoutCues[i + 1] === 0x53 &&
+      withoutCues[i + 2] === 0xbb &&
+      withoutCues[i + 3] === 0x6b
+    ) {
+      withoutCues[i] = 0x1f;
+    }
+  }
+  // Adjust Segment size (at byte 40..48 in FFmpeg's WebM, or mark as unknown size 0x01ffffffffffffff).
+  // Locate Segment ID 0x18538067 and replace its 8-byte VINT size with unknown size.
+  for (let i = 0; i < 64; i++) {
+    if (
+      withoutCues[i] === 0x18 &&
+      withoutCues[i + 1] === 0x53 &&
+      withoutCues[i + 2] === 0x80 &&
+      withoutCues[i + 3] === 0x67
+    ) {
+      withoutCues.set([0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff], i + 4);
+      break;
+    }
+  }
+  const { classes } = fakeCodecs();
+  const reader = createWebCodecsReader({
+    open: () => memory(withoutCues).source,
+    webCodecs: classes,
+    createBuffer: planar,
+  });
+  const info = await reader.describe(stream);
+  assert.equal(info.codec, "opus");
+  assert.equal(info.frames, 216000);
+  const buf = await reader.read(
+    { ...stream, sampleRate: 48000, start: 48000, end: 96000 },
+    new AbortController().signal,
+  );
+  assert.equal(buf.length, 48000);
+  assert.equal(buf.getChannelData(0)[0], ((48000 + 312) % 4096) / 4096);
+});
+
+test("malformed WebM and Ogg fail with ContainerError, and Mp4Error extends ContainerError", async () => {
+  assert.ok(new Mp4Error("bad") instanceof ContainerError);
+  const { classes } = fakeCodecs();
+  const badWebm = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x81, 0x00]);
+  const badOgg = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02, 0x00]);
+  for (const data of [badWebm, badOgg]) {
+    const reader = createWebCodecsReader({
+      open: () => memory(data).source,
+      webCodecs: classes,
+      createBuffer: planar,
+    });
+    await assert.rejects(reader.describe(stream), ContainerError);
+  }
+});
+
+test("a media cache preloads fragmented MP4, WebM and Ogg streams", async () => {
+  for (const file of ["tone-fmp4-opus.mp4", "tone-opus.webm", "tone-opus.ogg", "tone-flac.ogg"]) {
+    const { classes } = fakeCodecs();
+    const reader = createWebCodecsReader({
+      open: () => memory(fixtureFile(file)).source,
+      webCodecs: classes,
+      createBuffer: planar,
+    });
+    const media = createMediaCache({ reader, chunkSeconds: 1 });
+    try {
+      const hold = media.preload([{ ...stream, sampleRate: 48000, start: 0, end: 216000 }]);
+      assert.equal(await hold.settled, 0, file);
+      assert.deepEqual(media.loaded("a", "main", 1), [{ start: 0, end: 216000 }], file);
+      hold.release();
+    } finally {
+      media.dispose();
+    }
+  }
 });

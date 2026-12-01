@@ -1,5 +1,9 @@
-import { entry, Mp4Error, packetAt, parseMovie, readMovie } from "./movie-index.ts";
-import type { ByteRangeSource, Mp4AudioTrack } from "./movie-index.ts";
+import { asBytes, ContainerError, entry } from "./container.ts";
+import type { ByteRangeSource, ContainerTrack } from "./container.ts";
+import { openMp4Track } from "./movie-index.ts";
+import type { Mp4AudioTrack } from "./movie-index.ts";
+import { isOgg, openOggTrack } from "./ogg-index.ts";
+import { isWebm, openWebmTrack } from "./webm-index.ts";
 import { defined } from "./invariant.ts";
 import type { ChannelBufferLike, SampleRequest, StreamReader } from "./types.ts";
 
@@ -95,8 +99,9 @@ export interface WebCodecsReaderOptions {
 }
 
 /**
- * A media cache reader for audio in MP4 files read by byte range and decoded
- * with WebCodecs, so a host supplies bytes and nothing else.
+ * A media cache reader for audio in MP4, fragmented MP4, WebM and Ogg files
+ * read by byte range and decoded with WebCodecs, so a host supplies bytes and
+ * nothing else.
  */
 export interface WebCodecsReader extends StreamReader {
   /** Resolves the request's frames, decoded from the packets that hold them and their pre-roll. */
@@ -107,9 +112,14 @@ export interface WebCodecsReader extends StreamReader {
   forget(stream?: StreamAddress): void;
 }
 
-interface Opened {
-  readonly source: ByteRangeSource;
-  readonly track: Mp4AudioTrack;
+const PROBE_BYTES = 64 * 1024;
+
+async function openContainer(source: ByteRangeSource, trackId?: number): Promise<ContainerTrack> {
+  const end = source.size === undefined ? PROBE_BYTES : Math.min(PROBE_BYTES, source.size);
+  const head = asBytes(await source.read(0, end));
+  if (isOgg(head)) return openOggTrack(source, head, trackId);
+  if (isWebm(head)) return openWebmTrack(source, head, trackId);
+  return openMp4Track(source, head, trackId);
 }
 
 const key = (stream: StreamAddress): string =>
@@ -126,7 +136,7 @@ function aborted(signal: AbortSignal): Error {
   return reason instanceof Error ? reason : new DOMException("The read was aborted", "AbortError");
 }
 
-function config(track: Mp4AudioTrack): AudioDecoderConfigLike {
+function config(track: ContainerTrack): AudioDecoderConfigLike {
   return {
     codec: track.codec,
     sampleRate: track.sampleRate,
@@ -177,7 +187,7 @@ function defaultBuffer(
  * cannot shift the samples.
  */
 async function decode(
-  { source, track }: Opened,
+  track: ContainerTrack,
   from: number,
   to: number,
   signal: AbortSignal,
@@ -193,29 +203,10 @@ async function decode(
   let channels: Float32Array[] | null = null;
   const silent = (): Float32Array[] =>
     Array.from({ length: Math.max(1, track.numberOfChannels) }, () => new Float32Array(length));
-  if (mediaTo <= mediaFrom || !track.times.length) return silent();
-  const first = packetAt(track, mediaFrom);
-  const last = Math.min(packetAt(track, mediaTo - 1), track.times.length - 1);
-  const start = Math.max(0, first - track.preroll);
-  const bytes = new Map<number, Uint8Array>();
-  const reads = byteRanges(track, start, last, gap).map(async (range) => {
-    const data = await source.read(range.start, range.end, signal);
-    const view = data instanceof Uint8Array ? data : new Uint8Array(data);
-    if (view.byteLength !== range.end - range.start)
-      throw new Mp4Error(`Short read: ${view.byteLength} of ${range.end - range.start} bytes`);
-    return { range, view };
-  });
-  for (const { range, view } of await Promise.all(reads)) {
-    for (let i = start; i <= last; i++) {
-      const offset = entry(track.offsets, i);
-      if (offset >= range.start && offset + entry(track.sizes, i) <= range.end)
-        bytes.set(
-          i,
-          view.subarray(offset - range.start, offset - range.start + entry(track.sizes, i)),
-        );
-    }
-  }
+  if (mediaTo <= mediaFrom) return silent();
+  const packets = await track.packets(mediaFrom, mediaTo, gap, signal);
   if (signal.aborted) throw aborted(signal);
+  if (!packets.length) return silent();
   // Covered frames of the result, as sorted runs, to prove every frame was written.
   const written: [number, number][] = [];
   let failure: unknown = null;
@@ -224,12 +215,12 @@ async function decode(
       try {
         if (failure) return;
         if (data.sampleRate !== rate)
-          throw new Mp4Error(
+          throw new ContainerError(
             `${track.codec} decoded at ${data.sampleRate} Hz in a track timed at ${rate} Hz`,
           );
         channels ??= Array.from({ length: data.numberOfChannels }, () => new Float32Array(length));
         if (data.numberOfChannels !== channels.length)
-          throw new Mp4Error("The decoder changed its channel count");
+          throw new ContainerError("The decoder changed its channel count");
         const at = Math.round((data.timestamp * rate) / 1e6);
         const begin = Math.max(at, mediaFrom);
         const end = Math.min(at + data.numberOfFrames, mediaTo);
@@ -263,13 +254,13 @@ async function decode(
   signal.addEventListener("abort", abort, { once: true });
   try {
     decoder.configure(config(track));
-    for (let i = start; i <= last; i++) {
+    for (const packet of packets) {
       decoder.decode(
         new classes.EncodedAudioChunk({
           type: "key",
-          timestamp: microseconds(entry(track.times, i), rate),
-          duration: microseconds(entry(track.durations, i), rate),
-          data: defined(bytes.get(i), "packet bytes"),
+          timestamp: microseconds(packet.time, rate),
+          duration: microseconds(packet.duration, rate),
+          data: packet.data,
         }),
       );
     }
@@ -290,16 +281,16 @@ async function decode(
     covered = Math.max(covered, end);
   }
   if (covered < mediaTo)
-    throw new Mp4Error(
+    throw new ContainerError(
       `${track.codec} decoded frames up to ${covered - shift} of ${from}–${to}, not all of them`,
     );
   return channels ?? silent();
 }
 
 /**
- * Reads chunks of audio from MP4 files by byte range and decodes them with
- * WebCodecs. Give it to `createMediaCache` as its reader; `describe` gives the
- * catalog each stream's rate and length.
+ * Reads chunks of audio from MP4, fragmented MP4, WebM and Ogg files by byte
+ * range and decodes them with WebCodecs. Give it to `createMediaCache` as its
+ * reader; `describe` gives the catalog each stream's rate and length.
  */
 export function createWebCodecsReader(options: WebCodecsReaderOptions): WebCodecsReader {
   if (typeof options?.open !== "function") throw new TypeError("Expected open to be a function");
@@ -309,23 +300,23 @@ export function createWebCodecsReader(options: WebCodecsReaderOptions): WebCodec
   const createBuffer = options.createBuffer ?? defaultBuffer;
   let found: WebCodecsClasses | undefined = options.webCodecs;
   const classes = (): WebCodecsClasses => (found ??= defaultClasses());
-  const indexes = new Map<string, Promise<Opened>>();
+  const indexes = new Map<string, Promise<ContainerTrack>>();
 
-  function open(stream: StreamAddress): Promise<Opened> {
+  function open(stream: StreamAddress): Promise<ContainerTrack> {
     const id = key(stream);
     let opened = indexes.get(id);
     if (!opened) {
       // One index read serves every chunk, so no single chunk's signal aborts it.
       opened = (async () => {
         const source = await options.open(stream);
-        const track = parseMovie(await readMovie(source), options.trackId?.(stream));
+        const track = await openContainer(source, options.trackId?.(stream));
         const decoder = classes().AudioDecoder;
         if (typeof decoder.isConfigSupported === "function") {
           const { supported } = await decoder.isConfigSupported(config(track));
           if (!supported)
             throw new Error(`This browser's AudioDecoder cannot decode ${track.codec}`);
         }
-        return { source, track };
+        return track;
       })();
       indexes.set(id, opened);
       opened.catch(() => {
@@ -337,7 +328,7 @@ export function createWebCodecsReader(options: WebCodecsReaderOptions): WebCodec
 
   return {
     async describe(stream) {
-      const { track } = await open(stream);
+      const track = await open(stream);
       return Object.freeze({
         trackId: track.trackId,
         codec: track.codec,
@@ -351,9 +342,8 @@ export function createWebCodecsReader(options: WebCodecsReaderOptions): WebCodec
       else indexes.clear();
     },
     async read(request: SampleRequest, signal: AbortSignal) {
-      const opened = await open(request);
+      const track = await open(request);
       if (signal.aborted) throw aborted(signal);
-      const { track } = opened;
       if (request.sampleRate !== track.sampleRate)
         throw new RangeError(
           `${request.assetId} is ${track.sampleRate} Hz, but ${request.sampleRate} Hz was requested`,
@@ -363,7 +353,7 @@ export function createWebCodecsReader(options: WebCodecsReaderOptions): WebCodec
         throw new RangeError(
           `Frames ${request.start}–${request.end} are outside ${request.assetId}'s ${track.frames}`,
         );
-      const channels = await decode(opened, request.start, end, signal, classes(), gap);
+      const channels = await decode(track, request.start, end, signal, classes(), gap);
       const buffer = createBuffer(channels.length, end - request.start, track.sampleRate);
       channels.forEach((data, c) => buffer.getChannelData(c).set(data));
       return buffer;

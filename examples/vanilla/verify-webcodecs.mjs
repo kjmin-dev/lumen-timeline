@@ -19,9 +19,20 @@ const server = await serve();
 const browser = await { chromium, firefox, webkit }[engine].launch();
 const errors = [];
 const expected = {
-  flac: { codec: "flac", sampleRate: 48000, trackId: 1 },
-  opus: { codec: "opus", sampleRate: 48000, trackId: 1 },
-  aac: { codec: "mp4a.40.2", sampleRate: 44100, trackId: 2 },
+  flac: { codec: "flac", sampleRate: 48000, trackId: 1, maxIndexReads: 1, lossless: true },
+  opus: { codec: "opus", sampleRate: 48000, trackId: 1, maxIndexReads: 3, lossless: false },
+  aac: { codec: "mp4a.40.2", sampleRate: 44100, trackId: 2, maxIndexReads: 3, lossless: false },
+  "fmp4-opus": { codec: "opus", sampleRate: 48000, trackId: 1, maxIndexReads: 2, lossless: false },
+  "fmp4-aac": {
+    codec: "mp4a.40.2",
+    sampleRate: 48000,
+    trackId: 1,
+    maxIndexReads: 2,
+    lossless: false,
+  },
+  "webm-opus": { codec: "opus", sampleRate: 48000, trackId: 1, maxIndexReads: 4, lossless: false },
+  "ogg-opus": { codec: "opus", sampleRate: 48000, trackId: 1, maxIndexReads: 2, lossless: false },
+  "ogg-flac": { codec: "flac", sampleRate: 48000, trackId: 1, maxIndexReads: 2, lossless: true },
 };
 const results = {};
 
@@ -42,7 +53,7 @@ try {
     if (result.unsupported) {
       // Opus is in every browser's WebCodecs; another codec may be missing, and then the
       // read fails instead of returning audio.
-      assert.notEqual(name, "opus", "Opus decodes: " + result.unsupported);
+      assert.notEqual(want.codec, "opus", `${name} (Opus) decodes: ` + result.unsupported);
       assert.equal(
         supported,
         false,
@@ -64,13 +75,13 @@ try {
       name + " index",
     );
     assert.equal(result.length, frames);
-    // The index first costs one read; after the media, a header walk of at most three.
+    // Indexing costs at most a few small header/cue reads.
     assert.ok(
-      result.index.reads <= (name === "flac" ? 1 : 3),
-      `${name}: ${result.index.reads} index reads`,
+      result.index.reads <= want.maxIndexReads,
+      `${name}: ${result.index.reads} index reads (limit ${want.maxIndexReads})`,
     );
     for (const [c, channel] of result.channels.entries()) {
-      if (name === "flac") {
+      if (want.lossless) {
         assert.equal(channel.mismatches, 0, `${name} channel ${c} equals the tone`);
         continue;
       }
@@ -81,7 +92,7 @@ try {
       assert.ok(lags[0] < neighbour / 2, `${name} channel ${c} aligned: ${JSON.stringify(lags)}`);
     }
     // Chunks join into the continuous read: exactly for FLAC, within -90 dB for the others.
-    if (name === "flac") assert.equal(result.chunks.differing, 0, "FLAC chunks equal the stream");
+    if (want.lossless) assert.equal(result.chunks.differing, 0, `${name} chunks equal the stream`);
     else
       assert.ok(
         result.chunks.maxDifference <= 3e-5,

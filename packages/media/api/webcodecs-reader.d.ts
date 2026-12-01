@@ -1,4 +1,5 @@
-import type { ByteRangeSource, Mp4AudioTrack } from "./movie-index.ts";
+import type { ByteRangeSource } from "./container.ts";
+import type { Mp4AudioTrack } from "./movie-index.ts";
 import type { ChannelBufferLike, SampleRequest, StreamReader } from "./types.ts";
 /** Which stream of which asset version a file holds. */
 export interface StreamAddress {
@@ -80,8 +81,9 @@ export interface WebCodecsReaderOptions {
     readonly webCodecs?: WebCodecsClasses | undefined;
 }
 /**
- * A media cache reader for audio in MP4 files read by byte range and decoded
- * with WebCodecs, so a host supplies bytes and nothing else.
+ * A media cache reader for audio in MP4, fragmented MP4, WebM and Ogg files
+ * read by byte range and decoded with WebCodecs, so a host supplies bytes and
+ * nothing else.
  */
 export interface WebCodecsReader extends StreamReader {
     /** Resolves the request's frames, decoded from the packets that hold them and their pre-roll. */
@@ -97,8 +99,8 @@ export declare function byteRanges(track: Mp4AudioTrack, first: number, last: nu
     readonly end: number;
 }[];
 /**
- * Reads chunks of audio from MP4 files by byte range and decodes them with
- * WebCodecs. Give it to `createMediaCache` as its reader; `describe` gives the
- * catalog each stream's rate and length.
+ * Reads chunks of audio from MP4, fragmented MP4, WebM and Ogg files by byte
+ * range and decodes them with WebCodecs. Give it to `createMediaCache` as its
+ * reader; `describe` gives the catalog each stream's rate and length.
  */
 export declare function createWebCodecsReader(options: WebCodecsReaderOptions): WebCodecsReader;

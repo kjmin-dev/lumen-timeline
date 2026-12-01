@@ -14,5 +14,6 @@ export type {
   WebCodecsReaderOptions,
   WebCodecsStreamInfo,
 } from "./webcodecs-reader.ts";
+export { ContainerError } from "./container.ts";
+export type { ByteRangeSource } from "./container.ts";
 export { Mp4Error } from "./movie-index.ts";
-export type { ByteRangeSource } from "./movie-index.ts";

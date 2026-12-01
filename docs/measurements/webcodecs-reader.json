@@ -6,7 +6,7 @@
   "engines": {
     "chromium": {
       "browser": "156.0.8078.4",
-      "recorded": "2026-11-30T08:44:57.498Z",
+      "recorded": "2026-12-01T10:04:42.481Z",
       "results": {
         "flac": {
           "supported": true,
@@ -15,7 +15,7 @@
             "reads": 1,
             "bytes": 65536
           },
-          "wholeMs": 10.900000005960464,
+          "wholeMs": 12.699999988079071,
           "info": {
             "trackId": 1,
             "codec": "flac",
@@ -53,7 +53,7 @@
             "maxDifference": 0,
             "differing": 0,
             "secondBytes": 42917,
-            "medianMs": 3.2000000029802322,
+            "medianMs": 1,
             "fileBytes": 169439
           },
           "cache": {
@@ -75,7 +75,7 @@
             "reads": 3,
             "bytes": 67167
           },
-          "wholeMs": 16.5,
+          "wholeMs": 10.900000005960464,
           "info": {
             "trackId": 1,
             "codec": "opus",
@@ -113,7 +113,7 @@
             "maxDifference": 9.08970832824707e-7,
             "differing": 199289,
             "secondBytes": 22305,
-            "medianMs": 3.2999999970197678,
+            "medianMs": 2.0999999940395355,
             "fileBytes": 72315
           },
           "cache": {
@@ -135,7 +135,7 @@
             "reads": 1,
             "bytes": 59582
           },
-          "wholeMs": 23.599999994039536,
+          "wholeMs": 8.400000005960464,
           "info": {
             "trackId": 2,
             "codec": "mp4a.40.2",
@@ -173,7 +173,7 @@
             "maxDifference": 0,
             "differing": 0,
             "secondBytes": 13069,
-            "medianMs": 7.399999991059303,
+            "medianMs": 1.5999999940395355,
             "fileBytes": 59582
           },
           "cache": {
@@ -194,12 +194,312 @@
             "ranges": 11,
             "overlaps": 0
           }
+        },
+        "fmp4-opus": {
+          "supported": true,
+          "name": "fmp4-opus",
+          "index": {
+            "reads": 2,
+            "bytes": 65552
+          },
+          "wholeMs": 13.5,
+          "info": {
+            "trackId": 1,
+            "codec": "opus",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 215999,
+              "peak": 0.032338522374629974,
+              "lags": {
+                "0": 0.001998646480362261,
+                "1": 0.029387455033497774,
+                "2": 0.05787110940051334,
+                "-2": 0.058511179548544096,
+                "-1": 0.03002662573595653
+              }
+            },
+            {
+              "mismatches": 216000,
+              "peak": 0.029705345630645752,
+              "lags": {
+                "0": 0.002524456142615879,
+                "1": 0.051715944152853285,
+                "2": 0.10161548103875002,
+                "-2": 0.10197557893775393,
+                "-1": 0.05208016218811658
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 9.08970832824707e-7,
+            "differing": 199289,
+            "secondBytes": 22921,
+            "medianMs": 2.2000000178813934,
+            "fileBytes": 73132
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
+        },
+        "fmp4-aac": {
+          "supported": true,
+          "name": "fmp4-aac",
+          "index": {
+            "reads": 1,
+            "bytes": 56724
+          },
+          "wholeMs": 7.800000011920929,
+          "info": {
+            "trackId": 1,
+            "codec": "mp4a.40.2",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 216000,
+              "peak": 0.23719051480293274,
+              "lags": {
+                "0": 0.010194144398736903,
+                "1": 0.031185457305446578,
+                "2": 0.058580052386195215,
+                "-2": 0.05832429126756351,
+                "-1": 0.0309254842874511
+              }
+            },
+            {
+              "mismatches": 216000,
+              "peak": 0.13713672757148743,
+              "lags": {
+                "0": 0.008840979384474111,
+                "1": 0.0518215946926563,
+                "2": 0.10101010945950194,
+                "-2": 0.10172573019282442,
+                "-1": 0.05256228290288531
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 0,
+            "differing": 0,
+            "secondBytes": 13410,
+            "medianMs": 1.7000000178813934,
+            "fileBytes": 56724
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
+        },
+        "webm-opus": {
+          "supported": true,
+          "name": "webm-opus",
+          "index": {
+            "reads": 3,
+            "bytes": 66361
+          },
+          "wholeMs": 10.600000023841858,
+          "info": {
+            "trackId": 1,
+            "codec": "opus",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 215999,
+              "peak": 0.032338522374629974,
+              "lags": {
+                "0": 0.001998646480362261,
+                "1": 0.029387455033497774,
+                "2": 0.05787110940051334,
+                "-2": 0.058511179548544096,
+                "-1": 0.03002662573595653
+              }
+            },
+            {
+              "mismatches": 216000,
+              "peak": 0.029705345630645752,
+              "lags": {
+                "0": 0.002524456142615879,
+                "1": 0.051715944152853285,
+                "2": 0.10161548103875002,
+                "-2": 0.10197557893775393,
+                "-1": 0.05208016218811658
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 9.08970832824707e-7,
+            "differing": 199289,
+            "secondBytes": 32210,
+            "medianMs": 2.2999999821186066,
+            "fileBytes": 72978
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
+        },
+        "ogg-opus": {
+          "supported": true,
+          "name": "ogg-opus",
+          "index": {
+            "reads": 2,
+            "bytes": 131072
+          },
+          "wholeMs": 22.100000023841858,
+          "info": {
+            "trackId": 1,
+            "codec": "opus",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 215999,
+              "peak": 0.032338522374629974,
+              "lags": {
+                "0": 0.001998646480362261,
+                "1": 0.029387455033497774,
+                "2": 0.05787110940051334,
+                "-2": 0.058511179548544096,
+                "-1": 0.03002662573595653
+              }
+            },
+            {
+              "mismatches": 216000,
+              "peak": 0.029705345630645752,
+              "lags": {
+                "0": 0.002524456142615879,
+                "1": 0.051715944152853285,
+                "2": 0.10161548103875002,
+                "-2": 0.10197557893775393,
+                "-1": 0.05208016218811658
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 9.08970832824707e-7,
+            "differing": 199289,
+            "secondBytes": 31802,
+            "medianMs": 2.399999976158142,
+            "fileBytes": 71491
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
+        },
+        "ogg-flac": {
+          "supported": true,
+          "name": "ogg-flac",
+          "index": {
+            "reads": 2,
+            "bytes": 131072
+          },
+          "wholeMs": 7.5999999940395355,
+          "info": {
+            "trackId": 1,
+            "codec": "flac",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 0,
+              "peak": 0,
+              "lags": {
+                "0": 0,
+                "1": 0.02963683013672321,
+                "2": 0.05814860002870509,
+                "-2": 0.058148693055351836,
+                "-1": 0.029636853535957946
+              }
+            },
+            {
+              "mismatches": 0,
+              "peak": 0,
+              "lags": {
+                "0": 0,
+                "1": 0.05183146541902334,
+                "2": 0.10175410172755035,
+                "-2": 0.10175308033381615,
+                "-1": 0.051831207961581374
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 0,
+            "differing": 0,
+            "secondBytes": 57286,
+            "medianMs": 1.199999988079071,
+            "fileBytes": 169568
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
         }
       }
     },
     "firefox": {
       "browser": "157.0",
-      "recorded": "2026-11-30T08:45:01.625Z",
+      "recorded": "2026-12-01T10:04:46.768Z",
       "results": {
         "flac": {
           "supported": true,
@@ -208,7 +508,7 @@
             "reads": 1,
             "bytes": 65536
           },
-          "wholeMs": 138,
+          "wholeMs": 120,
           "info": {
             "trackId": 1,
             "codec": "flac",
@@ -246,7 +546,7 @@
             "maxDifference": 0,
             "differing": 0,
             "secondBytes": 42917,
-            "medianMs": 3,
+            "medianMs": 2,
             "fileBytes": 169439
           },
           "cache": {
@@ -268,7 +568,7 @@
             "reads": 3,
             "bytes": 67167
           },
-          "wholeMs": 210,
+          "wholeMs": 147,
           "info": {
             "trackId": 1,
             "codec": "opus",
@@ -328,7 +628,7 @@
             "reads": 1,
             "bytes": 59582
           },
-          "wholeMs": 50,
+          "wholeMs": 34,
           "info": {
             "trackId": 2,
             "codec": "mp4a.40.2",
@@ -366,7 +666,7 @@
             "maxDifference": 0,
             "differing": 0,
             "secondBytes": 13069,
-            "medianMs": 4,
+            "medianMs": 2,
             "fileBytes": 59582
           },
           "cache": {
@@ -387,12 +687,312 @@
             "ranges": 11,
             "overlaps": 0
           }
+        },
+        "fmp4-opus": {
+          "supported": true,
+          "name": "fmp4-opus",
+          "index": {
+            "reads": 2,
+            "bytes": 65552
+          },
+          "wholeMs": 26,
+          "info": {
+            "trackId": 1,
+            "codec": "opus",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 216000,
+              "peak": 0.032338522374629974,
+              "lags": {
+                "0": 0.0019986464586416366,
+                "1": 0.0293874548080491,
+                "2": 0.057871108967625116,
+                "-2": 0.05851117913360425,
+                "-1": 0.0300266255277515
+              }
+            },
+            {
+              "mismatches": 216000,
+              "peak": 0.029705345630645752,
+              "lags": {
+                "0": 0.002524456081321105,
+                "1": 0.051715943416517314,
+                "2": 0.10161547985329296,
+                "-2": 0.10197557824064898,
+                "-1": 0.05208016195968494
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 9.08970832824707e-7,
+            "differing": 199820,
+            "secondBytes": 22921,
+            "medianMs": 5,
+            "fileBytes": 73132
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
+        },
+        "fmp4-aac": {
+          "supported": true,
+          "name": "fmp4-aac",
+          "index": {
+            "reads": 1,
+            "bytes": 56724
+          },
+          "wholeMs": 33,
+          "info": {
+            "trackId": 1,
+            "codec": "mp4a.40.2",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 216000,
+              "peak": 0.23719048500061035,
+              "lags": {
+                "0": 0.010194144988325628,
+                "1": 0.03118545700392233,
+                "2": 0.05858005155632034,
+                "-2": 0.058324290564475016,
+                "-1": 0.03092548412542378
+              }
+            },
+            {
+              "mismatches": 216000,
+              "peak": 0.13713669776916504,
+              "lags": {
+                "0": 0.008840978368518711,
+                "1": 0.05182159473989128,
+                "2": 0.10101011009955092,
+                "-2": 0.10172573138979757,
+                "-1": 0.052562283524785945
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 0,
+            "differing": 0,
+            "secondBytes": 13410,
+            "medianMs": 2,
+            "fileBytes": 56724
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
+        },
+        "webm-opus": {
+          "supported": true,
+          "name": "webm-opus",
+          "index": {
+            "reads": 3,
+            "bytes": 66361
+          },
+          "wholeMs": 24,
+          "info": {
+            "trackId": 1,
+            "codec": "opus",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 216000,
+              "peak": 0.032338522374629974,
+              "lags": {
+                "0": 0.0019986464586416366,
+                "1": 0.0293874548080491,
+                "2": 0.057871108967625116,
+                "-2": 0.05851117913360425,
+                "-1": 0.0300266255277515
+              }
+            },
+            {
+              "mismatches": 216000,
+              "peak": 0.029705345630645752,
+              "lags": {
+                "0": 0.002524456081321105,
+                "1": 0.051715943416517314,
+                "2": 0.10161547985329296,
+                "-2": 0.10197557824064898,
+                "-1": 0.05208016195968494
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 9.08970832824707e-7,
+            "differing": 199820,
+            "secondBytes": 32210,
+            "medianMs": 4,
+            "fileBytes": 72978
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
+        },
+        "ogg-opus": {
+          "supported": true,
+          "name": "ogg-opus",
+          "index": {
+            "reads": 2,
+            "bytes": 131072
+          },
+          "wholeMs": 24,
+          "info": {
+            "trackId": 1,
+            "codec": "opus",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 216000,
+              "peak": 0.032338522374629974,
+              "lags": {
+                "0": 0.0019986464586416366,
+                "1": 0.0293874548080491,
+                "2": 0.057871108967625116,
+                "-2": 0.05851117913360425,
+                "-1": 0.0300266255277515
+              }
+            },
+            {
+              "mismatches": 216000,
+              "peak": 0.029705345630645752,
+              "lags": {
+                "0": 0.002524456081321105,
+                "1": 0.051715943416517314,
+                "2": 0.10161547985329296,
+                "-2": 0.10197557824064898,
+                "-1": 0.05208016195968494
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 9.08970832824707e-7,
+            "differing": 199820,
+            "secondBytes": 31802,
+            "medianMs": 5,
+            "fileBytes": 71491
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
+        },
+        "ogg-flac": {
+          "supported": true,
+          "name": "ogg-flac",
+          "index": {
+            "reads": 2,
+            "bytes": 131072
+          },
+          "wholeMs": 21,
+          "info": {
+            "trackId": 1,
+            "codec": "flac",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 0,
+              "peak": 0,
+              "lags": {
+                "0": 0,
+                "1": 0.02963683013672321,
+                "2": 0.05814860002870509,
+                "-2": 0.058148693055351836,
+                "-1": 0.029636853535957946
+              }
+            },
+            {
+              "mismatches": 0,
+              "peak": 0,
+              "lags": {
+                "0": 0,
+                "1": 0.05183146541902334,
+                "2": 0.10175410172755035,
+                "-2": 0.10175308033381615,
+                "-1": 0.051831207961581374
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 0,
+            "differing": 0,
+            "secondBytes": 57286,
+            "medianMs": 3,
+            "fileBytes": 169568
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
         }
       }
     },
     "webkit": {
       "browser": "27.2",
-      "recorded": "2026-11-30T08:45:03.705Z",
+      "recorded": "2026-12-01T10:04:50.303Z",
       "results": {
         "flac": {
           "supported": false,
@@ -406,7 +1006,7 @@
             "reads": 3,
             "bytes": 67167
           },
-          "wholeMs": 36,
+          "wholeMs": 33,
           "info": {
             "trackId": 1,
             "codec": "opus",
@@ -444,7 +1044,7 @@
             "maxDifference": 8.940696716308594e-7,
             "differing": 196925,
             "secondBytes": 22305,
-            "medianMs": 6,
+            "medianMs": 5,
             "fileBytes": 72315
           },
           "cache": {
@@ -466,7 +1066,7 @@
             "reads": 1,
             "bytes": 59582
           },
-          "wholeMs": 19,
+          "wholeMs": 13,
           "info": {
             "trackId": 2,
             "codec": "mp4a.40.2",
@@ -525,6 +1125,251 @@
             "ranges": 11,
             "overlaps": 0
           }
+        },
+        "fmp4-opus": {
+          "supported": true,
+          "name": "fmp4-opus",
+          "index": {
+            "reads": 2,
+            "bytes": 65552
+          },
+          "wholeMs": 30,
+          "info": {
+            "trackId": 1,
+            "codec": "opus",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 215998,
+              "peak": 0.03233853727579117,
+              "lags": {
+                "0": 0.001998646638610543,
+                "1": 0.029387455010316903,
+                "2": 0.05787110936524817,
+                "-2": 0.05851117957257358,
+                "-1": 0.030026625768874503
+              }
+            },
+            {
+              "mismatches": 216000,
+              "peak": 0.029705330729484558,
+              "lags": {
+                "0": 0.0025244559886698084,
+                "1": 0.051715944282637524,
+                "2": 0.10161548119005825,
+                "-2": 0.10197557888174838,
+                "-1": 0.052080162097126896
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 8.940696716308594e-7,
+            "differing": 196925,
+            "secondBytes": 22921,
+            "medianMs": 5,
+            "fileBytes": 73132
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
+        },
+        "fmp4-aac": {
+          "supported": true,
+          "name": "fmp4-aac",
+          "index": {
+            "reads": 1,
+            "bytes": 56724
+          },
+          "wholeMs": 24,
+          "info": {
+            "trackId": 1,
+            "codec": "mp4a.40.2",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 216000,
+              "peak": 0.23719048500061035,
+              "lags": {
+                "0": 0.010194144988325628,
+                "1": 0.03118545700392233,
+                "2": 0.05858005155632034,
+                "-2": 0.058324290564475016,
+                "-1": 0.03092548412542378
+              }
+            },
+            {
+              "mismatches": 216000,
+              "peak": 0.13713669776916504,
+              "lags": {
+                "0": 0.008840978368518711,
+                "1": 0.05182159473989128,
+                "2": 0.10101011009955092,
+                "-2": 0.10172573138979757,
+                "-1": 0.052562283524785945
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 0,
+            "differing": 0,
+            "secondBytes": 13410,
+            "medianMs": 3,
+            "fileBytes": 56724
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
+        },
+        "webm-opus": {
+          "supported": true,
+          "name": "webm-opus",
+          "index": {
+            "reads": 3,
+            "bytes": 66361
+          },
+          "wholeMs": 47,
+          "info": {
+            "trackId": 1,
+            "codec": "opus",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 215998,
+              "peak": 0.03233853727579117,
+              "lags": {
+                "0": 0.001998646638610543,
+                "1": 0.029387455010316903,
+                "2": 0.05787110936524817,
+                "-2": 0.05851117957257358,
+                "-1": 0.030026625768874503
+              }
+            },
+            {
+              "mismatches": 216000,
+              "peak": 0.029705330729484558,
+              "lags": {
+                "0": 0.0025244559886698084,
+                "1": 0.051715944282637524,
+                "2": 0.10161548119005825,
+                "-2": 0.10197557888174838,
+                "-1": 0.052080162097126896
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 8.940696716308594e-7,
+            "differing": 196925,
+            "secondBytes": 32210,
+            "medianMs": 11,
+            "fileBytes": 72978
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
+        },
+        "ogg-opus": {
+          "supported": true,
+          "name": "ogg-opus",
+          "index": {
+            "reads": 2,
+            "bytes": 131072
+          },
+          "wholeMs": 63,
+          "info": {
+            "trackId": 1,
+            "codec": "opus",
+            "sampleRate": 48000,
+            "numberOfChannels": 2,
+            "frames": 216000
+          },
+          "length": 216000,
+          "channels": [
+            {
+              "mismatches": 215998,
+              "peak": 0.03233853727579117,
+              "lags": {
+                "0": 0.001998646638610543,
+                "1": 0.029387455010316903,
+                "2": 0.05787110936524817,
+                "-2": 0.05851117957257358,
+                "-1": 0.030026625768874503
+              }
+            },
+            {
+              "mismatches": 216000,
+              "peak": 0.029705330729484558,
+              "lags": {
+                "0": 0.0025244559886698084,
+                "1": 0.051715944282637524,
+                "2": 0.10161548119005825,
+                "-2": 0.10197557888174838,
+                "-1": 0.052080162097126896
+              }
+            }
+          ],
+          "chunks": {
+            "count": 32,
+            "maxDifference": 8.940696716308594e-7,
+            "differing": 196925,
+            "secondBytes": 31802,
+            "medianMs": 7,
+            "fileBytes": 71491
+          },
+          "cache": {
+            "failed": 0,
+            "loaded": [
+              {
+                "start": 0,
+                "end": 216000
+              }
+            ],
+            "loads": 5
+          },
+          "abort": "AbortError"
+        },
+        "ogg-flac": {
+          "supported": false,
+          "name": "ogg-flac",
+          "unsupported": "EncodingError: InternalAudioDecoderCocoa decoding failed"
         }
       }
     }
