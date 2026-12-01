@@ -32,6 +32,10 @@ At each wrapper release, resolve the framework's stable npm `latest` tag, run it
 
 The vanilla Canvas 2D example connects selection, seeking, pointer and keyboard edits, and project reload to the playback and history engines. The video and audio-only hosts share a voice scheduler and the same timeline view. Saved markers can be added at the playhead, stepped through from the keyboard, renamed, removed, undone and reopened, and they extend an audio-only sequence. Playback reports each marker it crosses, while a seek skips the markers it jumps over. [Marker plan](docs/plans/timeline-markers.md) · [Marker crossings](docs/media-transports.md#marker-crossings)
 
+## After the first release
+
+One plan is proposed and not started: [a timeline on a live broadcast](docs/plans/live-timeline.md) carried over Media over QUIC, with seeks into what has aired and clips cut while it runs. Its first step is a license file and published packages, which this repository does not have yet.
+
 ## Wrapper acceptance tests
 
 - Mount, update options, unmount and remount in each framework. Count active subscriptions, animation callbacks, audio nodes and GPU contexts. Repeated mounts must release view-owned resources and preserve an editor supplied by the host.
