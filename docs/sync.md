@@ -227,7 +227,7 @@ Each editor applies its own edits at once and sends their commands. The sequence
 
 ## Text typed by several people
 
-A plugin field declared as text merges what two people type into it at once, where any other field keeps one person's value. Pass the same `plugins` to the sequencer and to every session, so the sequencer validates payloads and merges text in the undos and redos it orders:
+A plugin field declared as text—or a built-in core text field (`clip` `name`, `track` `name`, `marker` `label`)—merges what two people type into it at once, where any other field keeps one person's value. Pass the same `plugins` to the sequencer and to every session, so the sequencer validates payloads and merges text in the undos and redos it orders:
 
 ```js
 import { commands, definePlugin, diffText } from "@lumen-timeline/core";
@@ -251,13 +251,24 @@ editor.dispatch(
     edits: diffText(shown, input.value),
   }),
 );
+
+// Core text fields omit `namespace` (`clip` `name`, `track` `name`, `marker` `label`).
+editor.dispatch(
+  commands.editText({
+    target: "marker",
+    id: "chapter-1",
+    field: "label",
+    base: shownLabel,
+    edits: diffText(shownLabel, labelInput.value),
+  }),
+);
 ```
 
 - **Edits by range.** `editText` carries the text the author saw and the ranges they replaced, in UTF-16 code units. When the field changed in the meantime, the edits are moved past the change: text either person inserted is kept, and where both inserted at one point, the edit applied later goes first. The commit records the edits as applied, so every other editor replays them without guessing.
-- **Undo.** Each person's undo removes only their own typing and keeps what others typed around it. Undo owns the plugin namespaces it changed, and within a namespace with declared fields each field, so undoing a line's text does not conflict with a later change of its speaker.
+- **Undo.** Each person's undo removes only their own typing and keeps what others typed around it. Undo owns the plugin namespaces it changed, and within a namespace with declared fields each field, so undoing a line's text does not conflict with a later change of its speaker. Core text fields (`clip.name`, `track.name`, `marker.label`) merge on undo and redo in the same way.
 - **Characters stay whole.** What changed is found between grapheme clusters, so a merge never separates a Hangul syllable written as jamo, a letter from its accent or an emoji sequence, and an edit cannot split a surrogate pair.
-- **The field on screen.** Keep the text the field shows. On input, send the change against it. When the document changes, set the field to the new text and carry the selection through `mapTextPosition(position, diffText(shown, text))`. Read the document once the session has finished with a message, for example in a microtask after the last commit: a rebuild commits the confirmed document before it replays the session's own unconfirmed typing, and read in between, that typing would seem to vanish and come back, with the caret before it. While an input method is composing, wait until it ends.
-- **Limits.** The change since `base` is found by comparing two strings. Where the text repeats around a concurrent change, the comparison may place that change at another occurrence of the same characters, and an edit then lands there; editors still converge, and no keystroke is lost or doubled. For the same reason, a caret mapped through `diffText` can end on the wrong side of an identical character another person typed at the same point at the same moment. Comparing costs time in the length of the text and of the change, so declare lines and paragraphs as text, not whole documents. [Plan and measurements](plans/text-merge.md)
+- **The field on screen.** Keep the text the field shows. On input, send the change against it. Subscribe to `session.subscribe` for `{ type: "text", changes }` reports: each entry carries the exact moved `edits` turning `before` into `after` (already transformed past this session's pending typing), so `mapTextPosition(position, change.edits)` keeps the caret on the right side even when two people type identical characters at the same point at the same moment. For local changes such as undo, or when syncing after an input method finishes composing, fall back to `mapTextPosition(position, diffText(shown, text))` once the session has finished with a message (for example in a microtask after the last commit). While an input method is composing, wait until it ends.
+- **Limits.** When a command's `base` no longer equals the document, what changed since `base` is found by comparing two strings. Where the text repeats around a concurrent change, the comparison may place that change at another occurrence of the same characters, and an edit then lands there; editors still converge, and no keystroke is lost or doubled. Comparing costs time in the length of the text and of the change, so declare lines and paragraphs as text, not whole documents. [Plan and measurements](plans/text-merge.md)
 
 ## Confirmation policy
 
@@ -293,7 +304,7 @@ Sessions resend what is still pending. The actor table keeps an entry that was a
 
 ## Reports
 
-`session.subscribe(listener)` reports `status`, the `pending` count, `rejected` transactions with the sequencer's code and reason, `dropped` ones that were never sent, transactions `settled` while out of contact, `rolled-back` and `discarded` edits, other sessions' `presence` and a `refused` hello for another project. `session.presence(state)` sends selection, playhead or any host field to the other sessions. It is not ordered or stored, and the last value wins.
+`session.subscribe(listener)` reports `status`, the `pending` count, `text` changes as exact moved `TextEdit` lists for caret mapping, `rejected` transactions with the sequencer's code and reason, `dropped` ones that were never sent, transactions `settled` while out of contact, `rolled-back` and `discarded` edits, other sessions' `presence` and a `refused` hello for another project. `session.presence(state)` sends selection, playhead or any host field to the other sessions. It is not ordered or stored, and the last value wins.
 
 `session.dispose()` stops syncing and leaves the visible editor as an ordinary editor.
 

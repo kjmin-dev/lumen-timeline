@@ -47,5 +47,5 @@ A sequence CRDT gives every character an identity, which removes all guessing ab
 
 ## Follow-ups
 
-- **Carets at an exact tie.** A host that keeps a caret by mapping it through `diffText` of the text before and after cannot tell two identical characters typed at the same point at the same moment apart, so its caret can land on the wrong side of the other person's character. A session that reported each field's change as the moved edits would let a host map exactly.
-- **Core text fields.** A clip's `name` or a marker's `label` could be declared text in the same way, if hosts want to type into them together.
+- **Carets at an exact tie.** Delivered: `SyncSession` emits `{ type: "text", changes }` with exact moved edits transformed past pending typing via `transformTextEdits` and `composeTextEdits`, keeping carets on the right side even when two people type identical characters at the same point simultaneously.
+- **Core text fields.** Delivered: `commands.editText` accepts `clip` `name`, `track` `name` and `marker` `label` without `namespace`, and history replay merges them alongside declared plugin text fields.

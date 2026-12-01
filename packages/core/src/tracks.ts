@@ -456,6 +456,8 @@ export function invertTrackPatches(patches: readonly TrackPatch[]): readonly Tra
   );
 }
 
+const TRACK_TEXT_FIELDS: ReadonlySet<string> = new Set(["name"]);
+
 /**
  * Replays recorded track patches onto `base`, preserving disjoint fields and
  * rejecting conflicting ones.
@@ -472,6 +474,7 @@ export function rebaseTracks(
     (track) => checkTrackFields(track, plugins),
     "track",
     (namespace) => plugins?.fields(namespace),
+    TRACK_TEXT_FIELDS,
   );
   // Preserve `follows` from the original patches when rebaseRecords rebuilt an entry.
   if (rebased === patches) return patches;

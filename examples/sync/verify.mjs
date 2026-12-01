@@ -134,21 +134,20 @@ try {
   await Promise.all([typeInto(a, "Listen: ", "start"), typeInto(b, ", slowly", "end")]);
   await same([a, b]);
   assert.equal(await scriptOf(a), "Listen: The tide returns, slowly");
-  // At one point. (Each starts with a character the other does not type: where
-  // both type the same character at the same moment, a field that maps its
-  // caret through diffText cannot tell whose is whose. See docs/sync.md.)
-  await Promise.all([typeInto(a, "(A)", "end"), typeInto(b, "[B]", "end")]);
+  // At one point, starting with identical characters ("!!"): exact moved edits
+  // from the session keep each caret after its own typing even on a tie.
+  await Promise.all([typeInto(a, "!!A", "end"), typeInto(b, "!!B", "end")]);
   await same([a, b]);
   let line = await scriptOf(a);
   assert.ok(
-    ["(A)[B]", "[B](A)"].some((end) => line === "Listen: The tide returns, slowly" + end),
+    ["!!A!!B", "!!B!!A"].some((end) => line === "Listen: The tide returns, slowly" + end),
     line,
   );
   // Each field shows the document, with the caret still after its own typing.
   for (const page of [a, b]) {
     assert.equal(await page.locator("#script").inputValue(), line);
     const caret = await page.locator("#script").evaluate((input) => input.selectionStart);
-    const own = page === a ? "(A)" : "[B]";
+    const own = page === a ? "!!A" : "!!B";
     assert.equal(line.slice(caret - own.length, caret), own);
   }
   // B, offline under queue, inserts Hangul at the start as an input method
@@ -163,11 +162,40 @@ try {
   assert.ok(line.startsWith("파도: Listen: ") && line.endsWith(" 🌊"), line);
   assert.ok(line.isWellFormed());
   // A's undo removes only A's typing, one keystroke at a time: the emoji, its
-  // space, then "(A)".
+  // space, then "!!A".
   for (let i = 0; i < 5; i++)
     assert.equal(await run(a, () => window.syncApp.session.editor.history.undo().ok), true);
   await same([a, b]);
-  assert.equal(await scriptOf(b), "파도: Listen: The tide returns, slowly[B]");
+  assert.equal(await scriptOf(b), "파도: Listen: The tide returns, slowly!!B");
+  // Core text fields (clip.name and marker.label) merge concurrently without a plugin namespace.
+  const baseName = (await documentOf(a)).clips.find((c) => c.id === "line").name;
+  await Promise.all([
+    dispatch(a, [
+      "editText",
+      {
+        target: "clip",
+        id: "line",
+        field: "name",
+        base: baseName,
+        edits: [{ from: 0, to: 0, insert: "01 " }],
+      },
+    ]),
+    dispatch(b, [
+      "editText",
+      {
+        target: "clip",
+        id: "line",
+        field: "name",
+        base: baseName,
+        edits: [{ from: baseName.length, to: baseName.length, insert: " [v2]" }],
+      },
+    ]),
+  ]);
+  document = await same([a, b]);
+  assert.equal(document.clips.find((c) => c.id === "line").name, "01 " + baseName + " [v2]");
+  assert.equal(await run(a, () => window.syncApp.session.editor.history.undo().ok), true);
+  document = await same([a, b]);
+  assert.equal(document.clips.find((c) => c.id === "line").name, baseName + " [v2]");
   console.log(engine + ": two tabs typed into one line at once and each undo removed its own");
 
   // Queue: a tab offline keeps editing and sends its edits when it returns.

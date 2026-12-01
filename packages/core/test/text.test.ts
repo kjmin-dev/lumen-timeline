@@ -3,12 +3,14 @@ import test from "node:test";
 import {
   applyTextEdits,
   commands,
+  composeTextEdits,
   createEditor,
   definePlugin,
   diffText,
   EditError,
   mapTextPosition,
   mergeText,
+  transformTextEdits,
 } from "@lumen-timeline/core";
 import type { EditCommand, Editor, Project, TextEdit } from "@lumen-timeline/core";
 import { codeOf, commit, readPath } from "./support.ts";
@@ -469,4 +471,216 @@ test("two people typing at one point keep their words apart", () => {
     const text = String(textOf(editor));
     assert.ok(text.includes("alpha") && text.includes("omega"), text);
   }
+});
+
+test("transformTextEdits satisfies TP1 and breaks ties cleanly in either direction", () => {
+  const random = seeded(77);
+  const alphabet = "abcdef";
+  const makeEdits = (text: string): TextEdit[] => {
+    const edits: TextEdit[] = [];
+    let pos = 0;
+    const count = random(4);
+    for (let i = 0; i < count && pos <= text.length; i++) {
+      const from = pos + random(text.length - pos + 1);
+      const to = from + random(text.length - from + 1);
+      const insertLen = random(4);
+      let insert = "";
+      for (let k = 0; k < insertLen; k++) insert += alphabet[random(alphabet.length)] ?? "x";
+      edits.push({ from, to, insert });
+      pos = to;
+    }
+    return edits;
+  };
+  for (let round = 0; round < 1000; round++) {
+    const len = random(16);
+    let base = "";
+    for (let i = 0; i < len; i++) base += alphabet[random(alphabet.length)] ?? "a";
+    const a = makeEdits(base);
+    const b = makeEdits(base);
+    const aPrime = transformTextEdits(base.length, a, b, "before");
+    const bPrime = transformTextEdits(base.length, b, a, "after");
+    const ab = applyTextEdits(applyTextEdits(base, a), bPrime);
+    const ba = applyTextEdits(applyTextEdits(base, b), aPrime);
+    assert.equal(ab, ba, `round ${round}: base=${base}`);
+  }
+  // Exact tie with identical insertions: "before" stays before, "after" shifts past.
+  const same: readonly TextEdit[] = [{ from: 2, to: 2, insert: "!" }];
+  assert.deepEqual(transformTextEdits(2, same, same, "before"), [{ from: 2, to: 2, insert: "!" }]);
+  assert.deepEqual(transformTextEdits(2, same, same, "after"), [{ from: 3, to: 3, insert: "!" }]);
+});
+
+test("composeTextEdits matches sequential application", () => {
+  const random = seeded(88);
+  const alphabet = "abcdef";
+  const makeEdits = (len: number): TextEdit[] => {
+    const edits: TextEdit[] = [];
+    let pos = 0;
+    const count = random(4);
+    for (let i = 0; i < count && pos <= len; i++) {
+      const from = pos + random(len - pos + 1);
+      const to = from + random(len - from + 1);
+      const insertLen = random(4);
+      let insert = "";
+      for (let k = 0; k < insertLen; k++) insert += alphabet[random(alphabet.length)] ?? "x";
+      edits.push({ from, to, insert });
+      pos = to;
+    }
+    return edits;
+  };
+  for (let round = 0; round < 1000; round++) {
+    const len = random(16);
+    let base = "";
+    for (let i = 0; i < len; i++) base += alphabet[random(alphabet.length)] ?? "a";
+    const first = makeEdits(base.length);
+    const middle = applyTextEdits(base, first);
+    const second = makeEdits(middle.length);
+    const composed = composeTextEdits(base.length, first, second);
+    assert.equal(applyTextEdits(base, composed), applyTextEdits(middle, second), `round ${round}`);
+  }
+});
+
+test("core text fields (clip.name, track.name, marker.label) merge edits and undo selectively", () => {
+  const editor = createEditor({
+    project: {
+      schemaVersion: 2,
+      tracks: [{ id: "voice", name: "Narrator" }],
+      clips: [
+        {
+          id: "line",
+          trackId: "voice",
+          kind: "audio",
+          start: 0,
+          duration: 1000,
+          contentIn: 0,
+          name: "Opening",
+        },
+      ],
+      markers: [{ id: "m1", start: 100, label: "Chapter 1" }],
+    },
+  });
+
+  // Concurrent edits on clip.name, track.name, marker.label without a namespace or plugin.
+  const clipEdit = commit(
+    editor.dispatch(
+      commands.editText({
+        target: "clip",
+        id: "line",
+        field: "name",
+        base: "Opening",
+        edits: [{ from: 7, to: 7, insert: " line" }],
+      }),
+    ),
+  );
+  assert.equal(clipEdit.commands[0]?.type, "edit-text");
+  assert.equal(clipEdit.commands[0]?.namespace, undefined);
+  assert.equal(editor.getSnapshot().clips[0]?.name, "Opening line");
+
+  // Someone else types at the start against the old base; edits merge and undo keeps theirs.
+  commit(
+    editor.dispatch(
+      commands.editText({
+        target: "clip",
+        id: "line",
+        field: "name",
+        base: "Opening",
+        edits: [{ from: 0, to: 0, insert: "01 - " }],
+      }),
+      { history: "ignore" },
+    ),
+  );
+  assert.equal(editor.getSnapshot().clips[0]?.name, "01 - Opening line");
+  commit(editor.history.undo());
+  assert.equal(editor.getSnapshot().clips[0]?.name, "01 - Opening");
+  commit(editor.history.redo());
+  assert.equal(editor.getSnapshot().clips[0]?.name, "01 - Opening line");
+
+  // Track name.
+  commit(
+    editor.dispatch(
+      commands.editText({
+        target: "track",
+        id: "voice",
+        field: "name",
+        base: "Narrator",
+        edits: [{ from: 8, to: 8, insert: " (KO)" }],
+      }),
+    ),
+  );
+  commit(
+    editor.dispatch(
+      commands.editText({
+        target: "track",
+        id: "voice",
+        field: "name",
+        base: "Narrator",
+        edits: [{ from: 0, to: 0, insert: "Lead " }],
+      }),
+      { history: "ignore" },
+    ),
+  );
+  assert.equal(editor.getSnapshot().tracks[0]?.name, "Lead Narrator (KO)");
+  commit(editor.history.undo());
+  assert.equal(editor.getSnapshot().tracks[0]?.name, "Lead Narrator");
+
+  // Marker label.
+  commit(
+    editor.dispatch(
+      commands.editText({
+        target: "marker",
+        id: "m1",
+        field: "label",
+        base: "Chapter 1",
+        edits: [{ from: 9, to: 9, insert: ": Arrival" }],
+      }),
+    ),
+  );
+  commit(
+    editor.dispatch(
+      commands.editText({
+        target: "marker",
+        id: "m1",
+        field: "label",
+        base: "Chapter 1",
+        edits: [{ from: 0, to: 0, insert: "[Draft] " }],
+      }),
+      { history: "ignore" },
+    ),
+  );
+  assert.equal(editor.getSnapshot().markers?.[0]?.label, "[Draft] Chapter 1: Arrival");
+  commit(editor.history.undo());
+  assert.equal(editor.getSnapshot().markers?.[0]?.label, "[Draft] Chapter 1");
+
+  // Invalid core text fields are rejected without changing the document.
+  const bad: EditCommand[] = [
+    commands.editText({
+      target: "clip",
+      id: "line",
+      field: "label",
+      base: "",
+      edits: [{ from: 0, to: 0, insert: "x" }],
+    }),
+    commands.editText({
+      target: "track",
+      id: "voice",
+      field: "label",
+      base: "",
+      edits: [{ from: 0, to: 0, insert: "x" }],
+    }),
+    commands.editText({
+      target: "marker",
+      id: "m1",
+      field: "name",
+      base: "",
+      edits: [{ from: 0, to: 0, insert: "x" }],
+    }),
+    commands.editText({
+      target: "clip",
+      id: "line",
+      namespace: "",
+      field: "name",
+      base: "",
+      edits: [{ from: 0, to: 0, insert: "x" }],
+    }),
+  ];
+  for (const command of bad) assert.equal(codeOf(editor.dispatch(command)), "invalid-text-edit");
 });
