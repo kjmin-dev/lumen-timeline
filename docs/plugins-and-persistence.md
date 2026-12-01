@@ -13,6 +13,8 @@ import { commands, createEditor, definePlugin } from "@lumen-timeline/core";
 const subtitles = definePlugin({
   namespace: "app.subtitles",
   version: 2,
+  // People can type into the text together; the speaker is replaced whole.
+  fields: { text: { type: "text" }, speaker: { type: "value" } },
   validate({ value }) {
     if (typeof value?.text !== "string") return "A subtitle needs its text";
     if (value.speaker !== null && typeof value.speaker !== "string")
@@ -34,13 +36,25 @@ editor.dispatch(
     extensions: { "app.subtitles": { text: "Over here!", speaker: "Mira" } },
   }),
 );
+// Typing: the range replaced in the text the author saw.
+editor.dispatch(
+  commands.editText({
+    target: "clip",
+    id: "line-12",
+    namespace: "app.subtitles",
+    field: "text",
+    base: "Over here!",
+    edits: [{ from: 10, to: 10, insert: " Quick!" }],
+  }),
+);
 ```
 
 - **`version`.** The version of the payloads the plugin reads and writes, a positive integer. Raise it when the shape of a payload changes. Once a plugin has opened a project, the project records its version in `extensionVersions`, so the next editor knows which version wrote the payloads. Version 1 is the default and is not recorded.
 - **`validate({ target, id, value })`.** Runs on every payload of the namespace when a project opens, after any migration, and on every edit that writes one: adding or updating a clip, track, marker or take, and each half of a split. `target` is `"clip"`, `"track"`, `"marker"` or `"take"`. A nonempty string rejects the load or the edit with `invalid-extension` and that reason.
 - **`migrate({ target, id, value, from })`.** Upgrades one payload that version `from` wrote to the plugin's own version. It runs once per payload when a project records an earlier version for the namespace, before validation, on a copy of the project. Return the new payload, or `undefined` to drop the namespace from that record. Without `migrate`, payloads of earlier versions are read as they are: raise the version without one when the new version still reads the old shape. A migration that returns something other than JSON fails with `invalid-extension`.
 - **`onSplit({ clip, left, right, at, value })`.** Returns the payload for each half of a split clip, `{ left, right }`, or `undefined` on a side to leave the namespace off it. Both halves are validated. Without it, a clip carrying the namespace cannot be split.
-- **Registration.** `createEditor({ project, plugins })` and `migrateProject(project, { plugins })` take the list. Two plugins with one namespace, or a plugin whose fields are not functions, fail with `invalid-extension` before anything opens.
+- **`fields`.** Optional: the payload's fields by key, each `{ type: "text" }` or `{ type: "value" }`, which makes the payload an object. A `text` field holds a string or is absent, and `commands.editText` changes it by ranges; edits made against an older text are merged with what was typed since, so two people can type into one line at once ([shared sessions](sync.md#text-typed-by-several-people)). In undo, redo and replay each declared field is owned on its own: undoing a change of the speaker does not conflict with later typing in the text, and undoing typing removes that typing and keeps what others typed around it. A `value` field is replaced whole, as an undeclared payload is.
+- **Registration.** `createEditor({ project, plugins })` and `migrateProject(project, { plugins })` take the list. Two plugins with one namespace, or a plugin whose `validate`, `migrate` or `onSplit` is not a function or whose `fields` name another type, fail with `invalid-extension` before anything opens.
 
 ## Save and reopen
 

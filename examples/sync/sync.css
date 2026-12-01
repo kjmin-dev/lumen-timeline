@@ -41,3 +41,23 @@
   font-family: ui-monospace, monospace;
   font-size: 12px;
 }
+.sync-script {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+}
+.sync-script label {
+  font-size: 12px;
+  color: #aebbbd;
+}
+.sync-script span {
+  font-family: ui-monospace, monospace;
+}
+.sync-script input {
+  padding: 8px 10px;
+  font: inherit;
+  color: inherit;
+  background: #1b2326;
+  border: 1px solid #3a4548;
+  border-radius: 8px;
+}
