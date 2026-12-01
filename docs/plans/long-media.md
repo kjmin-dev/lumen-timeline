@@ -34,6 +34,6 @@
 
 ## Follow-ups
 
-- Estimating the clock difference from successive anchors would shrink the residual phase error from 12 s × the difference toward the anchor jitter.
-- A host that caches encoded segments, as in the origin private file system, keeps that layer in its reader. A packaged reader for byte ranges through WebCodecs would save hosts the demuxing.
+- Estimating the clock difference from successive anchors would shrink the residual phase error from 12 s × the difference toward the anchor jitter. Delivered: [clock rate](long-media-follow-ups.md#clock-rate).
+- A host that caches encoded segments, as in the origin private file system, keeps that layer in its reader. A packaged reader for byte ranges through WebCodecs would save hosts the demuxing. Delivered for MP4: [WebCodecs reader](long-media-follow-ups.md#webcodecs-reader).
 - Level-of-detail drawing for a fully zoomed-out view with far more than 20,000 clips. [Delivered](timeline-lod.md).

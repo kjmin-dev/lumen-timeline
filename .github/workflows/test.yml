@@ -55,6 +55,7 @@ jobs:
       - run: npm run verify:waveforms
       - run: npm run verify:peaks
       - run: npm run verify:long
+      - run: npm run verify:webcodecs
       - run: npm run verify:scale
       - run: node examples/vanilla/verify-scale.mjs chromium webgl2
       - run: npm run verify:lod
@@ -120,6 +121,7 @@ jobs:
       - run: node examples/vanilla/verify-waveforms.mjs ${{ matrix.engine }}
       - run: node examples/vanilla/verify-peaks.mjs ${{ matrix.engine }}
       - run: node examples/vanilla/verify-long.mjs ${{ matrix.engine }}
+      - run: node examples/vanilla/verify-webcodecs.mjs ${{ matrix.engine }}
       - run: node examples/vanilla/verify-scale.mjs ${{ matrix.engine }}
       - run: node examples/vanilla/verify-lod.mjs ${{ matrix.engine }}
       - run: node examples/vanilla/verify-renderers.mjs ${{ matrix.engine }}
