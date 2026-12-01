@@ -75,6 +75,7 @@ export function connectSession({
   retain = 1000,
   history,
   clock = defaultClock(),
+  plugins,
 }: SessionOptions): SyncSession {
   let transport = first;
   let status: SessionStatus = "connecting";
@@ -250,6 +251,7 @@ export function connectSession({
       project: message.project,
       actor: "confirmed",
       history: { maxEntries: 0 },
+      plugins,
     });
     actors.clear();
     for (const [name, n] of Object.entries(message.actors)) actors.set(name, n);
@@ -258,7 +260,7 @@ export function connectSession({
     if (!visible) {
       // The confirmed editor's snapshot opens without a second parse, and the
       // two editors share every record until an edit replaces it.
-      const view = createEditor({ project: confirmed.getSnapshot(), actor, history });
+      const view = createEditor({ project: confirmed.getSnapshot(), actor, history, plugins });
       visible = view;
       view.setGate(gate);
       offVisible = view.subscribe(

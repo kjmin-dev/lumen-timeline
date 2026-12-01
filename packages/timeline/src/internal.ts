@@ -21,7 +21,25 @@ export {
   takeLanePitch,
   takeLanesHeight,
 } from "./layout.ts";
-export type { LabelSlot, LabelSource, LayoutRow, RowLayout, TakeBox } from "./layout.ts";
+export type {
+  LabelSlot,
+  LabelSource,
+  LaneCoverage,
+  LayoutRow,
+  RowLayout,
+  TakeBox,
+} from "./layout.ts";
+export {
+  coverage,
+  coverageLevel,
+  coverageLevels,
+  coverageRuns,
+  longClips,
+  summarize,
+  uncover,
+  visibleRange,
+} from "./lod.ts";
+export type { LaneSummary, TrackSummary } from "./lod.ts";
 export { readPixels } from "./probe.ts";
 export type { PixelRect, Pixels } from "./renderer.ts";
 export {

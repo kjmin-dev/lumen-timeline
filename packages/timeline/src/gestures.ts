@@ -53,6 +53,8 @@ export interface PointerInfo {
   readonly tick: Tick;
   readonly box: Box<Clip> | undefined;
   readonly trackId: string | undefined;
+  /** Whether the point lies on a lane drawn as coverage. */
+  readonly aggregated: boolean;
 }
 
 export interface EditingOptions {
@@ -281,6 +283,7 @@ export function bindEditing({
       edge: p.box ? handleAt(p.box, p.x, p.width) : null,
       trackId: p.trackId ?? null,
       tick: p.tick,
+      aggregated: p.aggregated,
     };
   }
   function report<R extends EditResult | PreviewResult>(result: R): R {
