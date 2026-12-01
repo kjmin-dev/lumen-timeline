@@ -23,5 +23,6 @@ Each plan states a user outcome, the commit it starts from, the pull requests th
 | [Text that several people type into](text-merge.md)                | Plugin text fields typed into by ranges, merged in the sequencer's order, with undo that removes only one's own typing                              | #71                |
 | [Clock rate and MP4 by byte range](long-media-follow-ups.md)       | Booking at the audio device's estimated rate against the video, and a WebCodecs reader for MP4 files read by range request                          | #72                |
 | [Close the gates that need reference hardware](reference-gates.md) | A/V sync from captured output, the render benchmark repeated on reference hardware, screen-reader and input-method editing through macOS interfaces | #73                |
+| [A timeline on a live broadcast](live-timeline.md)                 | A ruler that grows with a Media over QUIC broadcast, seeks into what has aired, and clips cut while it runs                                         | Proposed           |
 
 Milestones and their exit criteria are in the [roadmap](../../ROADMAP.md#milestones).
