@@ -172,6 +172,16 @@ The video workspace's **Original dialogue** track holds a reference stem under t
 
 `npm run verify:waveforms` waits for the stem's tiles, then checks that its drawn peaks fall in its phrases and not between them at two zoom levels, and that the stem is locked. In a mount of its own, it checks that pending peaks draw nothing, that a notification repaints once and only the track that plays the asset, the source range after a move, a left trim and a take offset change, and the unsubscription on dispose. Pass `firefox` or `webkit` to `node examples/vanilla/verify-waveforms.mjs` for the other engines.
 
+## A live transport
+
+A transport on a live broadcast, such as `createLiveTransport` from `@lumen-timeline/live`, adds `live: { edgeTick, atEdge }` to its snapshot. The view reads it with no other option. [A timeline on a live broadcast](live-timeline.md) builds the whole workspace.
+
+- **The ruler grows.** The view spans the edge, the newest tick, and room past it of nine tenths of the visible width, so the edge can stand a tenth in from the left. The time readout's total is the edge.
+- **Following.** While the transport is at the edge, the view keeps the playhead in sight: once it passes nine tenths of the width, the view pages forward and leaves it a tenth in. A pan of the user's, a `setViewport` with a `startTick` or `reveal` stops following, and the view stays where it was put while the edge moves on. `view.followEdge()` follows again at once, as does the transport returning to the edge. `events.onFollowChange(following)` reports each change, and `getDiagnostics().following` the current state.
+- **Clips that grow.** `streams: { end(assetId, streamId), subscribe(listener) }` reports where each growing stream ends, in source ticks. A clip whose end follows its stream (`open`, [schema 3](headless-editing.md#clips-that-follow-a-stream)) is laid out, hit-tested and drawn with its waveform as far as its stream reaches, and its track is laid out again when the stream grows, with no project revision. Such a clip has no right trim handle. `recordingStreams` from the live package gives this object for a recording.
+
+`npm run verify:live-growth` checks it against a synthetic recording of two hours that grows by a second each second: the open clip reaches the recording's end as it grows, with no revision and no right handle; the ruler extends; the view pages forward, stops following on a pan and follows again on `followEdge()`; a view of the whole recording draws from the recorded peaks and reads no samples; and frame work while it grows and follows stays within the rendering target.
+
 ## Rendering
 
 Pass `renderer` to `mountTimeline` to choose how clips are drawn. Every backend draws the same CPU layout, so geometry, stacking, hit tests and edits are the same on each.

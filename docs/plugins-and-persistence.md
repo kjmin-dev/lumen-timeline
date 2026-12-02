@@ -97,12 +97,13 @@ A snapshot is immutable, so the one being written cannot change under the save, 
 
 A project's `schemaVersion` is versioned on its own, apart from the packages. An editor writes `SCHEMA_VERSION` and opens every earlier schema by migrating a copy.
 
-| Schema | Changes                                                                                                                                                     |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1      | The first schema.                                                                                                                                           |
-| 2      | A clip's [`gain`](headless-editing.md#clip-gain) and the project's `extensionVersions`. A schema-1 reader would play the one at unity and ignore the other. |
+| Schema | Changes                                                                                                                                                      |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1      | The first schema.                                                                                                                                            |
+| 2      | A clip's [`gain`](headless-editing.md#clip-gain) and the project's `extensionVersions`. A schema-1 reader would play the one at unity and ignore the other.  |
+| 3      | A clip's [`open`](headless-editing.md#clips-that-follow-a-stream): its end follows its stream. A schema-2 reader would end such a clip at its stored length. |
 
-- **Earlier schemas.** `createEditor` migrates a copy, validates it and opens the result. The input is never changed. The snapshot is at the current schema, so saving it writes the upgraded project. A schema-1 project carries neither field, so its records stay as they are; one that used either name for its own data is read under schema 2's rules, and must rename that data first if it means something else there.
+- **Earlier schemas.** `createEditor` migrates a copy, validates it and opens the result. The input is never changed. The snapshot is at the current schema, so saving it writes the upgraded project. A schema-1 project carries none of the fields the later schemas added, so its records stay as they are, and a schema-2 project carries no `open`; one that used such a name for its own data is read under the current schema's rules, and must rename that data first if it means something else there.
 - **Later schemas.** A project in a schema the editor does not know opens read-only when it still reads under the current schema's rules. `editor.readOnly` is `"newer-schema"`, and every dispatch, undo, redo, preview and replacement fails with the code `read-only` and that target. A [timeline view](vanilla-timeline.md) mounted on it is read-only unless the host says otherwise. Its snapshot keeps the schema version and every field as written, so nothing is lost if it is saved. One that does not read under the current rules fails to open with `unsupported-schema`.
 
 To migrate a file before opening it, or to keep the original until the upgrade is safe, call `migrateProject`. It does what `createEditor` does when it opens a project and reports what it found:
@@ -132,10 +133,10 @@ An editor keeps every payload it cannot read exactly as written, so a project pa
 
 ## Regression checks
 
-`packages/core/test/migrate.test.ts` opens the migration fixtures in `packages/core/test/fixtures`. `schema-1.json` is a schema-1 project with version 1 of a plugin on a track, clips, a marker and a take, beside a payload no plugin owns, entity data and host fields. Migrated with version 2 of the plugin it must equal `schema-2.json` exactly, and the golden file must open unchanged. Then:
+`packages/core/test/migrate.test.ts` opens the migration fixtures in `packages/core/test/fixtures`. `schema-1.json` is a schema-1 project with version 1 of a plugin on a track, clips, a marker and a take, beside a payload no plugin owns, entity data and host fields. Migrated with version 2 of the plugin it must equal `schema-3.json` exactly; `schema-2.json`, the same project at schema 2, must migrate to it by its version alone; and the golden file must open unchanged. Then:
 
 - **Previous schema.** The schema-1 project is opened, split, given a gain and a new payload, saved as JSON and reopened to the same snapshot; undo walks back to the migrated project, and the input is unchanged.
 - **Missing plugin.** The migrated project is edited by an editor without the plugin, which keeps every payload, refuses to split a clip that carries one and splits one that does not. Saved and reopened with the plugin, it validates and splits again.
-- **Later versions.** A payload of version 3 survives an editor with version 2 unread and unvalidated. A schema-3 project opens read-only, refuses every kind of edit and saves as written, and one that does not read as schema 2 fails with `unsupported-schema`.
+- **Later versions.** A payload of version 3 survives an editor with version 2 unread and unvalidated. A schema-4 project opens read-only, refuses every kind of edit and saves as written, and one that does not read as schema 3 fails with `unsupported-schema`.
 
 `npm test` runs it, against the sources and against the build.
