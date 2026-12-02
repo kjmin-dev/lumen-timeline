@@ -93,6 +93,12 @@ export function connectSession({
   let replaying = false;
   // Ask for a snapshot rather than the entries after this revision.
   let refresh = false;
+  // Set when entries went missing, until a `joined` answer says none are.
+  let behind = false;
+  // When the last hello was sent: a missing entry asks again at most once per retry.
+  let helloAt = -Infinity;
+  // A `joined` answer that came before the entries it follows, which complete it.
+  let awaiting: JoinedMessage | null = null;
   let disposed = false;
   let retryTimer: unknown = null;
   // A retry waits for answers; a poll checks for entries an idle session missed.
@@ -120,6 +126,7 @@ export function connectSession({
     return lowest === Infinity ? next : lowest - 1;
   }
   function hello(): void {
+    helloAt = clock.now();
     transport.send({
       type: "hello",
       project: id,
@@ -128,6 +135,16 @@ export function connectSession({
       n: floor(),
     });
     arm();
+  }
+  // Entries went missing. The sequencer answers a hello with every entry after
+  // the confirmed revision, so one hello per retry is enough: over a link that
+  // reorders, asking on every gap brought the same entries back out of order,
+  // each of them another gap, and the hellos multiplied. The retry timer asks
+  // again until a `joined` answer finds nothing missing.
+  function rejoin(): void {
+    behind = true;
+    if (clock.now() - helloAt >= retry) hello();
+    else arm();
   }
   function submit(item: Pending): void {
     if (actor === null) return;
@@ -155,7 +172,7 @@ export function connectSession({
   function arm(): void {
     if (disposed || status === "disconnected") return;
     const kind =
-      status === "connecting" || pending.some((item) => item.sentAt !== null)
+      status === "connecting" || behind || pending.some((item) => item.sentAt !== null)
         ? "retry"
         : poll > 0
           ? "poll"
@@ -180,9 +197,11 @@ export function connectSession({
       if (late.length) discard(late);
     }
     const sent = pending.filter((item) => item.sentAt !== null);
-    // Rejoin when connecting, when an answer is overdue, or when an idle poll is due.
+    // Rejoin when connecting, when entries went missing, when an answer is
+    // overdue, or when an idle poll is due.
     if (
       status === "connecting" ||
+      behind ||
       !sent.length ||
       sent.some((item) => item.sentAt !== null && now - item.sentAt >= retry)
     )
@@ -267,6 +286,9 @@ export function connectSession({
   function adopt(message: SnapshotMessage): void {
     if (actor !== null && message.actor !== actor) return;
     refresh = false;
+    behind = false;
+    awaiting = null;
+    early.clear();
     actor = message.actor;
     confirmed?.dispose();
     confirmed = createEditor({
@@ -298,22 +320,52 @@ export function connectSession({
   }
   function joined(message: JoinedMessage): void {
     if (message.actor !== actor || !confirmed) return;
-    // Entries sent before this answer were lost: ask again.
-    if (confirmed.getSnapshot().revision !== message.revision) {
-      hello();
+    // The entries before this answer are still on their way, or were lost. The
+    // session is joined: it sends what the sequencer has not seen at once. What
+    // happened to the numbers it has seen waits for those entries, and the
+    // retry timer asks again if they do not come.
+    if (confirmed.getSnapshot().revision < message.revision) {
+      if (!awaiting || awaiting.revision < message.revision) awaiting = message;
+      behind = true;
+      connected(message.n);
       return;
     }
+    // At or past its revision, every entry it follows has arrived.
+    behind = false;
+    awaiting = null;
     if (settle(message.n)) rebuild();
     connected(message.n);
   }
+  // An entry that arrives before one it follows waits here, by revision, and
+  // applies once the missing one arrives.
+  const early = new Map<number, AcceptedMessage>();
   function accepted(message: AcceptedMessage): void {
     if (!confirmed || !visible) return;
-    const revision = confirmed.getSnapshot().revision;
+    let revision = confirmed.getSnapshot().revision;
     if (message.revision <= revision) return;
     if (message.revision !== revision + 1) {
-      hello();
+      if (early.size < retain) early.set(message.revision, message);
+      rejoin();
       return;
     }
+    let next: AcceptedMessage | undefined = message;
+    while (next && apply(next)) {
+      revision = confirmed.getSnapshot().revision;
+      for (const waiting of early.keys()) if (waiting <= revision) early.delete(waiting);
+      next = early.get(revision + 1);
+    }
+    if (awaiting && awaiting.revision <= revision) {
+      const { n } = awaiting;
+      awaiting = null;
+      behind = false;
+      if (settle(n)) rebuild();
+      arm();
+    }
+  }
+  // Applies the entry after the confirmed revision. False when the confirmed
+  // document no longer matches the sequencer's and the session starts over.
+  function apply(message: AcceptedMessage): boolean {
+    if (!confirmed || !visible) return false;
     const pendingCommits = pending.flatMap((candidate) =>
       !candidate.held && candidate.commit ? [candidate.commit] : [],
     );
@@ -321,8 +373,10 @@ export function connectSession({
     if (!result.ok || result.unchanged || result.revision !== message.revision) {
       // The confirmed document no longer matches the sequencer's: start over from its snapshot.
       refresh = true;
+      awaiting = null;
+      early.clear();
       hello();
-      return;
+      return false;
     }
     log.push(message);
     while (log.length > retain) log.shift();
@@ -332,16 +386,15 @@ export function connectSession({
     if (item) {
       const ahead = pending.indexOf(item) > 0;
       remove(item);
-      if (item.held) return applyHeld(item, message, result);
+      if (item.held) applyHeld(item, message, result);
       // The visible document already shows exactly this.
-      if (!ahead && canonical(item.commands) === canonical(message.commands)) {
+      else if (!ahead && canonical(item.commands) === canonical(message.commands))
         report({ type: "pending", count: pending.length });
-        return;
-      }
-      rebuild();
-      return;
+      else rebuild();
+      return true;
     }
     rebuild(result, pendingCommits);
+    return true;
   }
   // A held transaction was accepted: apply it as the user's own edit, so it
   // enters local history, then match the confirmed document exactly.

@@ -286,7 +286,7 @@ A dispatch, undo or redo refused while read-only fails with the code `read-only`
 ## Delivery
 
 - **Exactly once, in order.** Each session numbers its transactions. The sequencer applies an actor's transaction `n` only after `n − 1`. A resent transaction is answered again and never applied twice, which matters because a move by a delta is not idempotent.
-- **Lost messages.** A session rejoins with `hello` when an answer is overdue (`retry`, 1 s by default), when it sees a gap in revisions, and every `poll` (5 s) while idle, in case the last entry was lost. The sequencer answers with the entries the session lacks and `joined`, or with a `snapshot` when it no longer holds them. Numbers the session will never send again count as processed, so an abandoned transaction cannot apply later.
+- **Lost messages.** A session rejoins with `hello` when an answer is overdue (`retry`, 1 s by default), when it sees a gap in revisions, and every `poll` (5 s) while idle, in case the last entry was lost. It sends at most one `hello` per `retry` for gaps, and keeps an entry that arrives early until the ones before it come. The sequencer answers with the entries the session lacks and `joined`, or with a `snapshot` when it no longer holds them. A `joined` that arrives before those entries reconnects the session at once and settles its transactions when the entries arrive. Numbers the session will never send again count as processed, so an abandoned transaction cannot apply later.
 - **Actors.** The sequencer issues each session's actor on its first `hello`, so the IDs two sessions generate cannot collide. `session.actor` names it.
 
 ## Reviewing transactions
