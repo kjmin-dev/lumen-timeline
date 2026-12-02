@@ -37,7 +37,7 @@ export const transport = createAudioTransport({ editor, context, catalog, media 
 
 ## Authenticated sources
 
-The reader owns its requests, so headers, cookies and signed URLs are the host's choice. This reader refreshes an expired bearer token once and retries, and concurrent reads share one refresh:
+The reader owns its requests, so headers, cookies and signed URLs are the host's choice. This reader refreshes an expired bearer token once and retries, and concurrent reads share one refresh. Each attempt keeps the token it sent and clears the shared one only if it is still that token, so a read refused with an old token does not drop the token another read has just fetched:
 
 ```js title="reader.js"
 let token = null;
@@ -47,6 +47,7 @@ const refresh = () =>
     .then((response) => response.json())
     .then((body) => {
       token = body.token;
+      return token;
     })
     .finally(() => {
       refreshing = null;
@@ -57,13 +58,13 @@ export function createReader(context) {
     async read(request, signal) {
       const url = `/media/${request.assetId}/${request.start / (10 * request.sampleRate)}.opus`;
       for (let attempt = 0; ; attempt++) {
-        if (!token) await refresh();
+        const sent = token ?? (await refresh());
         const response = await fetch(url, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: `Bearer ${sent}` },
           signal,
         });
         if (response.status === 401 && attempt === 0) {
-          token = null;
+          if (token === sent) token = null;
           continue;
         }
         if (!response.ok) throw new Error(`${url}: ${response.status}`);

@@ -3,29 +3,63 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its run; runs on main all finish.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # On main every seed of the unit tests' simulations runs; a pull request runs one each.
+  LUMEN_FULL: ${{ github.event_name != 'pull_request' && '1' || '' }}
+
 jobs:
+  # Which jobs and traces this run needs (scripts/ci-plan.mjs). A pull request runs those its
+  # files can affect, and in Firefox and WebKit only the traces that depend on the engine;
+  # main runs everything.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.plan.outputs.full }}
+      wasm: ${{ steps.plan.outputs.wasm }}
+      core: ${{ steps.plan.outputs.core }}
+      engines: ${{ steps.plan.outputs.engines }}
+      live: ${{ steps.plan.outputs.live }}
+    steps:
+      - uses: actions/checkout@v7
+      - if: github.event_name == 'pull_request'
+        run: git fetch --no-tags --depth=1 origin ${{ github.event.pull_request.base.sha }}
+      - id: plan
+        run: node scripts/ci-plan.mjs --event ${{ github.event_name }} --base ${{ github.event.pull_request.base.sha || 'HEAD' }}
+
   quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
+          cache: npm
       - run: npm ci
       - run: npm run fmt:check
       - run: npm run lint
       - run: npm run build
       - run: npm test
-      - run: npm run test:dist
+      - run: npm run dist:check
       - run: npm run parity
       - run: npm run api:check
       - run: npm run docs:check
 
   wasm:
+    needs: plan
+    if: needs.plan.outputs.wasm == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -35,71 +69,66 @@ jobs:
       - run: rustfmt +1.100.0 --edition 2024 --check packages/media/wasm/peaks.rs
       - run: npm run wasm:check
 
-  core:
+  # The recorder's format, lint and tests, once; the live jobs only build it.
+  recorder:
+    needs: plan
+    if: needs.plan.outputs.live != '[]'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+      - uses: actions/cache@v5
         with:
-          node-version-file: .node-version
-      - run: npm ci
-      - run: npm run build
-      - run: node scripts/install-browsers.mjs chromium
-      - run: npm run verify:pcm
-      - run: npm run verify:timeline
-      - run: npm run verify:audio
-      - run: npm run verify:milestone
-      - run: npm run verify:takes
-      - run: npm run verify:studio
-      - run: npm run verify:lines
-      - run: npm run verify:waveforms
-      - run: npm run verify:peaks
-      - run: npm run verify:long
-      - run: npm run verify:webcodecs
-      - run: npm run verify:scale
-      - run: node examples/vanilla/verify-scale.mjs chromium webgl2
-      - run: npm run verify:lod
-        env:
-          LUMEN_SOFTWARE_GPU: "1"
-      - run: npm run verify:renderers
-        env:
-          LUMEN_SOFTWARE_GPU: "1"
-      - run: npm run verify:mounts
-        env:
-          LUMEN_SOFTWARE_GPU: "1"
-      - run: npm run verify:reusability
-        env:
-          LUMEN_SOFTWARE_GPU: "1"
-      - run: npm run verify:tracks
-      - run: npm run verify:chrome
-      - run: npm run verify:stretch
-      - run: npm run verify:external
-      # A short run keeps the benchmark page working; its figures come from real hardware.
-      - run: npm run bench:render -- --seconds 6 --backends canvas2d --channel chromium
-      - run: npm run verify:shared
-      - run: npm run verify:wrappers
-        env:
-          LUMEN_SOFTWARE_GPU: "1"
-      # A short run keeps the comparison working; its figures come from real hardware.
-      - run: npm run bench:wrappers -- --runs 1 --seconds 4 --renderer canvas2d --channel chromium --no-build
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/recorder/target
+          key: recorder-check-${{ runner.os }}-${{ hashFiles('apps/recorder/Cargo.lock') }}
+      - run: cargo +1.95.0 fmt --check --manifest-path apps/recorder/Cargo.toml
+      - run: cargo +1.95.0 clippy --release --locked --manifest-path apps/recorder/Cargo.toml -- -D warnings
+      - run: cargo +1.95.0 test --release --locked --manifest-path apps/recorder/Cargo.toml
 
-  # The browser traces that take an engine, in the engines CI's other jobs do not run. WebKit runs
-  # on macOS, whose media stack is Safari's; WebKit on Linux plays through GStreamer instead.
-  engines:
-    runs-on: ${{ matrix.os }}
+  # The browser traces in Chromium, in three suites side by side (scripts/traces.mjs).
+  core:
+    needs: plan
+    if: needs.plan.outputs.core != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - engine: firefox
-            os: ubuntu-latest
-          - engine: webkit
-            os: macos-latest
+        include: ${{ fromJSON(needs.plan.outputs.core) }}
+    name: core (${{ matrix.suite }})
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/install-browsers.mjs chromium
+      - run: node scripts/traces.mjs ${{ matrix.suite }} --engine chromium ${{ needs.plan.outputs.full == 'true' && '--full' || '' }}
+
+  # The browser traces that take an engine, in the engines the core job does not run. WebKit
+  # runs on macOS, whose media stack is Safari's; WebKit on Linux plays through GStreamer instead.
+  engines:
+    needs: plan
+    if: needs.plan.outputs.engines != '[]'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.engines) }}
+    name: engines (${{ matrix.engine }}, ${{ matrix.suite }})
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
       - run: npm ci
       - run: npm run build
       - run: node scripts/install-browsers.mjs ${{ matrix.engine }}
@@ -112,48 +141,30 @@ jobs:
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=silent
           pactl set-default-sink silent
-      - run: node examples/vanilla/verify.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-audio.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-milestone.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-takes.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-studio.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-lines.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-waveforms.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-peaks.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-long.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-webcodecs.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-scale.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-lod.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-renderers.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-tracks.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-chrome.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-stretch.mjs ${{ matrix.engine }}
-      - run: node examples/vanilla/verify-external.mjs ${{ matrix.engine }}
-      - run: node examples/sync/verify.mjs ${{ matrix.engine }}
+      - run: node scripts/traces.mjs ${{ matrix.suite }} --engine ${{ matrix.engine }} ${{ needs.plan.outputs.full == 'true' && '--full' || '' }}
 
   # The live timeline over a local relay: moq.dev's relay and command line at the pinned releases,
-  # the fixture published with ffmpeg, the recorder built with Rust, and the live API. Each trace
-  # takes an engine; WebKit runs on macOS, as above.
+  # the fixture published with ffmpeg, the recorder built with Rust, and the live API. WebKit
+  # runs on macOS, as above.
   live:
+    needs: plan
+    if: needs.plan.outputs.live != '[]'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - engine: chromium
-            os: ubuntu-latest
-          - engine: firefox
-            os: ubuntu-latest
-          - engine: webkit
-            os: macos-latest
+        include: ${{ fromJSON(needs.plan.outputs.live) }}
+    name: live (${{ matrix.engine }}, ${{ matrix.suite }})
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
+          cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npx playwright install --with-deps ${{ matrix.engine }}
+      - run: node scripts/install-browsers.mjs ${{ matrix.engine }}
       - name: ffmpeg
         run: ${{ runner.os == 'Linux' && 'sudo apt-get update && sudo apt-get install -y ffmpeg' || 'brew install ffmpeg' }}
       - name: Silent audio output
@@ -163,34 +174,28 @@ jobs:
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=silent
           pactl set-default-sink silent
-      - run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install 1.95.0 --profile minimal
       - uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             apps/recorder/target
-          key: recorder-${{ runner.os }}-${{ hashFiles('apps/recorder/Cargo.lock') }}
-      - run: cargo +1.95.0 fmt --check --manifest-path apps/recorder/Cargo.toml
-      - run: cargo +1.95.0 clippy --release --locked --manifest-path apps/recorder/Cargo.toml -- -D warnings
-      - run: cargo +1.95.0 test --release --locked --manifest-path apps/recorder/Cargo.toml
+          key: recorder-build-${{ runner.os }}-${{ hashFiles('apps/recorder/Cargo.lock') }}
       - run: cargo +1.95.0 build --release --locked --manifest-path apps/recorder/Cargo.toml
       - run: npm run moq:tools
       - run: npm run build:live
-      - run: node examples/live/verify-edge.mjs ${{ matrix.engine }} --no-build
-      - run: node examples/live/verify-growth.mjs ${{ matrix.engine }} --no-build
-      - run: node examples/live/verify-past.mjs ${{ matrix.engine }} --no-build
-      - run: node examples/live/verify-recovery.mjs ${{ matrix.engine }} --down 5 --no-build
-      - run: node examples/live/verify-clips.mjs ${{ matrix.engine }} --no-build
-      - run: node examples/live/verify-join.mjs ${{ matrix.engine }} --minutes 5 --no-build
+      - run: node scripts/traces.mjs ${{ matrix.suite }} --engine ${{ matrix.engine }} ${{ needs.plan.outputs.full == 'true' && '--full' || '' }}
 
   docs:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
+          cache: npm
       - run: npm ci
       - run: npm run build
       - run: node scripts/install-browsers.mjs chromium
@@ -202,3 +207,26 @@ jobs:
       - run: npm run verify:docs-examples
         env:
           LUMEN_SOFTWARE_GPU: "1"
+
+  # One result for the whole run, for branch protection: a job the plan skipped counts as passed.
+  # It reads every job of the run, as a matrix's result in `needs` can pass over one of its
+  # jobs that GitHub cancelled, as when no macOS runner was free.
+  tests:
+    needs: [plan, quality, wasm, recorder, core, engines, live, docs]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          failed=$(gh api --paginate "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs" \
+            --jq '.jobs[] | select(.name != "tests" and .conclusion != "success" and .conclusion != "skipped") | "\(.name): \(.conclusion // .status)"')
+          if [ -n "$failed" ]; then
+            echo "::error::Jobs that did not pass:"
+            echo "$failed"
+            exit 1
+          fi
+          echo "Every job the plan needed passed."

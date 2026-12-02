@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { buildPages } from "./build.mjs";
 import { HEIGHT, readFrameNumber, WIDTH } from "./fixture-pixels.mjs";
 import { startStack } from "./stack.mjs";
-import { engineOf, hz, launch, openLive, portOf } from "./trace.mjs";
+import { engineOf, finish, hz, launch, openLive, portOf } from "./trace.mjs";
 
 const engine = engineOf(process.argv);
 if (!process.argv.includes("--no-build")) await buildPages();
@@ -145,7 +145,9 @@ try {
   assert.deepEqual(errors, []);
   console.log("verify-clips: ok");
 } finally {
-  await browser.close();
-  await stack.stop();
-  rmSync(scratch, { recursive: true, force: true });
+  await finish({
+    browser: () => browser.close(),
+    stack: () => stack.stop(),
+    scratch: () => rmSync(scratch, { recursive: true, force: true }),
+  });
 }

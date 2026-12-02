@@ -8,6 +8,7 @@ import { chromium, firefox, webkit } from "playwright";
 import { buildPages } from "./build.mjs";
 import { startPublisher, startRelay } from "./fixture.mjs";
 import { serve } from "./server.mjs";
+import { finish } from "./trace.mjs";
 
 const engine = process.argv.find((arg) => /^(chromium|firefox|webkit)$/.test(arg)) ?? "chromium";
 const minutesArg = process.argv.indexOf("--minutes");
@@ -67,8 +68,10 @@ try {
   assert.equal(total.mismatches, 0, "the playhead names the frame on the canvas within one frame");
   console.log("verify-edge: ok");
 } finally {
-  await browser.close();
-  await site.close();
-  await publisher.stop();
-  await relay.stop();
+  await finish({
+    browser: () => browser.close(),
+    site: () => site.close(),
+    publisher: () => publisher.stop(),
+    relay: () => relay.stop(),
+  });
 }

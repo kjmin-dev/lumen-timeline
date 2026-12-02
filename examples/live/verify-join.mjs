@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { buildPages } from "./build.mjs";
 import { startStack } from "./stack.mjs";
-import { engineOf, launch, option, portOf } from "./trace.mjs";
+import { engineOf, finish, launch, option, portOf } from "./trace.mjs";
 
 const engine = engineOf(process.argv);
 const minutes = option(process.argv, "minutes", 60);
@@ -65,14 +65,22 @@ try {
     view.setViewport({ startTick: 0, pixelsPerSecond: width / s });
     await new Promise((resolve) => setTimeout(resolve, 500));
     await tiles.idle();
-    // The columns of the hour, as the view asks for them.
-    const columns = tiles.peaks({
+    // The columns of the hour, as the view asks for them. Until the tiles know
+    // the stream they answer null; columns this wide read the overview and
+    // decode nothing, so asking again costs nothing.
+    const request = {
       assetId: "broadcast",
       streamId: "audio",
       start: 0,
       end: s * 282_240_000,
       buckets: width,
-    });
+    };
+    let columns = tiles.peaks(request);
+    for (let tries = 0; !columns && tries < 100; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      columns = tiles.peaks(request);
+    }
+    if (!columns) throw new Error("The tiles never knew the broadcast's audio");
     let filled = 0;
     for (let i = 0; i < width; i++) if (Number.isFinite(columns[2 * i])) filled++;
     return {
@@ -94,6 +102,5 @@ try {
   assert.deepEqual(errors, []);
   console.log("verify-join: ok");
 } finally {
-  await browser.close();
-  await stack.stop();
+  await finish({ browser: () => browser.close(), stack: () => stack.stop() });
 }

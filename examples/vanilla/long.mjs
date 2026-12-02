@@ -16,7 +16,9 @@ const budgetBytes = Number(params.get("budget") ?? 192) * 1024 * 1024;
 const context = new AudioContext({ sampleRate: rate, latencyHint: "playback" });
 
 // Tokens expire. A read that is refused refreshes the token once and retries;
-// concurrent reads share one refresh.
+// concurrent reads share one refresh. Each attempt keeps the token it sent, and
+// a refusal clears the shared token only while it is still that one: a read
+// refused with an old token must not drop the one another read just fetched.
 let token = null;
 let refreshing = null;
 function refresh() {
@@ -28,6 +30,7 @@ function refresh() {
     .then((body) => {
       token = body.token;
       auth.refreshes++;
+      return token;
     })
     .finally(() => {
       refreshing = null;
@@ -38,10 +41,10 @@ const auth = {
   refreshes: 0,
   async fetch(url, signal) {
     for (let attempt = 0; ; attempt++) {
-      if (!token) await refresh();
-      const response = await fetch(url, { headers: { Authorization: "Bearer " + token }, signal });
+      const sent = token ?? (await refresh());
+      const response = await fetch(url, { headers: { Authorization: "Bearer " + sent }, signal });
       if (response.status === 401 && attempt === 0) {
-        token = null;
+        if (token === sent) token = null;
         continue;
       }
       if (!response.ok) throw new Error(url + ": " + response.status);

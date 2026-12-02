@@ -125,7 +125,7 @@ The answer names the clip's object, its start and end, the fragments it holds an
 
 ## Verify it
 
-Each trace starts its own relay, fixture, recorder and server, and takes an engine: `chromium`, `firefox` or `webkit`.
+Each trace starts its own relay, fixture, recorder and server, and takes an engine: `chromium`, `firefox` or `webkit`. CI runs every trace in every engine on main. On a pull request it runs them all in Chromium, and in Firefox and WebKit the two that go through the engine's media and transport: following the edge and recovering from a dropped relay.
 
 | Command                        | What it checks                                                                                                                                                                                                                                                     |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

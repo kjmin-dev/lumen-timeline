@@ -240,7 +240,8 @@ const script = definePlugin({
 const sequencer = createSequencer({ id, project, plugins: [script] });
 const session = connectSession({ id, transport, plugins: [script] });
 
-// In the field's input handler: the range the user replaced in the text the field showed.
+// In the field's input handler: the range the user replaced in the text the field showed,
+// ending at the caret.
 editor.dispatch(
   commands.editText({
     target: "clip",
@@ -248,7 +249,7 @@ editor.dispatch(
     namespace: "app.script",
     field: "text",
     base: shown,
-    edits: diffText(shown, input.value),
+    edits: diffText(shown, input.value, input.selectionEnd),
   }),
 );
 
@@ -259,7 +260,7 @@ editor.dispatch(
     id: "chapter-1",
     field: "label",
     base: shownLabel,
-    edits: diffText(shownLabel, labelInput.value),
+    edits: diffText(shownLabel, labelInput.value, labelInput.selectionEnd),
   }),
 );
 ```
@@ -267,7 +268,7 @@ editor.dispatch(
 - **Edits by range.** `editText` carries the text the author saw and the ranges they replaced, in UTF-16 code units. When the field changed in the meantime, the edits are moved past the change: text either person inserted is kept, and where both inserted at one point, the edit applied later goes first. The commit records the edits as applied, so every other editor replays them without guessing.
 - **Undo.** Each person's undo removes only their own typing and keeps what others typed around it. Undo owns the plugin namespaces it changed, and within a namespace with declared fields each field, so undoing a line's text does not conflict with a later change of its speaker. Core text fields (`clip.name`, `track.name`, `marker.label`) merge on undo and redo in the same way.
 - **Characters stay whole.** What changed is found between grapheme clusters, so a merge never separates a Hangul syllable written as jamo, a letter from its accent or an emoji sequence, and an edit cannot split a surrogate pair.
-- **The field on screen.** Keep the text the field shows. On input, send the change against it. Subscribe to `session.subscribe` for `{ type: "text", changes }` reports: each entry carries the exact moved `edits` turning `before` into `after` (already transformed past this session's pending typing), so `mapTextPosition(position, change.edits)` keeps the caret on the right side even when two people type identical characters at the same point at the same moment. For local changes such as undo, or when syncing after an input method finishes composing, fall back to `mapTextPosition(position, diffText(shown, text))` once the session has finished with a message (for example in a microtask after the last commit). While an input method is composing, wait until it ends.
+- **The field on screen.** Keep the text the field shows. On input, send the change against it, with the caret as `diffText`'s third argument: in "!!!" a keystroke after the first "!" and one after the last give the same text, and only the caret tells which one the user typed. Without it the edit is recorded at another "!", the caret and the document disagree about whose "!" it is, and the next keystroke lands among the other person's typing. Subscribe to `session.subscribe` for `{ type: "text", changes }` reports: each entry carries the exact moved `edits` turning `before` into `after` (already transformed past this session's pending typing), so `mapTextPosition(position, change.edits)` keeps the caret on the right side even when two people type identical characters at the same point at the same moment. For local changes such as undo, or when syncing after an input method finishes composing, fall back to `mapTextPosition(position, diffText(shown, text))` once the session has finished with a message (for example in a microtask after the last commit). While an input method is composing, wait until it ends.
 - **Limits.** When a command's `base` no longer equals the document, what changed since `base` is found by comparing two strings. Where the text repeats around a concurrent change, the comparison may place that change at another occurrence of the same characters, and an edit then lands there; editors still converge, and no keystroke is lost or doubled. Comparing costs time in the length of the text and of the change, so declare lines and paragraphs as text, not whole documents. [Plan and measurements](plans/text-merge.md)
 
 ## Confirmation policy

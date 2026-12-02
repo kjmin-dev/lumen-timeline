@@ -111,16 +111,21 @@ const maxDistance = 2000;
  * The edits that turn `before` into `after`, compared by grapheme cluster
  * (Myers' O(ND) difference between the clusters after removing a common prefix
  * and suffix). Where several smallest differences exist, the one found is
- * deterministic but arbitrary. Beyond 2,000 differing clusters the middle is
- * replaced as one edit.
+ * deterministic but arbitrary, unless `caret` says where the change ends in
+ * `after`, as the caret does after typing or deleting: then every cluster after
+ * it is kept, so a keystroke among identical characters ("!!" to "!!!") is the
+ * one the user typed and not another. A `caret` that is not a cluster boundary
+ * of `after`, or whose text after it `before` does not end with, is ignored.
+ * Beyond 2,000 differing clusters the middle is replaced as one edit.
  */
-export function diffText(before: string, after: string): readonly TextEdit[] {
+export function diffText(before: string, after: string, caret?: number): readonly TextEdit[] {
   if (before === after) return Object.freeze([]);
   const a = graphemes(before);
   const b = graphemes(after);
+  let suffix = caret === undefined ? 0 : keptAfter(a, b, caret);
   let prefix = 0;
-  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++;
-  let suffix = 0;
+  while (prefix < a.length - suffix && prefix < b.length - suffix && a[prefix] === b[prefix])
+    prefix++;
   while (
     suffix < a.length - prefix &&
     suffix < b.length - prefix &&
@@ -152,6 +157,18 @@ export function diffText(before: string, after: string): readonly TextEdit[] {
     edits.push(Object.freeze({ from, to: position, insert }));
   }
   return Object.freeze(edits);
+}
+
+// The clusters of `after` past `caret`, when `before` ends with the same ones.
+function keptAfter(a: readonly string[], b: readonly string[], caret: number): number {
+  let at = 0;
+  let index = 0;
+  while (index < b.length && at < caret) at += (b[index++] ?? "").length;
+  if (at !== caret) return 0;
+  const tail = b.length - index;
+  if (tail > a.length) return 0;
+  for (let k = 1; k <= tail; k++) if (a[a.length - k] !== b[b.length - k]) return 0;
+  return tail;
 }
 
 // Marks the clusters of a longest common subsequence of x and y.

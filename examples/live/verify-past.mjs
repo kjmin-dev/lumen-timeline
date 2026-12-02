@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { buildPages } from "./build.mjs";
 import { startStack } from "./stack.mjs";
-import { engineOf, hz, launch, openLive, option, portOf, seeded } from "./trace.mjs";
+import { engineOf, finish, hz, launch, openLive, option, portOf, seeded } from "./trace.mjs";
 
 const engine = engineOf(process.argv);
 const seed = option(process.argv, "seed", 1);
@@ -198,6 +198,5 @@ try {
   assert.deepEqual(errors, []);
   console.log("verify-past: ok");
 } finally {
-  await browser.close();
-  await stack.stop();
+  await finish({ browser: () => browser.close(), stack: () => stack.stop() });
 }

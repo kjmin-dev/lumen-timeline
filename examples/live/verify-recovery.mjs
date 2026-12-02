@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { buildPages } from "./build.mjs";
 import { startStack } from "./stack.mjs";
-import { engineOf, hz, launch, openLive, option, portOf } from "./trace.mjs";
+import { engineOf, finish, hz, launch, openLive, option, portOf } from "./trace.mjs";
 
 const engine = engineOf(process.argv);
 const down = option(process.argv, "down", 3);
@@ -160,6 +160,5 @@ try {
   assert.deepEqual(errors, []);
   console.log("verify-recovery: ok");
 } finally {
-  await browser.close();
-  await stack.stop();
+  await finish({ browser: () => browser.close(), stack: () => stack.stop() });
 }

@@ -139,4 +139,4 @@ An editor keeps every payload it cannot read exactly as written, so a project pa
 - **Missing plugin.** The migrated project is edited by an editor without the plugin, which keeps every payload, refuses to split a clip that carries one and splits one that does not. Saved and reopened with the plugin, it validates and splits again.
 - **Later versions.** A payload of version 3 survives an editor with version 2 unread and unvalidated. A schema-4 project opens read-only, refuses every kind of edit and saves as written, and one that does not read as schema 3 fails with `unsupported-schema`.
 
-`npm test` runs it, against the sources and against the build.
+`npm test` runs it.

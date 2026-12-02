@@ -17,7 +17,7 @@ npm ci
 npm run check
 ```
 
-`npm ci` links the workspaces and runs `tsrs -b` to emit each package's `dist/`. `npm run check` runs formatting (`oxfmt`), type-aware linting (`oxlint`), compilation, unit tests against both source and build, `tsrs`/`tsc` parity, public API snapshot verification and Markdown link checks.
+`npm ci` links the workspaces and runs `tsrs -b` to emit each package's `dist/`. `npm run check` runs formatting (`oxfmt`), type-aware linting (`oxlint`), compilation, unit tests and a check of the built entry points, `tsrs`/`tsc` parity, public API snapshot verification and Markdown link checks.
 
 ## Run the interactive examples
 
