@@ -14,15 +14,16 @@ import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const gpu = { LUMEN_SOFTWARE_GPU: "1" };
-const vanilla = (name, file, extra = {}) => ({
+// `options.args` follow the engine; the other options are the trace's own.
+const vanilla = (name, file, { args = [], ...options } = {}) => ({
+  ...options,
   name,
-  args: (engine) => [`examples/vanilla/${file}.mjs`, engine, ...(extra.args ?? [])],
-  ...extra,
+  args: (engine) => [`examples/vanilla/${file}.mjs`, engine, ...args],
 });
-const live = (name, file, extra = {}) => ({
+const live = (name, file, { args = [], ...options } = {}) => ({
+  ...options,
   name,
-  args: (engine) => [`examples/live/${file}.mjs`, engine, ...(extra.args ?? []), "--no-build"],
-  ...extra,
+  args: (engine) => [`examples/live/${file}.mjs`, engine, ...args, "--no-build"],
 });
 
 /**
@@ -165,6 +166,15 @@ export function run(trace, engine) {
         child.kill("SIGKILL");
       }
     }, limit);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      resolve({
+        name: trace.name,
+        seconds: 0,
+        ok: false,
+        status: `did not start: ${error.message}`,
+      });
+    });
     child.on("exit", (code, signal) => {
       clearTimeout(timer);
       const seconds = (Date.now() - started) / 1000;
@@ -204,7 +214,17 @@ if (argv.includes("--list")) {
   for (const trace of traces) {
     if (ci) console.log(`::group::${trace.name}`);
     else console.log(`\n--- ${trace.name}`);
-    const result = await run(trace, engine);
+    let result;
+    try {
+      result = await run(trace, engine);
+    } catch (error) {
+      result = {
+        name: trace.name,
+        seconds: 0,
+        ok: false,
+        status: `did not start: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
     if (ci) console.log("::endgroup::");
     if (!result.ok) {
       const message = `${suite} ${engine}: ${trace.name} ${result.status}`;
