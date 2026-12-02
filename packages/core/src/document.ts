@@ -3,7 +3,14 @@ import { MAX_CLIP_GAIN, SCHEMA_VERSION } from "./schema.ts";
 import { compareMarkers, parseMarker } from "./markers.ts";
 import type { PluginRegistry } from "./plugins.ts";
 import { checkLoadedReferences, compareTakes, parseCandidates, parseTake } from "./takes.ts";
-import { MAX_CLIP_RATE, MAX_TICK, MIN_CLIP_RATE, TICKS_PER_SECOND, contentLength } from "./time.ts";
+import {
+  MAX_CLIP_RATE,
+  MAX_TICK,
+  MIN_CLIP_RATE,
+  TICKS_PER_SECOND,
+  clipReach,
+  contentLength,
+} from "./time.ts";
 import { parseTrack } from "./tracks.ts";
 import type {
   Clip,
@@ -28,6 +35,22 @@ export function checkGain(id: unknown, gain: unknown): asserts gain is number | 
     id,
     "Clip gain must be a number from 0 to " + MAX_CLIP_GAIN,
   );
+}
+
+/**
+ * Checks a clip's `open`, absent or `true`. An open clip follows its stream, so
+ * it needs one, through a source or takes, and plays it at rate 1.
+ */
+export function checkOpen(
+  id: unknown,
+  open: unknown,
+  rate: number,
+  hasStream: boolean,
+): asserts open is true | undefined {
+  requireEdit(open === undefined || open === true, "invalid-clip", id, "Expected open to be true");
+  if (open === undefined) return;
+  requireEdit(hasStream, "open-clip", id, "An open clip needs a source or takes");
+  requireEdit(rate === 1, "open-clip", id, "An open clip plays at rate 1");
 }
 
 /** Validation rules shared by project loading and every staged clip. */
@@ -201,6 +224,7 @@ export function parseClip(
   );
   const gain = clip["gain"];
   checkGain(id, gain);
+  checkOpen(id, clip["open"], rate, source !== undefined || candidates !== undefined);
   plugins?.validate("clip", id, extensions);
   // A clip carries both candidate fields or neither, and a rate or a gain only
   // when it is not 1. Kept fields keep their position.
@@ -487,6 +511,12 @@ export function validateClip(clip: Clip, rules: Rules): void {
   requireEdit(clip.rate !== 1, "invalid-rate", clip.id, "A rate of 1 is omitted");
   requireEdit(clip.gain !== 1, "invalid-gain", clip.id, "A gain of 1 is omitted");
   checkGain(clip.id, clip.gain);
+  checkOpen(
+    clip.id,
+    clip.open,
+    clip.rate ?? 1,
+    clip.source !== undefined || clip.takeIds !== undefined,
+  );
   checkPlacement(clip, rules);
 }
 
@@ -498,10 +528,12 @@ export function orderTrack(clips: Clip[], rules: Rules, trackId: string): void {
   for (const clip of clips) {
     if (previous)
       requireEdit(
-        previous.start + previous.duration <= clip.start,
+        clipReach(previous) <= clip.start,
         "overlap",
         track.id,
-        "Clips overlap on an exclusive track",
+        previous.open === true
+          ? "Nothing may start after an open clip on an exclusive track"
+          : "Clips overlap on an exclusive track",
       );
     previous = clip;
   }

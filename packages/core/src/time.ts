@@ -52,6 +52,36 @@ export function ticksToUnits(ticks: Tick, numerator: number, denominator: number
 }
 
 /**
+ * Where a clip's placement reaches for queries and overlap: its end, or, for
+ * an open clip, past any tick, since its end follows its stream.
+ */
+export const clipReach = (clip: {
+  readonly start: Tick;
+  readonly duration: Tick;
+  readonly open?: true | undefined;
+}): Tick => (clip.open === true ? MAX_TICK : clip.start + clip.duration);
+
+/**
+ * A clip's timeline length once its stream's length is known. A closed clip
+ * keeps its `duration`. An open clip, whose end follows its stream, reaches as
+ * far as the stream does, `streamEnd` in source ticks, and at least its stored
+ * `duration`. `sourceAtContentZero` is the offset of the clip's source or
+ * active take.
+ */
+export function reachedDuration(
+  clip: {
+    readonly duration: Tick;
+    readonly contentIn: Tick;
+    readonly open?: true | undefined;
+  },
+  streamEnd: Tick | undefined,
+  sourceAtContentZero: Tick,
+): Tick {
+  if (clip.open !== true || streamEnd === undefined) return clip.duration;
+  return Math.max(clip.duration, streamEnd - sourceAtContentZero - clip.contentIn);
+}
+
+/**
  * The slowest and fastest clip rates. A clip's rate is content ticks per
  * timeline tick: 0.5 plays its content at half speed over twice the length.
  */

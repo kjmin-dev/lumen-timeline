@@ -109,14 +109,28 @@ interface Drag {
   dest?: string | undefined;
 }
 
+/**
+ * The part of a clip's box under `x`. An open clip, whose end follows its
+ * stream, has no right handle: its end is not the user's to drag.
+ */
 export function handleAt(
-  box: { readonly left: number; readonly right: number },
+  box: {
+    readonly left: number;
+    readonly right: number;
+    readonly clip?: { readonly open?: true | undefined } | undefined;
+  },
   x: number,
   width: number,
 ): Edge {
   const inside = Math.min(6, (box.right - box.left) / 2);
   if (box.left >= 0 && box.left < width && Math.abs(x - box.left) <= inside) return "left";
-  if (box.right > 0 && box.right <= width && Math.abs(x - box.right) <= inside) return "right";
+  if (
+    box.clip?.open !== true &&
+    box.right > 0 &&
+    box.right <= width &&
+    Math.abs(x - box.right) <= inside
+  )
+    return "right";
   return "move";
 }
 

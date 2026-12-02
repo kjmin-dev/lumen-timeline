@@ -1,0 +1,32 @@
+{
+  "broadcast": "test/fixture.hang",
+  "origin": 10112630,
+  "peaks": {
+    "pagePairs": 8192,
+    "sampleRate": 48000,
+    "samplesPerPair": 1024,
+    "track": "1.m4s"
+  },
+  "started": 1796168070605,
+  "tracks": {
+    "0.m4s": {
+      "codec": "avc1.42c00d",
+      "codedHeight": 128,
+      "codedWidth": 640,
+      "description": "0142c00dffe100176742c00dda02811b0110000003001000000303c8f142aa01000468ce0fc8",
+      "init": "media/0.m4s/init.mp4",
+      "kind": "video",
+      "timescale": 15360
+    },
+    "1.m4s": {
+      "codec": "mp4a.40.2",
+      "description": "118856e500",
+      "init": "media/1.m4s/init.mp4",
+      "kind": "audio",
+      "numberOfChannels": 1,
+      "sampleRate": 48000,
+      "timescale": 48000
+    }
+  },
+  "version": 1
+}

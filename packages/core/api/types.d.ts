@@ -89,6 +89,16 @@ export interface Clip {
      */
     readonly activeTakeId?: string | null;
     readonly continuityId?: string | null;
+    /**
+     * `true` for a clip whose end follows its stream, as a clip on a broadcast
+     * that is still being recorded does. Its end reads as the stream's current
+     * length, and `duration` holds the length it had when last written, which
+     * is where it ends when the stream's length is not known. Such a clip plays
+     * its source at rate 1, and on an exclusive track nothing may start after
+     * it. Splitting it leaves the left half closed and the right half open.
+     * Schema 3 added the field; a snapshot omits it for a closed clip.
+     */
+    readonly open?: true;
     /** Plugin data. Splitting requires an `onSplit` plugin for each namespace carried. */
     readonly extensions?: JsonObject;
     readonly [field: string]: unknown;
@@ -249,6 +259,8 @@ export interface ClipInput {
     readonly takeIds?: readonly string[] | undefined;
     readonly activeTakeId?: string | null | undefined;
     readonly continuityId?: string | null | undefined;
+    /** Makes the clip's end follow its stream. Requires a source or takes, and rate 1. */
+    readonly open?: boolean | undefined;
     readonly extensions?: JsonObject | undefined;
 }
 /** Adds a clip to an unlocked track, optionally placed right after `after`. */
@@ -277,6 +289,12 @@ export interface UpdateClipCommand {
     readonly source?: ClipSource | null | undefined;
     readonly continuityId?: string | null | undefined;
     readonly extensions?: JsonObject | null | undefined;
+    /**
+     * `true` makes the clip's end follow its stream; `null` closes it at its
+     * current `duration`. Split an open clip to close it where the stream has
+     * reached since.
+     */
+    readonly open?: true | null | undefined;
     /** Linear clip gain from 0 to `MAX_CLIP_GAIN`. `null` or 1 restores the recorded level. */
     readonly gain?: number | null | undefined;
 }
@@ -522,7 +540,7 @@ export type ExpectCommand = ExpectClipCommand | ExpectDataCommand;
 export type EditCommand = ClipCommand | EditTextCommand | TrackCommand | DataCommand | MarkerCommand | TakeCommand | ExpectCommand | ReplayCommand;
 export type PreviewCommand = MoveCommand | TrimCommand | RetimeCommand;
 /** Every code an `EditError` or a rejected edit can carry. */
-export type EditErrorCode = "unknown-command" | "invalid-selection" | "invalid-delta" | "missing-clip" | "locked-track" | "missing-track" | "track-not-empty" | "invalid-edge" | "invalid-range" | "invalid-rate" | "invalid-gain" | "split-policy-required" | "invalid-extension" | "invalid-id" | "disposed" | "stale-revision" | "revision-overflow" | "unsupported-preview" | "invalid-history-policy" | "empty-history" | "history-conflict" | "invalid-project" | "unsupported-schema" | "invalid-timebase" | "invalid-track" | "invalid-clip" | "incompatible-kind" | "source-bounds" | "overlap" | "invalid-data-key" | "invalid-history" | "foreign-snapshot" | "missing-marker" | "invalid-marker" | "missing-take" | "invalid-take" | "active-take" | "listed-take" | "invalid-expectation" | "expectation-failed" | "invalid-replay" | "invalid-text-edit" | "read-only";
+export type EditErrorCode = "unknown-command" | "invalid-selection" | "invalid-delta" | "missing-clip" | "locked-track" | "missing-track" | "track-not-empty" | "invalid-edge" | "invalid-range" | "invalid-rate" | "invalid-gain" | "split-policy-required" | "invalid-extension" | "invalid-id" | "disposed" | "stale-revision" | "revision-overflow" | "unsupported-preview" | "invalid-history-policy" | "empty-history" | "history-conflict" | "invalid-project" | "unsupported-schema" | "invalid-timebase" | "invalid-track" | "invalid-clip" | "incompatible-kind" | "source-bounds" | "overlap" | "invalid-data-key" | "invalid-history" | "foreign-snapshot" | "missing-marker" | "invalid-marker" | "missing-take" | "invalid-take" | "active-take" | "listed-take" | "invalid-expectation" | "expectation-failed" | "invalid-replay" | "invalid-text-edit" | "read-only" | "open-clip";
 export type HistoryPolicy = "record" | "ignore";
 /** How a commit relates to history. `replace` is an adopted snapshot. */
 export type CommitHistory = HistoryPolicy | "undo" | "redo" | "replace";

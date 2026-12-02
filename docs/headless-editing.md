@@ -8,7 +8,7 @@ import { commands, contentAt, contentEnd, createEditor, unitsToTicks } from "@lu
 const seconds = (value) => unitsToTicks(value, 1);
 const editor = createEditor({
   project: {
-    schemaVersion: 2,
+    schemaVersion: 3,
     duration: seconds(30),
     tracks: [{ id: "voice", overlap: "exclusive", accepts: ["audio"] }],
     clips: [
@@ -41,7 +41,7 @@ In the example, the right clip initially starts at 14 s and reads the source at 
 
 ## Project and command contract
 
-- Supply a schema version, a tracks array and a clips array. The editor writes schema 2, `SCHEMA_VERSION`, and opens a schema-1 project by migrating a copy; a later schema opens [read-only](plugins-and-persistence.md#schema-versions). Track and clip IDs are nonempty strings unique within their collection. Every clip has a track ID, kind, start tick, positive duration and integer content offset. The editor clones the input and preserves additional JSON fields.
+- Supply a schema version, a tracks array and a clips array. The editor writes schema 3, `SCHEMA_VERSION`, and opens an earlier project by migrating a copy; a later schema opens [read-only](plugins-and-persistence.md#schema-versions). Track and clip IDs are nonempty strings unique within their collection. Every clip has a track ID, kind, start tick, positive duration and integer content offset. The editor clones the input and preserves additional JSON fields.
 - All positions use 282,240,000 ticks per second. An explicit `timebase` must match that value. Project `duration` sets a fixed exclusive end in ticks. If omitted, edits may extend to the seven-day project limit. Optional `minClipDuration` defaults to one tick. A track accepts all kinds by default. Use `accepts`, `locked` and `overlap: 'exclusive'` to constrain edits. Mixing tracks allow overlapping intervals. Two exclusive-track clips may share an edge.
 - A clip with finite source handles can supply `contentBounds: { start, end }` in content ticks. Both ends of its retained content must stay within these handles. A slot without handles can extend into silence. A clip that plays a single stream without candidate takes can carry a direct `source: { assetId, streamId, sourceAtContentZero? }` field instead of registering a take; when a clip lists `takeIds`, `activeTakeId` takes precedence. Take IDs, optional `color`, and JSON metadata survive edits. Move and trim preserve opaque clip extension data. Splitting a clip with extension-owned fields uses the registered [plugin](#plugins) `onSplit` policy for each namespace, or returns `split-policy-required` when none is registered.
 - Move accepts distinct clip IDs, a signed delta and an optional destination `trackId`. It checks all selected clips in their final positions together. A left trim shifts the start by the delta, subtracts it from duration and moves the content offset by the delta at the clip's [rate](#clip-speed). A right trim adds the delta to duration. A split names its cut either as a timeline tick strictly inside the clip, `at`, or as a point strictly between the clip's content edges, `atContent`. A move does not change the content point. Supply an optional unique `rightId` when the host owns IDs. Otherwise read the [generated ID](#generated-ids-and-replay) from `createdIds`.
@@ -207,6 +207,36 @@ contentEnd(right); // Its last content position: contentIn + duration × rate.
 - **History.** Undo and redo restore a retime exactly. A placement with a rate is replayed as one value: the start, duration, content offset and rate of a retimed clip change together, so undoing a retime after an unrelated move of the same clip returns `history-conflict` instead of merging the two. `clipFieldChanges` reports a rate change under `fields.rate`.
 
 How a transport plays a clip with a rate, as varispeed or time-stretched at its own pitch, is in [media transports](media-transports.md#clip-speed).
+
+## Clips that follow a stream
+
+A clip with `open: true` follows a stream that is still being recorded, such as a [live broadcast](live-timeline.md): its end is wherever the stream has reached. The document holds the length the clip had when it was last written in `duration`, and the stream's length is runtime media, as a [stream catalog](playback-read-api.md) is, so a stream that grows changes no revision.
+
+```js
+editor.dispatch(
+  commands.addClip({
+    clip: {
+      id: "air",
+      trackId: "broadcast",
+      kind: "broadcast",
+      start: 0,
+      duration: 1,
+      source: { assetId: "broadcast", streamId: "audio" },
+      open: true,
+    },
+  }),
+);
+// Closed at the playhead: the left half keeps the broadcast so far, the right half follows on.
+editor.dispatch(commands.splitClip({ clipId: "air", at: playhead }));
+reachedDuration(clip, streamEnd, sourceAtContentZero); // Its length once the stream reaches streamEnd.
+```
+
+- **Its end.** `reachedDuration(clip, streamEnd, sourceAtContentZero)` is the clip's length on the timeline once its stream's end, in source ticks, is known: as far as the stream reaches from the clip's content in, and never less than the stored `duration`. `planAudio` plans an open clip to its stream's `availableEnd` in the catalog, and the [timeline view](vanilla-timeline.md#a-live-transport) draws it to the end its `streams` option reports. Queries such as `clipsIn` count it as reaching past every tick.
+- **What it allows.** An open clip needs a stream, a `source` or takes, and plays it at rate 1. On an exclusive track nothing may start after it, since it reaches past any tick; `overlap` rejects a clip placed or moved there. A move and a left trim keep it open. A right trim and a retime return `open-clip`: its end is not the user's to set.
+- **Closing it.** A split at a tick past its start closes the left half there and leaves the right half open from the cut, holding whatever of the stored length lay past it. `updateClip({ clipId, open: null })` closes it at its stored `duration`, and `open: true` opens a closed clip that has a stream. The split is recorded by `atContent`, so another editor replays it exactly.
+- **Schema.** `open` is schema 3's. A schema-2 editor opens a project with an open clip read-only, as it opens any later schema, and an open clip reads there as ending at its stored length.
+
+`packages/core/test/open-clips.test.ts` checks validation, exclusive tracks, the refused edits, splits past the stored end and their replay, queries and planning as the stream grows with no revision, and a save and reopen.
 
 ## Generated IDs and replay
 

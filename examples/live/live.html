@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Live timeline</title>
+    <link rel="stylesheet" href="../../packages/timeline/style.css" />
+    <style>
+      body {
+        margin: 0;
+        font:
+          14px/1.4 system-ui,
+          sans-serif;
+        background: #101214;
+        color: #e8e8e8;
+      }
+      main {
+        display: grid;
+        gap: 12px;
+        padding: 16px;
+      }
+      .stage {
+        position: relative;
+        width: 640px;
+        max-width: 100%;
+        aspect-ratio: 5 / 1;
+        background: #000;
+      }
+      .stage > * {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      /* One surface at a time: the edge's canvas or the recording's element. */
+      .stage[data-source="edge"] video,
+      .stage[data-source="past"] canvas {
+        visibility: hidden;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      #timeline {
+        height: 220px;
+      }
+      #clips a {
+        color: #8ecbff;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="stage" data-source="edge">
+        <canvas id="edge" width="640" height="128"></canvas>
+        <video id="past" playsinline muted></video>
+      </div>
+      <div class="controls">
+        <button type="button" id="live">Go live</button>
+        <button type="button" id="in">Mark in</button>
+        <button type="button" id="out">Mark out</button>
+        <button type="button" id="export" disabled>Export clip</button>
+        <span id="status" role="status">Connecting…</span>
+      </div>
+      <div id="timeline"></div>
+      <ul id="clips" aria-label="Exported clips"></ul>
+    </main>
+    <script type="module" src="./live.mjs"></script>
+  </body>
+</html>

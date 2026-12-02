@@ -65,9 +65,16 @@ export interface EditingBinding {
     split(): void;
     dispose(): void;
 }
+/**
+ * The part of a clip's box under `x`. An open clip, whose end follows its
+ * stream, has no right handle: its end is not the user's to drag.
+ */
 export declare function handleAt(box: {
     readonly left: number;
     readonly right: number;
+    readonly clip?: {
+        readonly open?: true | undefined;
+    } | undefined;
 }, x: number, width: number): Edge;
 export declare function snapDelta(delta: number, clips: readonly DragClip[], edge: Edge, dest: string | undefined, { gridTicks, tolerancePx, neighbors, playhead: snapToPlayhead, markers, }: SnapConfig, view: Pick<Viewport, "pixelsPerSecond">, read: SnapRead, playhead: Tick, held?: SnapHold | null): {
     readonly delta: number;

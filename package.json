@@ -6,10 +6,12 @@
     "packages/timeline",
     "packages/media",
     "packages/sync",
+    "packages/live",
     "packages/react",
     "packages/svelte",
     "packages/solid",
     "packages/vue",
+    "apps/live-api",
     "apps/docs"
   ],
   "type": "module",
@@ -21,8 +23,8 @@
     "lint": "oxlint --deny-warnings --report-unused-disable-directives-severity=error",
     "fix": "oxlint --fix && oxfmt",
     "check": "npm run fmt:check && npm run lint && npm run build && npm test && npm run test:dist && npm run parity && npm run api:check && npm run docs:check",
-    "test": "node --conditions=@lumen-timeline/source --test packages/core/test/*.test.ts packages/media/test/*.test.ts packages/timeline/test/*.test.ts packages/sync/test/*.test.ts packages/react/test/*.test.ts packages/svelte/test/*.test.ts packages/solid/test/*.test.ts packages/vue/test/*.test.ts experiments/sync/*.test.mjs",
-    "test:dist": "node --test packages/core/test/*.test.ts packages/media/test/*.test.ts packages/timeline/test/*.test.ts packages/sync/test/*.test.ts packages/react/test/*.test.ts packages/svelte/test/*.test.ts packages/solid/test/*.test.ts packages/vue/test/*.test.ts experiments/sync/*.test.mjs",
+    "test": "node --conditions=@lumen-timeline/source --test packages/core/test/*.test.ts packages/media/test/*.test.ts packages/timeline/test/*.test.ts packages/sync/test/*.test.ts packages/live/test/*.test.ts apps/live-api/test/*.test.ts packages/react/test/*.test.ts packages/svelte/test/*.test.ts packages/solid/test/*.test.ts packages/vue/test/*.test.ts experiments/sync/*.test.mjs",
+    "test:dist": "node --test packages/core/test/*.test.ts packages/media/test/*.test.ts packages/timeline/test/*.test.ts packages/sync/test/*.test.ts packages/live/test/*.test.ts apps/live-api/test/*.test.ts packages/react/test/*.test.ts packages/svelte/test/*.test.ts packages/solid/test/*.test.ts packages/vue/test/*.test.ts experiments/sync/*.test.mjs",
     "parity": "node scripts/compiler-parity.mjs",
     "api:check": "node scripts/api-snapshot.mjs",
     "api:update": "node scripts/api-snapshot.mjs --update",
@@ -63,6 +65,16 @@
     "verify:chrome": "node examples/vanilla/verify-chrome.mjs",
     "verify:stretch": "node examples/vanilla/verify-stretch.mjs",
     "verify:external": "node examples/vanilla/verify-external.mjs",
+    "moq:tools": "node scripts/moq-tools.mjs",
+    "build:recorder": "cargo build --release --locked --manifest-path apps/recorder/Cargo.toml",
+    "build:live": "node examples/live/build.mjs",
+    "live": "node examples/live/stack.mjs",
+    "verify:live-edge": "node examples/live/verify-edge.mjs",
+    "verify:live-growth": "node examples/live/verify-growth.mjs",
+    "verify:live-past": "node examples/live/verify-past.mjs",
+    "verify:live-recovery": "node examples/live/verify-recovery.mjs",
+    "verify:live-join": "node examples/live/verify-join.mjs",
+    "verify:live-clips": "node examples/live/verify-clips.mjs",
     "verify:docs-examples": "node examples/docs/verify.mjs",
     "verify:shared": "node examples/sync/verify.mjs",
     "build:consumers": "node examples/frameworks/build.mjs",
@@ -70,6 +82,9 @@
     "bench:wrappers": "node examples/frameworks/bench.mjs"
   },
   "devDependencies": {
+    "@moq/net": "0.4.8",
+    "@moq/signals": "0.2.6",
+    "@moq/watch": "0.6.6",
     "@solidjs/web": "2.0.3",
     "@sveltejs/vite-plugin-svelte": "7.3.1",
     "@types/node": "26.6.6",
@@ -91,6 +106,11 @@
     "vite": "8.3.8",
     "vite-plugin-solid": "3.0.0-next.27",
     "vue": "3.5.46"
+  },
+  "overrides": {
+    "@moq/signals": {
+      "solid-js": "$solid-js"
+    }
   },
   "allowScripts": {
     "lefthook": false

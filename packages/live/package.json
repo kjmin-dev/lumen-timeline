@@ -1,0 +1,34 @@
+{
+  "name": "@lumen-timeline/live",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@lumen-timeline/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./moq": {
+      "@lumen-timeline/source": "./src/moq.ts",
+      "types": "./dist/moq.d.ts",
+      "default": "./dist/moq.js"
+    }
+  },
+  "dependencies": {
+    "@lumen-timeline/core": "0.0.0",
+    "@lumen-timeline/media": "0.0.0"
+  },
+  "peerDependencies": {
+    "@moq/net": "0.4.8",
+    "@moq/watch": "0.6.6"
+  },
+  "peerDependenciesMeta": {
+    "@moq/net": {
+      "optional": true
+    },
+    "@moq/watch": {
+      "optional": true
+    }
+  }
+}

@@ -1,5 +1,12 @@
 import { validId } from "./validation.ts";
-import { contentAt, rateOf, sourceWindow, ticksToUnits, unitsToTicks } from "./time.ts";
+import {
+  contentAt,
+  rateOf,
+  reachedDuration,
+  sourceWindow,
+  ticksToUnits,
+  unitsToTicks,
+} from "./time.ts";
 import type {
   AudioPlan,
   AudioSpan,
@@ -83,8 +90,11 @@ function planClip(
     availableStart: unitsToTicks(stream.availableStart, sampleRate),
     availableEnd: unitsToTicks(stream.availableEnd, sampleRate),
   };
+  // An open clip reaches as far as its stream does.
+  const duration = reachedDuration(clip, window.availableEnd, source.sourceAtContentZero);
+  const placed = duration === clip.duration ? clip : { ...clip, duration };
   // Placements, content time and take positions are each within seven days.
-  const full = sourceWindow(clip, window, clip.start, clip.start + clip.duration);
+  const full = sourceWindow(placed, window, placed.start, placed.start + placed.duration);
   if (!full) return null;
   const start = Math.max(full.start, range.start);
   const end = Math.min(full.end, range.end);

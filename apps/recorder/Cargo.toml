@@ -1,0 +1,21 @@
+[package]
+name = "lumen-recorder"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "Records a Media over QUIC broadcast as CMAF fragments, an index and waveform peaks"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+moq-net = "=0.3.24"
+moq-tokio = "=0.19.38"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+symphonia = { version = "=0.6.1", default-features = false, features = ["aac"] }
+tokio = { version = "1", features = ["full"] }
+url = "2"
+
+[profile.release]
+codegen-units = 4

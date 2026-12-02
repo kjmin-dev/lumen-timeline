@@ -3,6 +3,7 @@
   "ignorePatterns": [
     "docs/measurements/**",
     "packages/*/api/**",
+    "apps/*/api/**",
     "apps/docs/.astro/**",
     "apps/docs/dist/**",
     "apps/docs/src/generated/**",

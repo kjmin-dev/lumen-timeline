@@ -128,7 +128,7 @@ export function createMediaCache(options: MediaCacheOptions): MediaCache {
   const channels = new Map<string, number>();
   const listeners = new Set<(event: MediaCacheEvent) => void>();
   const watchers = new Set<(chunk: Chunk) => void>();
-  const counts = { loads: 0, hits: 0, evictions: 0, failures: 0, aborted: 0 };
+  const counts = { loads: 0, hits: 0, evictions: 0, failures: 0, aborted: 0, regrown: 0 };
   let bytes = 0;
   let peakBytes = 0;
   let active = 0;
@@ -394,7 +394,13 @@ export function createMediaCache(options: MediaCacheOptions): MediaCache {
     }
   }
 
-  function acquire(key: ChunkKey, need: Need): ChunkLease {
+  /**
+   * Holds a chunk until the lease is released. `reach` is where the caller
+   * knows the stream to extend to: a chunk read when the stream ended inside
+   * it, and that nothing holds, is read again once the stream reaches past
+   * what it holds, as a recording does while it is made.
+   */
+  function acquire(key: ChunkKey, need: Need, reach?: number): ChunkLease {
     if (disposed) {
       const gone: Chunk = Object.freeze({
         key: "",
@@ -413,6 +419,19 @@ export function createMediaCache(options: MediaCacheOptions): MediaCache {
       };
     }
     const entry = entryOf(key);
+    if (
+      reach !== undefined &&
+      !entry.refs &&
+      entry.state === "ready" &&
+      entry.buffer &&
+      entry.start + entry.buffer.length < Math.min(entry.end, reach)
+    ) {
+      bytes -= entry.bytes;
+      entry.bytes = 0;
+      entry.buffer = undefined;
+      entry.state = "idle";
+      counts.regrown++;
+    }
     if (!entry.refs) {
       entry.need = need;
       entry.asked = ++asked;
@@ -584,7 +603,9 @@ export function createMediaCache(options: MediaCacheOptions): MediaCache {
           const leases: ChunkLease[] = [];
           const last = Math.ceil(end / frames) - 1;
           for (let index = Math.max(0, Math.floor(start / frames)); index <= last; index++)
-            leases.push(acquire({ assetId, streamId, assetVersion, sampleRate, index }, peaksNeed));
+            leases.push(
+              acquire({ assetId, streamId, assetVersion, sampleRate, index }, peaksNeed, length),
+            );
           try {
             const buffers = await Promise.all(leases.map((lease) => lease.wait()));
             buffers.forEach((buffer, i) => {

@@ -267,3 +267,43 @@ test("options are checked", () => {
   // @ts-expect-error A reader is required.
   assert.throws(() => createMediaCache({}), TypeError);
 });
+
+test("a chunk read where a growing stream ended is read again once the stream reaches past it", async () => {
+  // The stream is a recording: what a read can find grows between reads.
+  let recorded = 15 * rate;
+  const reads: SampleRequest[] = [];
+  const reader: StreamReader = {
+    read(request) {
+      reads.push(request);
+      return chunk(request, 1, Math.max(0, Math.min(request.end, recorded) - request.start));
+    },
+  };
+  const cache = createMediaCache({ reader, chunkSeconds: 10 });
+  const stream = (length: number) =>
+    cache.peakSource({
+      assetId: "air",
+      streamId: "audio",
+      assetVersion: 1,
+      sampleRate: rate,
+      length,
+    });
+  const first = await stream(recorded).read(10 * rate, 15 * rate);
+  assert.equal(first.length, 5 * rate);
+  assert.equal(reads.length, 1);
+  // Read again at the same length: the chunk is whole for what the stream holds.
+  await stream(recorded).read(12 * rate, 15 * rate);
+  assert.equal(reads.length, 1);
+  assert.equal(cache.diagnostics().regrown, 0);
+  // The recording grows: the short chunk is read again and holds the new samples.
+  recorded = 18 * rate;
+  const grown = await stream(recorded).read(10 * rate, 18 * rate);
+  assert.equal(reads.length, 2);
+  assert.equal(cache.diagnostics().regrown, 1);
+  assert.ok(Number.isFinite(grown[grown.length - 1]), "the new samples are read");
+  assert.equal(grown[grown.length - 1], Math.fround((18 * rate - 1) / 1e7));
+  // A whole chunk is never read again.
+  await stream(recorded).read(0, 10 * rate);
+  await stream(30 * rate).read(0, 10 * rate);
+  assert.equal(reads.filter((request) => request.start === 0).length, 1);
+  cache.dispose();
+});

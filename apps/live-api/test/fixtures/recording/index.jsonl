@@ -1,0 +1,8 @@
+{"decodeTime":155330,"duration":1000000,"group":0,"key":"media/0.m4s/000000000000.m4s","keyframe":true,"kind":"video","seq":0,"size":5901,"timescale":15360,"timestamp":10112630,"track":"0.m4s"}
+{"decodeTime":485407,"duration":1002667,"group":0,"key":"media/1.m4s/000000000000.m4s","keyframe":true,"kind":"audio","peaks":47,"seq":1,"size":6988,"timescale":48000,"timestamp":10112646,"track":"1.m4s"}
+{"decodeTime":533535,"duration":1002667,"group":1,"key":"media/1.m4s/000000000001.m4s","keyframe":true,"kind":"audio","peaks":94,"seq":2,"size":7409,"timescale":48000,"timestamp":11115313,"track":"1.m4s"}
+{"decodeTime":170690,"duration":1000000,"group":1,"key":"media/0.m4s/000000000001.m4s","keyframe":true,"kind":"video","seq":3,"size":5349,"timescale":15360,"timestamp":11112630,"track":"0.m4s"}
+{"decodeTime":186050,"duration":1000000,"group":2,"key":"media/0.m4s/000000000002.m4s","keyframe":true,"kind":"video","seq":4,"size":5359,"timescale":15360,"timestamp":12112630,"track":"0.m4s"}
+{"decodeTime":581663,"duration":1002667,"group":2,"key":"media/1.m4s/000000000002.m4s","keyframe":true,"kind":"audio","peaks":141,"seq":5,"size":7457,"timescale":48000,"timestamp":12117979,"track":"1.m4s"}
+{"decodeTime":629791,"duration":1002667,"group":3,"key":"media/1.m4s/000000000003.m4s","keyframe":true,"kind":"audio","peaks":188,"seq":6,"size":7875,"timescale":48000,"timestamp":13120646,"track":"1.m4s"}
+{"decodeTime":201410,"duration":1000000,"group":3,"key":"media/0.m4s/000000000003.m4s","keyframe":true,"kind":"video","seq":7,"size":5345,"timescale":15360,"timestamp":13112630,"track":"0.m4s"}

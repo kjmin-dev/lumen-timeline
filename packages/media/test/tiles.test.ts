@@ -566,3 +566,84 @@ test("tiles built only for zoomed-out columns are summarised and not kept", asyn
   assert.equal(counted.reads, reads + 1);
   tiles.dispose();
 });
+
+test("a stream that grows keeps its whole tiles and builds only the partial one again", async () => {
+  const full = pcm(5 * tileSamples + 1000, 17);
+  const starts: number[] = [];
+  const grown = (length: number): PeakSource => ({
+    version: "live",
+    sampleRate: rate,
+    length,
+    read(start, end) {
+      starts.push(start);
+      return full.subarray(start, Math.min(end, length));
+    },
+  });
+  let current = grown(2 * tileSamples + 500);
+  const tiles = createWaveformTiles({ source: () => current, worker: null });
+  const request = (length: number) => ({
+    assetId: "air",
+    streamId: "audio",
+    start: 0,
+    end: at(length),
+    buckets: 64,
+  });
+  sameColumns(
+    await settled(tiles, request(current.length)),
+    full.subarray(0, current.length),
+    0,
+    current.length / 64,
+    "before",
+  );
+  const before = tiles.diagnostics().tiles;
+  starts.length = 0;
+  current = grown(4 * tileSamples + 100);
+  // Growing alone keeps every tile built from whole samples.
+  tiles.peaks(request(current.length));
+  assert.ok(tiles.diagnostics().tiles >= before - 1, "whole tiles stay");
+  const after = await settled(tiles, request(current.length));
+  sameColumns(after, full.subarray(0, current.length), 0, current.length / 64, "after");
+  assert.ok(starts.length > 0);
+  assert.ok(
+    starts.every((start) => start >= 2 * tileSamples),
+    `only the partial tile and the new ones are read again: ${starts.join(", ")}`,
+  );
+  tiles.dispose();
+});
+
+test("a tile outgrown while it is being built is built again from the longer stream", async () => {
+  const full = pcm(3 * tileSamples, 23);
+  // Reads wait until the test lets them go, so the stream can grow while one is in flight.
+  const held: (() => void)[] = [];
+  const hold = (start: number, end: number) =>
+    new Promise<Float32Array>((resolve) => held.push(() => resolve(full.subarray(start, end))));
+  let current: PeakSource = {
+    version: "live",
+    sampleRate: rate,
+    length: tileSamples + 300,
+    read: hold,
+  };
+  const tiles = createWaveformTiles({ source: () => current, worker: null });
+  const request = {
+    assetId: "air",
+    streamId: "audio",
+    start: 0,
+    end: at(2 * tileSamples),
+    buckets: 32,
+  };
+  tiles.peaks(request);
+  for (let i = 0; i < 20 && !held.length; i++) await Promise.resolve();
+  assert.equal(held.length, 1, "one batch reads both tiles, the second partial");
+  // The stream grows while that read is in flight; the partial tile it holds is outgrown.
+  current = {
+    ...current,
+    length: 2 * tileSamples,
+    read: (start, end) => full.subarray(start, end),
+  };
+  tiles.peaks(request);
+  held.splice(0).forEach((release) => release());
+  const peaks = await settled(tiles, request);
+  sameColumns(peaks, full.subarray(0, 2 * tileSamples), 0, (2 * tileSamples) / 32, "outgrown");
+  assert.equal(tiles.diagnostics().stale, 1, "the outgrown tile's result was dropped");
+  tiles.dispose();
+});

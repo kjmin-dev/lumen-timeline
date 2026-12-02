@@ -13,6 +13,7 @@ export {
   unitsToTicks,
   ticksToUnits,
   sourceWindow,
+  reachedDuration,
 } from "./time.ts";
 export type { ClipWindow, SourceWindow, TakeWindow } from "./time.ts";
 export { sequenceDuration } from "./extent.ts";

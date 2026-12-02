@@ -1,5 +1,6 @@
 import {
   checkGain,
+  checkOpen,
   checkPlacement,
   issue,
   openProject,
@@ -40,6 +41,7 @@ import {
 import {
   MAX_CLIP_RATE,
   MIN_CLIP_RATE,
+  clipReach,
   contentAt,
   contentLength,
   rateOf,
@@ -95,6 +97,7 @@ import type {
   SelectTakeCommand,
   SetDataCommand,
   SplitCommand,
+  Tick,
   Track,
   TrackCommand,
   TrackPatch,
@@ -178,6 +181,31 @@ const settle = (rate: number): number => (Math.abs(rate - 1) < 1e-12 ? 1 : rate)
  * keeps the content it covers: a new rate sets its length, or a new length
  * sets its rate, and the anchored edge stays where it is.
  */
+/**
+ * Cuts an open clip, whose end follows its stream, at `at`: the left half is
+ * closed there, and the right half stays open from `at`, holding whatever of
+ * the stored length was past the cut, and at least the minimum.
+ */
+function splitOpen(
+  clip: Clip,
+  at: Tick,
+  rightId: string,
+  atContent: Tick,
+  minimum: Tick,
+): [Clip, Clip] {
+  const { open: _open, ...closed } = clip;
+  return [
+    { ...closed, duration: at - clip.start },
+    {
+      ...clip,
+      id: rightId,
+      start: at,
+      duration: Math.max(minimum, clip.start + clip.duration - at),
+      contentIn: atContent,
+    },
+  ];
+}
+
 function retimed(clip: Clip, command: RetimeCommand): Clip | undefined {
   const anchor = command.anchor ?? "start";
   requireEdit(
@@ -661,6 +689,13 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
       const rawActiveTakeId: unknown = Reflect.get(input, "activeTakeId");
       const rawContinuityId: unknown = Reflect.get(input, "continuityId");
       const rawExt: unknown = Reflect.get(input, "extensions");
+      const rawOpen: unknown = Reflect.get(input, "open");
+      requireEdit(
+        rawOpen === undefined || typeof rawOpen === "boolean",
+        "invalid-clip",
+        id,
+        "Expected open to be a boolean",
+      );
       requireEdit(
         rawName === undefined || typeof rawName === "string",
         "invalid-clip",
@@ -711,6 +746,8 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
         },
         activeRules,
       );
+      const open = rawOpen === true ? true : undefined;
+      checkOpen(id, open, placement.rate, source !== undefined || candidates !== undefined);
       const added: Clip = Object.freeze({
         id,
         trackId: placement.trackId,
@@ -729,6 +766,7 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
         ...(extensions === undefined ? {} : { extensions }),
         ...(rawName === undefined ? {} : { name: rawName }),
         ...(rawColor === undefined ? {} : { color: rawColor }),
+        ...(open === undefined ? {} : { open }),
       });
       draft.add(added, command.after);
       return;
@@ -815,6 +853,16 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
         if (command.continuityId === null) delete next.continuityId;
         else next.continuityId = command.continuityId;
       }
+      if (command.open !== undefined) {
+        requireEdit(
+          command.open === null || command.open === true,
+          "invalid-clip",
+          clip.id,
+          "Expected open to be true or null",
+        );
+        if (command.open === null) delete next.open;
+        else next.open = true;
+      }
       if (command.gain !== undefined) {
         if (command.gain !== null) checkGain(clip.id, command.gain);
         if (command.gain === null || command.gain === 1) delete next.gain;
@@ -874,6 +922,12 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
           id,
           "Choose left or right",
         );
+        requireEdit(
+          command.edge === "left" || clip.open !== true,
+          "open-clip",
+          id,
+          "An open clip's end follows its stream: split it to close it",
+        );
         if (command.delta === 0) continue;
         after =
           command.edge === "left"
@@ -887,6 +941,7 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
               ]
             : [{ ...clip, duration: clip.duration + command.delta }];
       } else if (type === "retime") {
+        requireEdit(clip.open !== true, "open-clip", id, "An open clip plays at rate 1");
         const next = retimed(clip, command);
         if (!next) continue;
         after = [next];
@@ -911,7 +966,7 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
             ? command.at
             : clip.start + timelineLength(atContent - clip.contentIn, rateOf(clip));
         requireEdit(
-          Number.isSafeInteger(at) && at > clip.start && at < clip.start + clip.duration,
+          Number.isSafeInteger(at) && at > clip.start && at < clipReach(clip),
           "invalid-range",
           id,
           "Split must be inside the clip",
@@ -923,7 +978,10 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
           rightId,
           "The right clip requires a new ID",
         );
-        const [leftRaw, rightRaw] = splitClip(clip, at, rightId, atContent);
+        const [leftRaw, rightRaw] =
+          clip.open === true
+            ? splitOpen(clip, at, rightId, atContent ?? contentAt(clip, at), activeRules.minimum)
+            : splitClip(clip, at, rightId, atContent);
         if (Object.keys(clip.extensions ?? {}).length) {
           const splitExt = registry.split(clip, leftRaw, rightRaw, at);
           const withExt = (half: Clip, ext: JsonObject | undefined): Clip => {
