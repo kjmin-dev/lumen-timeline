@@ -49,7 +49,15 @@ transport.subscribe((state) => {
  * playhead names, `originFrame` plus the playhead's tick in frames.
  */
 function sample() {
-  const stats = { samples: 0, mismatches: 0, worst: 0, histogram: {}, frames: 0, last: null };
+  const stats = {
+    samples: 0,
+    mismatches: 0,
+    worst: 0,
+    histogram: {},
+    frames: 0,
+    first: null,
+    last: null,
+  };
   let handle = 0;
   let previous = -1;
   const step = () => {
@@ -65,6 +73,7 @@ function sample() {
     stats.worst = Math.max(stats.worst, Math.abs(difference));
     if (shown !== previous) stats.frames++;
     previous = shown;
+    stats.first ??= shown;
     stats.last = { shown, named, tick: state.presentedTick };
   };
   handle = requestAnimationFrame(step);

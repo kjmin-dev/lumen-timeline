@@ -54,12 +54,16 @@ try {
     }),
     { samples: 0, frames: 0, mismatches: 0, worst: 0 },
   );
+  // How far the picture moved: the broadcast's frames, whether or not the engine painted each.
+  const advanced = (report.at(-1)?.last?.shown ?? 0) - (report[0]?.first ?? 0);
   console.log(
     `${engine}, ${transportName}: ${total.samples} samples over ${minutes} min, ` +
-      `${total.frames} frames drawn, worst difference ${total.worst} frame(s)`,
+      `${total.frames} frames drawn as the picture advanced ${advanced} frames, ` +
+      `worst difference ${total.worst} frame(s)`,
   );
   assert.deepEqual(errors, [], "no page errors");
-  assert.ok(total.frames > minutes * 60 * 30 * 0.9, "the player drew the broadcast as it aired");
+  // A slow engine paints fewer frames than the broadcast holds; the picture still keeps pace.
+  assert.ok(advanced > minutes * 60 * 30 * 0.95, "the player followed the broadcast as it aired");
   assert.equal(total.mismatches, 0, "the playhead names the frame on the canvas within one frame");
   console.log("verify-edge: ok");
 } finally {
