@@ -72,6 +72,15 @@ try {
         });
         continue;
       }
+      // The element paints the frame it sought once; WebKit can paint it after `seeked`.
+      await new Promise((resolve) => {
+        if (!element.requestVideoFrameCallback) return resolve();
+        const timeout = setTimeout(resolve, 300);
+        element.requestVideoFrameCallback(() => {
+          clearTimeout(timeout);
+          resolve();
+        });
+      });
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       out.push({
         tick,
