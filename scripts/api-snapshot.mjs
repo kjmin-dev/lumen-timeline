@@ -9,6 +9,8 @@ const packages = [
   { dir: "packages/media", entries: ["index.d.ts", "internal.d.ts", "signalsmith.d.ts"] },
   { dir: "packages/timeline", entries: ["index.d.ts", "internal.d.ts"] },
   { dir: "packages/sync", entries: ["index.d.ts", "internal.d.ts"] },
+  { dir: "packages/live", entries: ["index.d.ts", "moq.d.ts"] },
+  { dir: "apps/live-api", entries: ["index.d.ts", "node.d.ts", "worker.d.ts"] },
   { dir: "packages/react", entries: ["index.d.ts"] },
   { dir: "packages/svelte", entries: ["index.d.ts"] },
   { dir: "packages/solid", entries: ["index.d.ts"] },

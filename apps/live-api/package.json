@@ -1,0 +1,27 @@
+{
+  "name": "@lumen-timeline/live-api",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The live timeline's HTTP side: the recording's index, media and peaks, and clips cut at keyframes",
+  "type": "module",
+  "exports": {
+    ".": {
+      "@lumen-timeline/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "@lumen-timeline/source": "./src/node.ts",
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./worker": {
+      "@lumen-timeline/source": "./src/worker.ts",
+      "types": "./dist/worker.d.ts",
+      "default": "./dist/worker.js"
+    }
+  },
+  "dependencies": {
+    "@lumen-timeline/live": "0.0.0"
+  }
+}

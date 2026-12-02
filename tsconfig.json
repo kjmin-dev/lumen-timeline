@@ -26,6 +26,12 @@
       "path": "packages/sync/test"
     },
     {
+      "path": "packages/live"
+    },
+    {
+      "path": "packages/live/test"
+    },
+    {
       "path": "packages/react"
     },
     {
@@ -48,6 +54,12 @@
     },
     {
       "path": "packages/vue/test"
+    },
+    {
+      "path": "apps/live-api"
+    },
+    {
+      "path": "apps/live-api/test"
     }
   ]
 }
