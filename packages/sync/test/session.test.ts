@@ -344,3 +344,120 @@ test("disposing a session leaves its editor as an ordinary editor", () => {
   assert.ok(result.ok && !result.unchanged);
   assert.equal(ana.session.pending, 0);
 });
+
+// One end of a connection whose messages the test delivers itself, in the order it chooses.
+function byHand() {
+  const toSession: SyncMessage[] = [];
+  const toSequencer: SyncMessage[] = [];
+  let atSession: ((message: SyncMessage) => void) | null = null;
+  let atSequencer: ((message: SyncMessage) => void) | null = null;
+  return {
+    toSession,
+    toSequencer,
+    session: {
+      send: (message: SyncMessage) => void toSequencer.push(structuredClone(message)),
+      onMessage(listener: (message: SyncMessage) => void) {
+        atSession = listener;
+        return () => (atSession = null);
+      },
+    },
+    sequencer: {
+      send: (message: SyncMessage) => void toSession.push(structuredClone(message)),
+      onMessage(listener: (message: SyncMessage) => void) {
+        atSequencer = listener;
+        return () => (atSequencer = null);
+      },
+    },
+    /** Delivers what the session sent. */
+    up() {
+      for (const message of toSequencer.splice(0)) atSequencer?.(message);
+    },
+    /** Delivers what the sequencer sent, the messages `pick` chooses in its order. */
+    down(pick: (queued: SyncMessage[]) => SyncMessage[] = (queued) => queued) {
+      const chosen = pick(toSession.slice());
+      for (const message of chosen) toSession.splice(toSession.indexOf(message), 1);
+      for (const message of chosen) atSession?.(message);
+    },
+    hellos: () => toSequencer.filter((message) => message.type === "hello").length,
+  };
+}
+const revisionOf = (message: SyncMessage) =>
+  message.type === "accepted" || message.type === "joined" ? message.revision : -1;
+
+test("entries that arrive out of order wait for the missing one, which is asked for once per retry", async () => {
+  const clock = new ManualClock();
+  const sequencer = createSequencer({ id: "tidal", project: project() });
+  const link = createLink();
+  sequencer.connect(link.sequencer);
+  const options = { id: "tidal", clock, retry: 40, poll: 0 };
+  const ana = connectSession({ ...options, transport: link.editor });
+  const hand = byHand();
+  sequencer.connect(hand.sequencer);
+  const ben = connectSession({ ...options, transport: hand.session });
+  link.flush();
+  link.flush();
+  hand.up();
+  hand.down();
+  const editor = await ana.ready;
+  await ben.ready;
+  clock.advance(100);
+  for (const delta of [10, 5, 1]) editor.dispatch(move(delta));
+  link.flush();
+  // Entries 3 and 2 arrive first: one hello asks for what is missing.
+  hand.down((queued) => [3, 2].flatMap((r) => queued.filter((m) => revisionOf(m) === r)));
+  assert.equal(ben.revision, 0);
+  assert.equal(hand.hellos(), 1);
+  // Entry 1 arrives, and the two waiting entries apply after it.
+  hand.down((queued) => queued.filter((m) => revisionOf(m) === 1));
+  assert.equal(ben.revision, 3);
+  assert.equal(ben.editor?.getSnapshot().clips.find((c) => c.id === "bed")?.start, 16);
+  // The answer to the hello repeats them, and nothing more is asked.
+  hand.up();
+  hand.down();
+  clock.advance(200);
+  assert.equal(hand.hellos(), 0);
+});
+
+test("a joined answer ahead of its entries connects at once, and the entries complete it", async () => {
+  const clock = new ManualClock();
+  const sequencer = createSequencer({ id: "tidal", project: project() });
+  const link = createLink();
+  sequencer.connect(link.sequencer);
+  const options = { id: "tidal", clock, retry: 40, poll: 0 };
+  const ana = connectSession({ ...options, transport: link.editor });
+  const first = byHand();
+  sequencer.connect(first.sequencer);
+  const ben = connectSession({ ...options, transport: first.session });
+  link.flush();
+  link.flush();
+  first.up();
+  first.down();
+  const editor = await ana.ready;
+  const benEditor = await ben.ready;
+  ben.disconnect();
+  editor.dispatch(move(10));
+  editor.dispatch(move(5));
+  link.flush();
+  link.flush();
+  // Back on a new connection, the answer comes before the two entries it follows.
+  const second = byHand();
+  sequencer.connect(second.sequencer);
+  ben.reconnect(second.session);
+  assert.equal(ben.status, "connecting");
+  second.up();
+  second.down((queued) => queued.filter((m) => m.type === "joined"));
+  assert.equal(ben.status, "connected");
+  assert.equal(ben.revision, 0);
+  // Joined, an edit is sent at once.
+  benEditor.dispatch(move(100));
+  assert.ok(second.toSequencer.some((m) => m.type === "submit"));
+  second.down();
+  assert.equal(ben.revision, 2);
+  assert.equal(second.hellos(), 0);
+  second.up();
+  second.down();
+  link.flush();
+  assert.equal(ben.pending, 0);
+  assert.deepEqual(documentOf(benEditor.getSnapshot()), documentOf(sequencer.getSnapshot()));
+  assert.deepEqual(documentOf(editor.getSnapshot()), documentOf(sequencer.getSnapshot()));
+});
