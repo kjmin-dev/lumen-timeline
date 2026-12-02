@@ -5,7 +5,7 @@
 //   docs/{headless-editing,selective-history,playback-read-api,
 //         media-transports,incremental-playback,vanilla-timeline,
 //         waveforms,long-media,sync,plugins-and-persistence,
-//         external-players}.md                             ->  src/content/docs/guides/
+//         external-players,live-timeline}.md               ->  src/content/docs/guides/
 //   docs/frameworks.md                                     ->  src/content/docs/frameworks/
 //   packages/*/package.json, packages/*/api/index.d.ts     ->  src/content/docs/packages/, src/generated/
 //   docs/clock-and-wasm.md, docs/measurements/*.json       ->  src/content/docs/benchmarks/
@@ -79,6 +79,7 @@ const DOC_ROUTES = new Map<string, string>([
   ["docs/sync.md", "/guides/sync/"],
   ["docs/plugins-and-persistence.md", "/guides/plugins-and-persistence/"],
   ["docs/external-players.md", "/guides/external-players/"],
+  ["docs/live-timeline.md", "/guides/live-timeline/"],
   ["docs/frameworks.md", "/frameworks/overview/"],
   ["docs/clock-and-wasm.md", "/benchmarks/clock-and-wasm/"],
   ["apps/docs/src/content/docs/getting-started.mdx", "/getting-started/"],
@@ -1064,6 +1065,12 @@ export async function generateAll(): Promise<void> {
     description:
       "Follow a player you did not build: hand its media element to the video transport, or adapt an embed's position reports to the transport contract.",
     order: 11,
+  });
+  await copyDoc("docs/live-timeline.md", "guides/live-timeline.md", {
+    title: "A timeline on a live broadcast",
+    description:
+      "Follow a Media over QUIC broadcast at its edge, record it, scrub back through the recording and cut clips at keyframes while it runs.",
+    order: 12,
   });
 
   // Frameworks, packages & benchmarks
