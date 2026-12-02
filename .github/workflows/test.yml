@@ -209,14 +209,24 @@ jobs:
           LUMEN_SOFTWARE_GPU: "1"
 
   # One result for the whole run, for branch protection: a job the plan skipped counts as passed.
+  # It reads every job of the run, as a matrix's result in `needs` can pass over one of its
+  # jobs that GitHub cancelled, as when no macOS runner was free.
   tests:
     needs: [plan, quality, wasm, recorder, core, engines, live, docs]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
     steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      - env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "::error::A job failed or was cancelled: ${{ join(needs.*.result, ', ') }}"
-          exit 1
-      - run: echo "Every job the plan needed passed."
+          failed=$(gh api --paginate "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs" \
+            --jq '.jobs[] | select(.name != "tests" and .conclusion != "success" and .conclusion != "skipped") | "\(.name): \(.conclusion // .status)"')
+          if [ -n "$failed" ]; then
+            echo "::error::Jobs that did not pass:"
+            echo "$failed"
+            exit 1
+          fi
+          echo "Every job the plan needed passed."
