@@ -17,7 +17,7 @@ npm ci
 npm run check
 ```
 
-`npm ci`는 워크스페이스를 연결하고 `tsrs -b`로 각 패키지의 `dist/`를 빌드합니다. `npm run check`는 포맷(`oxfmt`), 타입 인식 린트(`oxlint`), 빌드, 소스·빌드 양쪽 단위 테스트, `tsrs`/`tsc` 동등성 검사, 공개 API 스냅샷 검증, 마크다운 링크 검사를 한 번에 실행합니다.
+`npm ci`는 워크스페이스를 연결하고 `tsrs -b`로 각 패키지의 `dist/`를 빌드합니다. `npm run check`는 포맷(`oxfmt`), 타입 인식 린트(`oxlint`), 빌드, 단위 테스트와 빌드된 진입점 검사, `tsrs`/`tsc` 동등성 검사, 공개 API 스냅샷 검증, 마크다운 링크 검사를 한 번에 실행합니다.
 
 ## 인터랙티브 예제 실행
 
