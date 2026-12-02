@@ -1,14 +1,17 @@
-// Compares the declarations reachable from each package entry point with a
-// committed snapshot, so a change to the public API shows up as a reviewed diff.
+// Compares the declarations reachable from each package's public entry points
+// with a committed snapshot, so a change to the public API shows up as a
+// reviewed diff. The `internal` entries are left out: they are for the other
+// packages of this repository, which are released together, and the type check
+// of the whole build already holds them to what those packages use.
 // Usage: node scripts/api-snapshot.mjs [--update]   (run `npm run build` first)
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const packages = [
-  { dir: "packages/core", entries: ["index.d.ts", "internal.d.ts"] },
-  { dir: "packages/media", entries: ["index.d.ts", "internal.d.ts", "signalsmith.d.ts"] },
-  { dir: "packages/timeline", entries: ["index.d.ts", "internal.d.ts"] },
-  { dir: "packages/sync", entries: ["index.d.ts", "internal.d.ts"] },
+  { dir: "packages/core", entries: ["index.d.ts"] },
+  { dir: "packages/media", entries: ["index.d.ts", "signalsmith.d.ts"] },
+  { dir: "packages/timeline", entries: ["index.d.ts"] },
+  { dir: "packages/sync", entries: ["index.d.ts"] },
   { dir: "packages/live", entries: ["index.d.ts", "moq.d.ts"] },
   { dir: "apps/live-api", entries: ["index.d.ts", "node.d.ts", "worker.d.ts"] },
   { dir: "packages/react", entries: ["index.d.ts"] },
