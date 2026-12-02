@@ -33,9 +33,9 @@ Run `npm run check` before committing. It runs:
 
 - the format check and lint;
 - the build;
-- the tests, against both the sources and the build;
+- the tests, against the sources, and a check that each package's built entry points import with the same exports as its sources;
 - a parity check, in which the TypeScript 7.1 compiler must report the same diagnostics as tsrs and emit identical files;
 - an API check that compares each package's declarations with its `api` snapshot. After an intended API change, run `npm run api:update`;
 - a link check, in which every relative Markdown link and heading anchor must resolve.
 
-Every package's tests in `packages/*/test` are type-checked TypeScript. `npm run fix` applies safe lint fixes and formatting. `npm install` also sets up a [lefthook](https://lefthook.dev) pre-commit hook that checks staged files, type-checks and runs the unit tests. CI repeats every check. To skip formatting-only commits in local blame, run `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
+Every package's tests in `packages/*/test` are type-checked TypeScript. `npm run fix` applies safe lint fixes and formatting. `npm install` also sets up a [lefthook](https://lefthook.dev) pre-commit hook that checks staged files, type-checks and runs the unit tests. CI repeats every check, and runs the browser traces in `scripts/traces.mjs` in Chromium, Firefox and WebKit. A pull request runs the jobs its changed files can affect (`scripts/ci-plan.mjs`), and in Firefox and WebKit only the traces whose behavior depends on the engine; main runs every trace in every engine, and every seed of the longer simulations (`LUMEN_FULL=1`). `node scripts/traces.mjs <suite> [--engine firefox] [--full]` runs a suite locally. To skip formatting-only commits in local blame, run `git config blame.ignoreRevsFile .git-blame-ignore-revs`.

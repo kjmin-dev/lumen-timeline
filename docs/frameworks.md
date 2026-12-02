@@ -209,4 +209,4 @@ Five runs on an Apple M2 Pro in Chrome 157, medians with the spread across runs:
 | SolidJS  | 0.6 ms         | 1.3 ± 1.2 ms   | 17.1 ± 0.3 ms            | 0.00%            |
 | Vue      | 0.6 ms         | 1.2 ± 0.9 ms   | 17.0 ± 0.4 ms            | 0.00%            |
 
-Every wrapper is within vanilla's variation. A pointer move reaches the screen in the next frame, about 16.7 ms later at 60 Hz, in all five consumers. React's p95 frame work is the highest, at 0.4 ms above vanilla's median, which is inside vanilla's 0.7 ms spread. CI runs one short pass on Canvas 2D to keep the page working; its figures come from real hardware.
+Every wrapper is within vanilla's variation. A pointer move reaches the screen in the next frame, about 16.7 ms later at 60 Hz, in all five consumers. React's p95 frame work is the highest, at 0.4 ms above vanilla's median, which is inside vanilla's 0.7 ms spread. CI on main runs one short pass on Canvas 2D to keep the page working; its figures come from real hardware.
