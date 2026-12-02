@@ -131,6 +131,59 @@ jobs:
       - run: node examples/vanilla/verify-external.mjs ${{ matrix.engine }}
       - run: node examples/sync/verify.mjs ${{ matrix.engine }}
 
+  # The live timeline over a local relay: moq.dev's relay and command line at the pinned releases,
+  # the fixture published with ffmpeg, the recorder built with Rust, and the live API. Each trace
+  # takes an engine; WebKit runs on macOS, as above.
+  live:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: chromium
+            os: ubuntu-latest
+          - engine: firefox
+            os: ubuntu-latest
+          - engine: webkit
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps ${{ matrix.engine }}
+      - name: ffmpeg
+        run: ${{ runner.os == 'Linux' && 'sudo apt-get update && sudo apt-get install -y ffmpeg' || 'brew install ffmpeg' }}
+      - name: Silent audio output
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=silent
+          pactl set-default-sink silent
+      - run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/recorder/target
+          key: recorder-${{ runner.os }}-${{ hashFiles('apps/recorder/Cargo.lock') }}
+      - run: cargo +1.95.0 fmt --check --manifest-path apps/recorder/Cargo.toml
+      - run: cargo +1.95.0 clippy --release --locked --manifest-path apps/recorder/Cargo.toml -- -D warnings
+      - run: cargo +1.95.0 test --release --locked --manifest-path apps/recorder/Cargo.toml
+      - run: cargo +1.95.0 build --release --locked --manifest-path apps/recorder/Cargo.toml
+      - run: npm run moq:tools
+      - run: npm run build:live
+      - run: node examples/live/verify-edge.mjs ${{ matrix.engine }} --no-build
+      - run: node examples/live/verify-growth.mjs ${{ matrix.engine }} --no-build
+      - run: node examples/live/verify-past.mjs ${{ matrix.engine }} --no-build
+      - run: node examples/live/verify-recovery.mjs ${{ matrix.engine }} --down 5 --no-build
+      - run: node examples/live/verify-clips.mjs ${{ matrix.engine }} --no-build
+      - run: node examples/live/verify-join.mjs ${{ matrix.engine }} --minutes 5 --no-build
+
   docs:
     runs-on: ubuntu-latest
     steps:
