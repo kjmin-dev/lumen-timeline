@@ -79,9 +79,14 @@ test("no rate is applied before the frames span ten seconds", () => {
   assert.ok(Math.abs((anchored.at(-1)?.rate ?? 0) - 1.0001) < 1e-9);
 });
 
+// Every difference with every seed runs with LUMEN_FULL=1, as CI does on main;
+// otherwise each difference runs with one seed of its own.
+const seeds = (index: number): number[] =>
+  process.env.LUMEN_FULL === "1" ? [1, 2, 3] : [1 + (index % 3)];
+
 test("a 100 ppm difference is found within a few ppm through jitter, seeks and late frames", (t) => {
-  for (const ppm of [100, -100, 40]) {
-    for (const seed of [1, 2, 3]) {
+  for (const [index, ppm] of [100, -100, 40].entries()) {
+    for (const seed of seeds(index)) {
       const { clock, anchored } = present({
         ppm,
         seconds: 600,
