@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright";
 import { buildPages } from "./build.mjs";
 import { serve } from "./server.mjs";
+import { finish } from "./trace.mjs";
 
 const hz = 282_240_000;
 const engine = process.argv.find((arg) => /^(chromium|firefox|webkit)$/.test(arg)) ?? "chromium";
@@ -161,6 +162,5 @@ try {
   assert.deepEqual(errors, []);
   console.log("verify-growth: ok");
 } finally {
-  await browser.close();
-  await site.close();
+  await finish({ browser: () => browser.close(), site: () => site.close() });
 }

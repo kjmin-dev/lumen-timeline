@@ -1,5 +1,5 @@
 // Shared by the live traces: launching an engine, opening the live page on a running stack,
-// and a seeded generator.
+// cleaning up, and a seeded generator.
 import { chromium, firefox, webkit } from "playwright";
 
 export const hz = 282_240_000;
@@ -54,4 +54,30 @@ export function seeded(seed) {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/**
+ * Runs a trace's cleanup steps in order, each within 15 s, and names one that
+ * fails or takes longer instead of letting it hold the trace. If anything still
+ * keeps the process alive 10 s later, it names what and ends the process with
+ * the trace's result: a trace that passed once stayed open until CI's limit.
+ */
+export async function finish(steps) {
+  for (const [name, step] of Object.entries(steps)) {
+    const outcome = await Promise.race([
+      Promise.resolve()
+        .then(step)
+        .then(
+          () => "done",
+          (error) => `failed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      // An unreferenced timer, so the limit itself keeps nothing alive.
+      new Promise((resolve) => setTimeout(resolve, 15_000, "took more than 15 s").unref()),
+    ]);
+    if (outcome !== "done") console.log(`cleanup: ${name} ${outcome}`);
+  }
+  setTimeout(() => {
+    console.log(`cleanup: still open after it: ${process.getActiveResourcesInfo().join(", ")}`);
+    process.exit(process.exitCode ?? 0);
+  }, 10_000).unref();
 }

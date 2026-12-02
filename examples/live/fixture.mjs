@@ -163,6 +163,7 @@ export async function startPublisher({ relay, broadcast, seconds, rate = 1, log 
   const ffmpegLines = collect(ffmpeg, "ffmpeg", log);
   const publisherLines = collect(publisher, "publisher", log);
   const done = new Promise((resolve) => publisher.once("exit", resolve));
+  const encoded = new Promise((resolve) => ffmpeg.once("exit", resolve));
   return {
     broadcast,
     done,
@@ -170,8 +171,21 @@ export async function startPublisher({ relay, broadcast, seconds, rate = 1, log 
     async stop() {
       ffmpeg.kill("SIGTERM");
       publisher.kill("SIGTERM");
-      await Promise.race([done, sleep(5000)]);
+      // ffmpeg's pipe to the publisher keeps this process alive until ffmpeg exits.
+      await Promise.race([Promise.all([done, encoded]), sleep(5000)]);
       if (publisher.exitCode === null) publisher.kill("SIGKILL");
+      if (ffmpeg.exitCode === null && ffmpeg.signalCode === null) ffmpeg.kill("SIGKILL");
+      // Once the publisher is gone, ffmpeg's output waits on a pipe no one reads,
+      // and its open handle would keep this process alive: close every stream.
+      ffmpeg.stdout.unpipe();
+      for (const stream of [
+        ffmpeg.stdout,
+        ffmpeg.stderr,
+        publisher.stdin,
+        publisher.stdout,
+        publisher.stderr,
+      ])
+        stream.destroy();
     },
   };
 }

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { buildPages } from "./build.mjs";
 import { startStack } from "./stack.mjs";
-import { engineOf, launch, option, portOf } from "./trace.mjs";
+import { engineOf, finish, launch, option, portOf } from "./trace.mjs";
 
 const engine = engineOf(process.argv);
 const minutes = option(process.argv, "minutes", 60);
@@ -94,6 +94,5 @@ try {
   assert.deepEqual(errors, []);
   console.log("verify-join: ok");
 } finally {
-  await browser.close();
-  await stack.stop();
+  await finish({ browser: () => browser.close(), stack: () => stack.stop() });
 }
