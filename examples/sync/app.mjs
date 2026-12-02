@@ -290,7 +290,9 @@ function bindScript(editor) {
         namespace: "app.script",
         field: "text",
         base,
-        edits: diffText(base, field.value),
+        // The caret says where the typing ends, so a keystroke among identical
+        // characters is recorded where it was typed.
+        edits: diffText(base, field.value, field.selectionEnd ?? undefined),
       }),
     );
     if (result.ok) return;

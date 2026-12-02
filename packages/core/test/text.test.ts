@@ -111,6 +111,45 @@ test("diffText finds a smallest difference by cluster and never splits one", () 
   }
 });
 
+test("diffText with the caret finds the keystroke among identical characters", () => {
+  // Typed between the second and third "!": without the caret, the end.
+  assert.deepEqual(diffText("go!!!", "go!!!!", 4), [{ from: 3, to: 3, insert: "!" }]);
+  assert.deepEqual(diffText("go!!!", "go!!!!"), [{ from: 5, to: 5, insert: "!" }]);
+  // Backspace after the first "!".
+  assert.deepEqual(diffText("go!!!!", "go!!!", 2), [{ from: 2, to: 3, insert: "" }]);
+  // A caret inside a cluster, or one the texts disagree after, is ignored.
+  assert.deepEqual(diffText("😀😀", "😀😀😀", 3), diffText("😀😀", "😀😀😀"));
+  assert.deepEqual(diffText("abc", "abxd", 3), diffText("abc", "abxd"));
+
+  // A typed or deleted run anywhere: a smallest difference that keeps every
+  // cluster after the caret.
+  const random = seeded(5);
+  const word = (length: number): string => Array.from({ length }, () => pieces[random(4)]).join("");
+  for (let round = 0; round < 600; round++) {
+    const before = word(random(9));
+    const cuts = [...boundaries(before)].sort((x, y) => x - y);
+    const from = cuts[random(cuts.length)] ?? 0;
+    const to = cuts.filter((cut) => cut >= from)[random(2)] ?? from;
+    const insert = word(random(3));
+    const after = before.slice(0, from) + insert + before.slice(to);
+    const caret = from + insert.length;
+    const edits = diffText(before, after, caret);
+    const context = JSON.stringify({ before, after, caret, edits });
+    assert.equal(applyTextEdits(before, edits), after, context);
+    assert.ok((edits.at(-1)?.to ?? 0) <= to, context);
+    const removed = edits.reduce(
+      (sum, edit) => sum + clusters(before.slice(edit.from, edit.to)).length,
+      0,
+    );
+    const plain = diffText(before, after);
+    const removedPlain = plain.reduce(
+      (sum, edit) => sum + clusters(before.slice(edit.from, edit.to)).length,
+      0,
+    );
+    assert.equal(removed, removedPlain, "as small as without the caret: " + context);
+  }
+});
+
 test("mergeText keeps both sides' insertions and deletions, mine first at one point", () => {
   // Every character is distinct, so the difference is exact and each character
   // can be followed: the result must equal a model of the two edits by gap.

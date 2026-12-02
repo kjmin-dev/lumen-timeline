@@ -11,10 +11,14 @@ export declare function applyTextEdits(text: string, edits: readonly TextEdit[])
  * The edits that turn `before` into `after`, compared by grapheme cluster
  * (Myers' O(ND) difference between the clusters after removing a common prefix
  * and suffix). Where several smallest differences exist, the one found is
- * deterministic but arbitrary. Beyond 2,000 differing clusters the middle is
- * replaced as one edit.
+ * deterministic but arbitrary, unless `caret` says where the change ends in
+ * `after`, as the caret does after typing or deleting: then every cluster after
+ * it is kept, so a keystroke among identical characters ("!!" to "!!!") is the
+ * one the user typed and not another. A `caret` that is not a cluster boundary
+ * of `after`, or whose text after it `before` does not end with, is ignored.
+ * Beyond 2,000 differing clusters the middle is replaced as one edit.
  */
-export declare function diffText(before: string, after: string): readonly TextEdit[];
+export declare function diffText(before: string, after: string, caret?: number): readonly TextEdit[];
 /**
  * Rewrites `edits` to apply after `prior`, where both were made on a text of
  * `length` UTF-16 code units. Text inserted by either side survives a deletion
