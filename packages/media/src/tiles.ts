@@ -34,19 +34,25 @@ const summaryLevel = 4;
 const summaryPairs = 21;
 const summaryAt = [0, 16, 20] as const;
 
-/** One version of one stream and the tiles built from it. */
+/**
+ * One version of one stream and the tiles built from it. A stream that grows
+ * keeps its version and is extended in place: its tiles stay, except the last
+ * one, which held fewer samples than a tile and is built again.
+ */
 interface Stream {
   readonly key: string;
   readonly assetId: string;
-  readonly source: PeakSource;
+  source: PeakSource;
   // The source's identity when the stream began; a getter may change later.
   readonly version: string | number;
   readonly sampleRate: number;
-  readonly length: number;
-  readonly count: number;
+  length: number;
+  count: number;
   readonly tiles: Map<number, Float32Array>;
   /** `summaryPairs` pairs per tile, NaN until that tile is built. */
-  readonly summary: Float32Array;
+  summary: Float32Array;
+  /** Tiles being built from fewer samples than the stream now has, whose results are dropped. */
+  readonly outgrown: Set<number>;
   /** Tiles wanted or being built, with the paint that last asked for each. */
   readonly wanted: Map<number, number>;
   readonly building: Set<number>;
@@ -109,13 +115,17 @@ export function createWaveformTiles(options: WaveformTilesOptions): WaveformTile
       if (found) drop(found);
       return null;
     }
-    if (
-      found &&
-      found.version === source.version &&
-      found.sampleRate === source.sampleRate &&
-      found.length === source.length
-    )
-      return found;
+    if (found && found.version === source.version && found.sampleRate === source.sampleRate) {
+      if (found.length === source.length) {
+        // The same samples; a newer source object may carry a fuller overview.
+        found.source = source;
+        return found;
+      }
+      if (source.length > found.length) {
+        grow(found, source);
+        return found;
+      }
+    }
     if (found) drop(found);
     const count = Math.ceil(source.length / tileSamples);
     const stream: Stream = {
@@ -132,10 +142,37 @@ export function createWaveformTiles(options: WaveformTilesOptions): WaveformTile
       building: new Set(),
       failed: new Set(),
       summaryOnly: new Set(),
+      outgrown: new Set(),
     };
     summaryBytes += stream.summary.byteLength;
     streams.set(key, stream);
     return stream;
+  }
+  /**
+   * Extends a stream that grew, as a recording does while it is made. Whole
+   * tiles keep their peaks; the last tile, if it was partial, is built again
+   * from the samples it now has.
+   */
+  function grow(stream: Stream, source: PeakSource): void {
+    const partial =
+      stream.length % tileSamples === 0 ? -1 : Math.floor(stream.length / tileSamples);
+    if (partial >= 0) {
+      const key = stream.key + "\u0000" + partial;
+      if (stream.tiles.delete(partial)) lru.delete(key);
+      stream.failed.delete(partial);
+      if (stream.building.has(partial)) stream.outgrown.add(partial);
+      stream.summary.fill(NaN, 2 * summaryPairs * partial, 2 * summaryPairs * (partial + 1));
+    }
+    const count = Math.ceil(source.length / tileSamples);
+    if (count > stream.count) {
+      const summary = new Float32Array(2 * summaryPairs * count).fill(NaN);
+      summary.set(stream.summary);
+      summaryBytes += summary.byteLength - stream.summary.byteLength;
+      stream.summary = summary;
+    }
+    stream.source = source;
+    stream.length = source.length;
+    stream.count = count;
   }
   function drop(stream: Stream): void {
     if (streams.get(stream.key) !== stream) return;
@@ -275,7 +312,7 @@ export function createWaveformTiles(options: WaveformTilesOptions): WaveformTile
 
   function store(stream: Stream, index: number, tile: Float32Array): void {
     stream.building.delete(index);
-    if (!current(stream)) {
+    if (!current(stream) || stream.outgrown.delete(index)) {
       counts.stale++;
       return;
     }
@@ -404,7 +441,11 @@ export function createWaveformTiles(options: WaveformTilesOptions): WaveformTile
       error = describe(failure);
       for (let index = first; index < first + count; index++) stream.failed.add(index);
     } finally {
-      for (let index = first; index < first + count; index++) stream.building.delete(index);
+      for (let index = first; index < first + count; index++) {
+        stream.building.delete(index);
+        // A tile outgrown while it failed or was dropped is wanted again like any other.
+        stream.outgrown.delete(index);
+      }
       if (samples.byteLength) scratch.push(samples);
     }
   }

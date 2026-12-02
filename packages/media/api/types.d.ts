@@ -280,6 +280,11 @@ export interface MediaCacheDiagnostics {
     readonly failures: number;
     /** Reads that were aborted because nothing needed their chunk any more. */
     readonly aborted: number;
+    /**
+     * Chunks read again because the stream had ended inside them and has grown
+     * since, as a waveform over a recording still being made finds.
+     */
+    readonly regrown: number;
 }
 /**
  * Decoded audio in fixed chunks, shared by every transport and waveform source

@@ -21,7 +21,7 @@ import type { RowQuads } from "./renderer.ts";
 import { createRendererHost } from "./renderers.ts";
 import { registerReader } from "./probe.ts";
 import { createTrackHeaders } from "./track-headers.ts";
-import { TICKS_PER_SECOND as hz, sequenceDuration } from "@lumen-timeline/core";
+import { TICKS_PER_SECOND as hz, reachedDuration, sequenceDuration } from "@lumen-timeline/core";
 import { commands } from "@lumen-timeline/core";
 import type {
   Clip,
@@ -29,6 +29,7 @@ import type {
   EditResult,
   Marker,
   ProjectSnapshot,
+  ReadHandle,
   Take,
   Tick,
   Track,
@@ -240,7 +241,94 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     target.addEventListener(type, fn, { ...options, signal: events.signal });
   let snapshot = editor.getSnapshot();
   let prevTracks = snapshot.tracks;
-  let read = editor.read(snapshot);
+  const streams = options.streams;
+  // A clip whose end follows its stream is laid out as far as the stream reaches.
+  const reached = new WeakMap<Clip, { readonly duration: Tick; readonly clip: Clip }>();
+  let takeIndex: {
+    readonly takes: ProjectSnapshot["takes"];
+    readonly byId: Map<string, Take>;
+  } | null = null;
+  function sourceOf(clip: Clip): { assetId: string; streamId: string; offset: Tick } | undefined {
+    if (clip.takeIds !== undefined) {
+      if (typeof clip.activeTakeId !== "string") return undefined;
+      const index =
+        takeIndex !== null && takeIndex.takes === snapshot.takes
+          ? takeIndex
+          : {
+              takes: snapshot.takes,
+              byId: new Map((snapshot.takes ?? []).map((take) => [take.id, take])),
+            };
+      takeIndex = index;
+      const take = index.byId.get(clip.activeTakeId);
+      return (
+        take && { assetId: take.assetId, streamId: take.streamId, offset: take.sourceAtContentZero }
+      );
+    }
+    const source = clip.source;
+    return (
+      source && {
+        assetId: source.assetId,
+        streamId: source.streamId,
+        offset: source.sourceAtContentZero ?? 0,
+      }
+    );
+  }
+  function reach(clip: Clip): Clip {
+    if (clip.open !== true || !streams) return clip;
+    const source = sourceOf(clip);
+    const end = source && streams.end(source.assetId, source.streamId);
+    const length = reachedDuration(clip, end, source?.offset ?? 0);
+    if (length === clip.duration) return clip;
+    const cached = reached.get(clip);
+    if (cached?.duration === length) return cached.clip;
+    const placed: Clip = Object.freeze({ ...clip, duration: length });
+    reached.set(clip, { duration: length, clip: placed });
+    return placed;
+  }
+  function reaching(handle: ReadHandle): ReadHandle {
+    if (!streams) return handle;
+    return {
+      ...handle,
+      clipsIn(range, queryOptions) {
+        const found = handle.clipsIn(range, queryOptions);
+        if (!found.some((clip) => clip.open === true)) return found;
+        // The editor's queries count an open clip as reaching past every tick.
+        return Object.freeze(
+          found.map(reach).filter((clip) => clip.start + clip.duration > range.start),
+        );
+      },
+    };
+  }
+  let read = reaching(editor.read(snapshot));
+  /** The tracks that hold open clips, whose layout changes as their streams grow. */
+  const openTracks = (): Set<string> => {
+    const found = new Set<string>();
+    for (const clip of snapshot.clips) if (clip.open === true) found.add(clip.trackId);
+    return found;
+  };
+  // Whether the view keeps a live transport's edge in sight, and the edge state last seen.
+  let following = true;
+  let wasAtEdge = transport.snapshot().live?.atEdge ?? false;
+  function setFollowing(next: boolean): void {
+    if (following === next) return;
+    following = next;
+    hostEvents?.onFollowChange?.(next);
+  }
+  /**
+   * The ticks the view spans: the sequence, open clips as far as their streams
+   * reach, and a live transport's edge.
+   */
+  function extent(): Tick {
+    let end = sequenceDuration(snapshot);
+    if (streams && snapshot.duration === undefined)
+      for (const clip of snapshot.clips)
+        if (clip.open === true) end = Math.max(end, clip.start + reach(clip).duration);
+    const edge = transport.snapshot().live?.edgeTick;
+    if (edge === undefined) return end;
+    // Room past the edge, so the view can page forward and leave it a tenth in from the left.
+    const room = width > 0 ? Math.ceil((0.9 * width * hz) / view.pixelsPerSecond) : 0;
+    return Math.max(end, edge + room);
+  }
   let view = viewport(startTick, pixelsPerSecond, 0, maxTick);
   let lastNotifiedView: Viewport | null = null;
   let mountedReady = false;
@@ -392,7 +480,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       totalHeight += row.height;
       return row;
     });
-    duration = sequenceDuration(snapshot);
+    duration = extent();
   }
 
   function setup(ctx: CanvasRenderingContext2D, w: number, h: number): CanvasRenderingContext2D {
@@ -675,7 +763,47 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     clipTools.style.transform = "translate(" + Math.round(left) + "px," + Math.round(top) + "px)";
   }
   let shownDuration = "";
+  /**
+   * Extends the ruler to a live transport's edge and, while following it,
+   * pages forward once the playhead passes nine tenths of the view, leaving
+   * it a tenth in from the left.
+   */
+  function followLive(state: TransportState): void {
+    const live = state.live;
+    if (!live || disposed) return;
+    if (live.atEdge && !wasAtEdge) setFollowing(true);
+    wasAtEdge = live.atEdge;
+    let moved = false;
+    const needed = extent();
+    if (needed > duration) {
+      duration = needed;
+      moved = true;
+    }
+    if (following && live.atEdge && width > 0) {
+      const x = pixelAt(state.presentedTick, view);
+      if (x > width * 0.9 || x < 0) {
+        const next = viewport(
+          state.presentedTick - Math.round((width * 0.1 * hz) / view.pixelsPerSecond),
+          view.pixelsPerSecond,
+          width,
+          duration,
+        );
+        if (next.startTick !== view.startTick) {
+          view = next;
+          return redraw();
+        }
+      }
+    }
+    if (moved) {
+      // A longer ruler needs only the scroll bar and the total time to change.
+      if (chrome.scrollBar) {
+        const max = String(Math.max(0, duration - Math.ceil((width * hz) / view.pixelsPerSecond)));
+        if (pan.max !== max) pan.max = max;
+      }
+    }
+  }
   function frame(state: TransportState = transport.snapshot()): void {
+    followLive(state);
     const t = state.requestedTick ?? state.presentedTick;
     const x = pixelAt(t, view);
     head.hidden = x < 0 || x >= width;
@@ -686,7 +814,8 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     if (play.textContent !== label) play.textContent = play.title = label;
     if (play.hasAttribute("data-playing") !== state.playing)
       play.toggleAttribute("data-playing", state.playing);
-    const whole = "/ " + formatTick(duration);
+    // A live transport's length is its edge; the view's extent holds room past it.
+    const whole = "/ " + formatTick(state.live ? state.live.edgeTick : duration);
     if (whole !== shownDuration) total.textContent = shownDuration = whole;
     ruler.setAttribute("aria-valuenow", String(t / hz));
     ruler.setAttribute("aria-valuetext", stamp);
@@ -1453,8 +1582,10 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       scroll.scrollTop = y;
       scrolled();
     }
-    if (clip.start < view.startTick || clip.start >= tickAt(width, view))
+    if (clip.start < view.startTick || clip.start >= tickAt(width, view)) {
+      setFollowing(false);
       setViewport({ startTick: clip.start });
+    }
     return true;
   }
   function scrollToTrack(trackId: string): boolean {
@@ -1486,7 +1617,10 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
   });
   listen(zoomIn, "click", () => zoom(width / 2, 1.5));
   listen(zoomOut, "click", () => zoom(width / 2, 1 / 1.5));
-  listen(pan, "input", () => setViewport({ startTick: Number(pan.value) }));
+  listen(pan, "input", () => {
+    setFollowing(false);
+    setViewport({ startTick: Number(pan.value) });
+  });
   listen(scroll, "scroll", () => {
     if (scroll.scrollTop !== scrollTop) scrolled();
   });
@@ -1500,6 +1634,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
         zoom(x, Math.exp(-Math.sign(e.deltaY) * 0.18));
       } else if (e.shiftKey || e.deltaX) {
         e.preventDefault();
+        setFollowing(false);
         setViewport({ startTick: tickAt(e.deltaX || e.deltaY, view) });
       }
     },
@@ -1519,7 +1654,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       const tracksChanged = change.trackPatches.length > 0 || next.tracks !== prevTracks;
       snapshot = next;
       prevTracks = next.tracks;
-      read = editor.read(next);
+      read = reaching(editor.read(next));
       if (change.markerPatches.length) updateMarkers();
       // Open take lanes whose clip went away or lists other candidates now
       // change their row's height.
@@ -1550,7 +1685,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
         }
         // A marker can change an implicit extent; otherwise only markers repaint.
         const oldDuration = duration;
-        duration = sequenceDuration(snapshot);
+        duration = extent();
         if (duration !== oldDuration) return refresh();
         paintRuler();
         if (restyled.size) paint(restyled);
@@ -1605,6 +1740,17 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
   }
   const offSelection = editor.session.subscribeSelection(selected);
   const offFrame = transport.subscribe(frame);
+  // A growing stream lengthens its open clips: their tracks are laid out again.
+  const offStreams = streams?.subscribe(() => {
+    if (disposed) return;
+    const dirty = openTracks();
+    if (!dirty.size) return;
+    for (const id of dirty) packed.delete(id);
+    const oldDuration = duration;
+    rebuildRows(dirty);
+    if (duration !== oldDuration) redraw();
+    else paint(dirty);
+  });
   // New peaks repaint only the visible tracks that draw them, after any paint in
   // progress. The first notification paints at once; later ones wait for the
   // next frame and paint together.
@@ -1818,7 +1964,11 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
   mountedReady = true;
   const mounted: TimelineView = {
     update,
-    setViewport,
+    setViewport(next) {
+      // A host that moves the view to a place keeps it there, as a user's pan does.
+      if (next.startTick !== undefined) setFollowing(false);
+      setViewport(next);
+    },
     getViewport: () => ({ ...view }),
     reveal,
     scrollToTrack,
@@ -1847,7 +1997,22 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
         { aggregatedLanes: 0, aggregatedClips: 0 },
       ),
       labelsRasterized: rasterized + (atlas?.rasterized ?? 0),
+      following,
     }),
+    followEdge() {
+      if (disposed) return;
+      setFollowing(true);
+      const state = transport.snapshot();
+      if (!state.live?.atEdge) return;
+      // Bring the edge into view at once rather than on the next frame.
+      view = viewport(
+        state.presentedTick - Math.round((width * 0.1 * hz) / view.pixelsPerSecond),
+        view.pixelsPerSecond,
+        width,
+        duration,
+      );
+      redraw();
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -1857,6 +2022,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       offDoc();
       offSelection();
       offFrame();
+      offStreams?.();
       offWaveforms();
       if (waveFrame) win.cancelAnimationFrame(waveFrame);
       renderers.dispose();

@@ -6,6 +6,28 @@ export interface TransportState {
     readonly presentedTick: Tick;
     /** A seek the transport has accepted but not yet presented. */
     readonly requestedTick: Tick | null;
+    /**
+     * For a transport on a live broadcast, such as `createLiveTransport` from
+     * `@lumen-timeline/live`: the newest tick, which the ruler extends to, and
+     * whether presentation follows the live edge, which the view then keeps in
+     * sight.
+     */
+    readonly live?: LiveEdgeState | undefined;
+}
+/** What the view reads of a live transport. */
+export interface LiveEdgeState {
+    readonly edgeTick: Tick;
+    readonly atEdge: boolean;
+}
+/**
+ * The current length of streams that grow while they are recorded. The view
+ * draws a clip whose end follows its stream (`open`) as far as the stream reaches.
+ */
+export interface GrowingStreams {
+    /** The stream's end in source ticks, or `undefined` while it is not known. */
+    end(assetId: string, streamId: string): Tick | undefined;
+    /** Calls the listener when the end of any stream changes. */
+    subscribe(listener: () => void): () => unknown;
 }
 /**
  * The transport contract the view needs. Media transports satisfy it, and a host
@@ -324,6 +346,12 @@ export interface TimelineEvents {
     readonly onTakeAudition?: ((event: TimelineTakeEvent) => void) | undefined;
     /** The user switched edge drags between trimming and stretching. */
     readonly onEdgeModeChange?: ((mode: EdgeMode) => void) | undefined;
+    /**
+     * The view started or stopped keeping a live transport's edge in sight. It
+     * stops when the user pans away and starts again on `followEdge()` or when
+     * the transport returns to the edge.
+     */
+    readonly onFollowChange?: ((following: boolean) => void) | undefined;
 }
 /** A candidate of a clip, as a take lane names it. */
 export interface TimelineTakeEvent {
@@ -419,6 +447,11 @@ export interface TimelineOptions {
      * GPU from the view.
      */
     readonly renderer?: "auto" | "webgl2" | "webgpu" | "canvas2d" | undefined;
+    /**
+     * Lengths of streams that grow, for clips whose end follows their stream.
+     * Fixed for a view's life, as the editor and transport are.
+     */
+    readonly streams?: GrowingStreams | undefined;
 }
 /**
  * The options a mounted view can change. `editor`, `transport` and `renderer`
@@ -456,6 +489,8 @@ export interface TimelineDiagnostics {
     readonly aggregatedClips: number;
     /** Labels rasterized into the label atlas since the view mounted. */
     readonly labelsRasterized: number;
+    /** Whether the view keeps a live transport's edge in sight. */
+    readonly following: boolean;
 }
 /** What lies under a point of the clip surface. */
 export interface TimelineHit {
@@ -525,6 +560,11 @@ export interface TimelineView {
         readonly y: number;
     }): TimelineHit | null;
     getDiagnostics(): TimelineDiagnostics;
+    /**
+     * Keeps a live transport's edge in sight again, after the user panned away:
+     * the view pages forward as the edge moves past its right side.
+     */
+    followEdge(): void;
     /** Releases this mount's DOM, observers and subscriptions. The host owns the editor and transport. */
     dispose(): void;
 }
