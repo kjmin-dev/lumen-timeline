@@ -29,9 +29,13 @@ const LISTS: readonly (readonly [string, Target])[] = [
  * `extensionVersions`. A schema-1 project carries neither, so its records stay
  * as they are; a schema-1 project that used either name for its own data is
  * read under schema 2's rules and must be valid under them.
+ *
+ * Schema 3 gives a clip's `open` a meaning: its end follows its stream. A
+ * schema-2 project carries none, and reads the same way under schema 3.
  */
 const STEPS: ReadonlyMap<number, (project: JsonObject) => JsonObject> = new Map([
   [1, (project: JsonObject): JsonObject => ({ ...project, schemaVersion: 2 })],
+  [2, (project: JsonObject): JsonObject => ({ ...project, schemaVersion: 3 })],
 ]);
 
 /** A project as a migration leaves it, ready to open. */

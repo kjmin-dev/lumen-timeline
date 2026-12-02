@@ -72,12 +72,12 @@ const statusV3: TimelinePlugin = {
   onSplit: ({ value }) => ({ left: value, right: value }),
 };
 
-test("a schema-1 project migrates to the golden schema-2 project, and reopening it changes nothing", () => {
+test("a schema-1 project migrates to the golden schema-3 project, and reopening it changes nothing", () => {
   const original = fixture("schema-1.json");
   const written = JSON.stringify(original);
   migrations.length = 0;
   const migration = migrateProject(original, { plugins: [statusV2] });
-  assert.equal(SCHEMA_VERSION, 2);
+  assert.equal(SCHEMA_VERSION, 3);
   assert.equal(migration.from, 1);
   assert.equal(migration.readOnly, null);
   assert.equal(migration.upgraded, true);
@@ -91,25 +91,34 @@ test("a schema-1 project migrates to the golden schema-2 project, and reopening 
     { target: "marker", id: "m-1", from: 1 },
     { target: "take", id: "take-b", from: 1 },
   ]);
-  assert.deepEqual(save(migration.project), fixture("schema-2.json"));
+  assert.deepEqual(save(migration.project), fixture("schema-3.json"));
   // The input is the host's, unchanged.
   assert.equal(JSON.stringify(original), written);
 
-  // The golden file is current: it opens as written.
+  // Schema 3 only gives a clip's `open` a meaning: the schema-2 golden file
+  // migrates to the schema-3 one by its version alone.
   migrations.length = 0;
-  const again = migrateProject(fixture("schema-2.json"), { plugins: [statusV2] });
-  assert.equal(again.from, 2);
+  const second = migrateProject(fixture("schema-2.json"), { plugins: [statusV2] });
+  assert.equal(second.from, 2);
+  assert.equal(second.upgraded, true);
+  assert.deepEqual(second.extensions, []);
+  assert.deepEqual(migrations, []);
+  assert.deepEqual(save(second.project), fixture("schema-3.json"));
+
+  // The golden file is current: it opens as written.
+  const again = migrateProject(fixture("schema-3.json"), { plugins: [statusV2] });
+  assert.equal(again.from, 3);
   assert.equal(again.upgraded, false);
   assert.deepEqual(again.extensions, []);
   assert.deepEqual(migrations, []);
-  assert.deepEqual(save(again.project), fixture("schema-2.json"));
+  assert.deepEqual(save(again.project), fixture("schema-3.json"));
 });
 
 test("a previous-schema project round-trips through editing, saving and reopening", () => {
   const original = fixture("schema-1.json");
   const editor = createEditor({ project: original, plugins: [statusV2], actor: "ana" });
   const opened = editor.getSnapshot();
-  assert.equal(opened.schemaVersion, 2);
+  assert.equal(opened.schemaVersion, 3);
   assert.deepEqual(opened.extensionVersions, { "app.status": 2 });
   assert.equal(editor.readOnly, null);
   // The plugin's split policy runs on migrated payloads. line-1 also carries a
@@ -241,19 +250,19 @@ test("payloads a later plugin version wrote are kept unread, and splitting their
 
 test("a project in a later schema opens read-only and saves as written", () => {
   const later = save(
-    createEditor({ project: fixture("schema-2.json"), plugins: [statusV2] }).getSnapshot(),
+    createEditor({ project: fixture("schema-3.json"), plugins: [statusV2] }).getSnapshot(),
   );
-  later.schemaVersion = 3;
+  later.schemaVersion = 4;
   later["crossfades"] = [{ from: "line-1", to: "line-2", length: 200 }];
   const migration = migrateProject(later, { plugins: [statusV2] });
   assert.equal(migration.readOnly, "newer-schema");
-  assert.equal(migration.from, 3);
+  assert.equal(migration.from, 4);
   assert.equal(migration.upgraded, false);
 
   const editor = createEditor({ project: later, plugins: [statusV2] });
   assert.equal(editor.readOnly, "newer-schema");
   const snapshot = editor.getSnapshot();
-  assert.equal(snapshot.schemaVersion, 3);
+  assert.equal(snapshot.schemaVersion, 4);
   assert.deepEqual(save(snapshot), later);
   for (const result of [
     editor.dispatch(commands.moveClips({ clipIds: ["line-2"], delta: 10 })),
@@ -275,7 +284,7 @@ test("a project in a later schema opens read-only and saves as written", () => {
     // @ts-expect-error -- Clips are a map in this made-up later schema.
     () => createEditor({ project: unreadable }),
     (error: unknown) =>
-      error instanceof EditError && error.code === "unsupported-schema" && error.target === 3,
+      error instanceof EditError && error.code === "unsupported-schema" && error.target === 4,
   );
 });
 
@@ -353,7 +362,7 @@ test("migration rejects what it cannot read and never changes its input", () => 
 test("a version 1 plugin records nothing, and a newer editor's snapshot opens without a parse", () => {
   const plain = createEditor({ project: fixture("schema-1.json"), plugins: [statusV1] });
   assert.equal(plain.getSnapshot().extensionVersions, undefined);
-  assert.equal(plain.getSnapshot().schemaVersion, 2);
+  assert.equal(plain.getSnapshot().schemaVersion, 3);
   const a = createEditor({ project: fixture("schema-1.json"), plugins: [statusV2] });
   const b = createEditor({ project: a.getSnapshot(), plugins: [statusV2] });
   assert.equal(b.getSnapshot(), a.getSnapshot());

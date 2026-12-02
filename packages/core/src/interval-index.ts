@@ -1,4 +1,5 @@
 import { defined } from "./invariant.ts";
+import { clipReach } from "./time.ts";
 import type { Clip, Tick } from "./types.ts";
 
 // A balanced tree over the editor's start-ordered track array. The midpoint of
@@ -14,7 +15,7 @@ function indexFor(clips: readonly Clip[]): Float64Array {
     if (lo >= hi) return -Infinity;
     const mid = Math.floor((lo + hi) / 2);
     const clip = defined(clips[mid], "indexed clip");
-    ends[mid] = Math.max(clip.start + clip.duration, build(lo, mid), build(mid + 1, hi));
+    ends[mid] = Math.max(clipReach(clip), build(lo, mid), build(mid + 1, hi));
     return ends[mid];
   }
   build(0, clips.length);
@@ -44,7 +45,7 @@ export function visitRange(
     walk(lo, mid);
     const clip = defined(clips[mid], "subtree root");
     if (clip.start >= end) return;
-    if (clip.start + clip.duration > start) emit(clip);
+    if (clipReach(clip) > start) emit(clip);
     walk(mid + 1, hi);
   };
   walk(0, clips.length);
