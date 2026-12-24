@@ -369,7 +369,7 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
         <button
           type="button"
           className="ex-tool ex-tool-text"
-          title="Split the selected region at the playhead, then pick a take for each piece"
+          title="Split region at playhead to comp takes."
           onClick={() => splitAtPlayhead(session)}
         >
           <Icon name="split" /> Split
@@ -473,12 +473,11 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
                 ))}
               </ul>
               <p>
-                To comp, put the playhead inside the region, <b>Split</b>, then choose a take for
-                each piece. The play buttons audition a take in the mix without changing the comp.
+                <b>Split</b> at playhead to comp; play auditions in the mix without switching.
               </p>
             </>
           ) : (
-            <p>Select a lead vocal region to choose between its takes.</p>
+            <p>Select a lead vocal region for takes.</p>
           )}
         </aside>
       </div>
@@ -510,6 +509,6 @@ export default function MusicSession(): ReactElement {
     };
   }, []);
 
-  if (!state) return <Loading label="Synthesizing the band…" />;
+  if (!state) return <Loading label="Synthesizing audio…" />;
   return <Session host={state.host} session={state.session} />;
 }

@@ -247,8 +247,8 @@ export function frameworkTabs(markdown: string, sourceFile: string): string {
 
 const ARCH_DIAGRAM_SVG = `<figure class="arch-diagram not-content">
   <svg viewBox="0 0 720 348" role="img" aria-labelledby="arch-diagram-title arch-diagram-desc" xmlns="http://www.w3.org/2000/svg">
-    <title id="arch-diagram-title">Lumen Timeline package and runtime dependency graph</title>
-    <desc id="arch-diagram-desc">The host application imports core, media, timeline and optional framework wrappers. Wrappers depend on timeline and core. Media and timeline depend on core. Media drives the waveform peak worker, which optionally calls the Rust 1.100.0 SIMD WebAssembly module.</desc>
+    <title id="arch-diagram-title">Lumen Timeline dependency graph</title>
+    <desc id="arch-diagram-desc">Host imports core, media, timeline, and optional wrappers; wrappers depend on timeline and core; media and timeline depend on core. Media drives the peak worker (optional Rust 1.100.0 SIMD WASM).</desc>
     <defs>
       <marker id="lt-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
         <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--lt-border-strong)" />
@@ -299,7 +299,7 @@ const ARCH_DIAGRAM_SVG = `<figure class="arch-diagram not-content">
     </g>
     <text x="132" y="268" fill="var(--lt-mint)" font-family="var(--lt-font-sans)" font-size="11" font-weight="600">optional</text>
   </svg>
-  <figcaption>Arrows indicate package imports. The core stays headless and never imports browser packages or sync.</figcaption>
+  <figcaption>Arrows show imports. Core stays headless (no browser or sync imports).</figcaption>
 </figure>`;
 
 async function writePage(
@@ -371,40 +371,39 @@ async function generateFrameworks(): Promise<void> {
       path: "overview",
       title: "Overview & contract",
       description:
-        "How the React, Svelte, SolidJS and Vue wrappers mount one shared timeline view and select editor and transport fields.",
+        "Shared timeline mount and selector contract for React, Svelte, SolidJS, and Vue wrappers.",
       take: [],
       intro: true,
     },
     {
       path: "react",
       title: "React",
-      description: "Mount Lumen Timeline in React 19 with TimelineProvider and selector hooks.",
+      description: "React 19 mounting, TimelineProvider, and selector hooks.",
       take: ["React"],
     },
     {
       path: "svelte",
       title: "Svelte",
-      description: "Mount Lumen Timeline in Svelte 5 with the timeline attachment and selectors.",
+      description: "Svelte 5 timeline attachment and selectors.",
       take: ["Svelte"],
     },
     {
       path: "solid",
       title: "SolidJS",
-      description: "Mount Lumen Timeline in SolidJS 2 with createTimeline and signal selectors.",
+      description: "SolidJS 2 createTimeline and signal selectors.",
       take: ["SolidJS"],
     },
     {
       path: "vue",
       title: "Vue",
-      description:
-        "Mount Lumen Timeline in Vue 3 with the Timeline component and shallowRef selectors.",
+      description: "Vue 3 Timeline component and shallowRef selectors.",
       take: ["Vue"],
     },
     {
       path: "verification",
       title: "Acceptance suite & benchmarks",
       description:
-        "Lifecycle, steady playback, replay parity, bundle isolation, SSR checks and production benchmarks across all four wrappers.",
+        "Wrapper lifecycle, playback, replay parity, bundle isolation, SSR, and production benchmarks.",
       take: ["Consumers and checks", "Benchmark"],
     },
   ];
@@ -456,7 +455,7 @@ const PACKAGE_SPECS: readonly PackageSpec[] = [
     category: "engine",
     runtime: "Node & browser (headless)",
     summary:
-      "Integer 282,240,000 Hz ticks, immutable project revisions, transactional clip/take/marker commands, selective history, interval queries and pure audio planning.",
+      "Integer 282,240,000 Hz ticks, immutable revisions, clip/take/marker transactions, selective history, interval queries, pure audio planning.",
     guide: "/guides/editing/",
   },
   {
@@ -464,7 +463,7 @@ const PACKAGE_SPECS: readonly PackageSpec[] = [
     category: "engine",
     runtime: "Browser (Web Audio & Worker)",
     summary:
-      "Reference-video and audio-only transports, shared Web Audio voice scheduler, candidate auditioning, Rust 1.100.0 SIMD waveform tile worker, and an optional Signalsmith Stretch engine (`@lumen-timeline/media/signalsmith`) that plays retimed clips at their own pitch.",
+      "Reference-video/audio-only transports, shared Web Audio scheduler, candidate auditioning, Rust 1.100.0 SIMD waveform worker, optional Signalsmith Stretch (`@lumen-timeline/media/signalsmith`) pitch-preserving retiming.",
     guide: "/guides/transports/",
   },
   {
@@ -472,7 +471,7 @@ const PACKAGE_SPECS: readonly PackageSpec[] = [
     category: "engine",
     runtime: "Browser (DOM + GPU/Canvas)",
     summary:
-      "Shared accessible timeline view drawn from one CPU layout through WebGL2, opt-in WebGPU or Canvas 2D, with snapping, gestures and device-loss recovery.",
+      "Accessible view from one CPU layout (WebGL2, opt-in WebGPU, Canvas 2D) with snapping, gestures, device-loss recovery.",
     guide: "/guides/timeline-view/",
   },
   {
@@ -480,7 +479,7 @@ const PACKAGE_SPECS: readonly PackageSpec[] = [
     category: "optional",
     runtime: "Node & browser (transport-agnostic)",
     summary:
-      "Optional server-free session convergence, sequencer, confirmation policies (`queue`, `online`, `confirmed`) and leader handover.",
+      "Optional server-free convergence, sequencer, `queue`/`online`/`confirmed` policies, leader handover.",
     guide: "/guides/sync/",
   },
   {
@@ -488,7 +487,7 @@ const PACKAGE_SPECS: readonly PackageSpec[] = [
     category: "wrapper",
     runtime: "React 19",
     summary:
-      "`<Timeline>`, `<TimelineProvider>`, `useEditorSelector` and `useTransportSelector` over `useSyncExternalStore`.",
+      "`<Timeline>`, `<TimelineProvider>`, `useEditorSelector`, `useTransportSelector` via `useSyncExternalStore`.",
     guide: "/frameworks/react/",
   },
   {
@@ -496,7 +495,7 @@ const PACKAGE_SPECS: readonly PackageSpec[] = [
     category: "wrapper",
     runtime: "Svelte 5",
     summary:
-      "`{@attach timeline(...)}`, `editorSelector`, `transportSelector` and context helpers compiled as Svelte 5 runes.",
+      "`{@attach timeline(...)}`, `editorSelector`, `transportSelector`, context helpers (Svelte 5 runes).",
     guide: "/frameworks/svelte/",
   },
   {
@@ -504,7 +503,7 @@ const PACKAGE_SPECS: readonly PackageSpec[] = [
     category: "wrapper",
     runtime: "SolidJS 2",
     summary:
-      "`createTimeline`, `createEditorSelector`, `createTransportSelector` and `TimelineContext` built on Solid signals.",
+      "`createTimeline`, `createEditorSelector`, `createTransportSelector`, `TimelineContext` on Solid signals.",
     guide: "/frameworks/solid/",
   },
   {
@@ -512,7 +511,7 @@ const PACKAGE_SPECS: readonly PackageSpec[] = [
     category: "wrapper",
     runtime: "Vue 3",
     summary:
-      "`<Timeline>`, `provideTimeline`, `useEditorSelector` and `useTransportSelector` returning read-only `shallowRef` values.",
+      "`<Timeline>`, `provideTimeline`, `useEditorSelector`, `useTransportSelector` returning read-only `shallowRef`s.",
     guide: "/frameworks/vue/",
   },
 ];
@@ -653,13 +652,13 @@ async function generatePackages(): Promise<void> {
     {
       title: "All packages",
       description:
-        "Every workspace package in Lumen Timeline, its runtime boundary, peer dependencies and locked public API exports.",
+        "Workspace packages: runtimes, peer dependencies, and locked public API exports.",
       order: 1,
     },
     [
       NOTE("packages/*/package.json and packages/*/api/index.d.ts"),
       'import PackageMatrix from "../../../components/PackageMatrix.astro";',
-      "Lumen Timeline is organized into strict TypeScript packages with locked declaration snapshots (`npm run api:check`). The core stays headless with zero DOM or Node dependencies; browser adapters, rendering, optional sync and framework wrappers layer on top.",
+      "Strict TypeScript packages with locked snapshots (`npm run api:check`). Headless core has zero DOM/Node dependencies; media, rendering, optional sync, and wrappers layer above.",
       "<PackageMatrix />",
       ...details,
     ].join("\n\n"),
@@ -849,11 +848,11 @@ async function generateMeasurements(): Promise<void> {
 
   const body = [
     HTML_NOTE("docs/measurements/*.json"),
-    "Every table below is generated directly from the committed JSON records in [`docs/measurements/`](" +
+    "Generated from [`docs/measurements/`](" +
       `${REPO}/docs/measurements` +
-      "). Reproduce them locally with the `npm run bench:*` scripts.",
+      "). Reproduce with `npm run bench:*`.",
     "## 20,000-clip rendering trace",
-    `Recorded ${readStr(render, "recorded", "render").slice(0, 10)} on ${readStr(renderMachine, "cpu", "render.machine")} (${readStr(renderBrowser, "name", "render.browser")} ${readStr(renderBrowser, "version", "render.browser")}). 60-second pan, zoom and drag trace over 40 tracks, 20,000 clips, 1080p video and eight audio sources.${renderSummary ? ` ${renderRuns} runs: the detailed columns are each backend's median run by p95, and the run columns give the median ± the spread between the largest and smallest run, with the worst run.` : ""} [Raw JSON](${REPO}/docs/measurements/render.json)`,
+    `${readStr(render, "recorded", "render").slice(0, 10)} · ${readStr(renderMachine, "cpu", "render.machine")} (${readStr(renderBrowser, "name", "render.browser")} ${readStr(renderBrowser, "version", "render.browser")}). 60s pan/zoom/drag trace: 40 tracks, 20,000 clips, 1080p video, 8 audio sources.${renderSummary ? ` ${renderRuns} runs: detail columns show median run by p95; run columns show median ± max−min spread (worst run).` : ""} [Raw JSON](${REPO}/docs/measurements/render.json)`,
     table(
       [
         "Backend",
@@ -869,7 +868,7 @@ async function generateMeasurements(): Promise<void> {
       renderRows,
     ),
     "## A/V sync from captured output",
-    `Each run plays the 30 fps flash-and-pulse fixture in Google Chrome with its audio routed to a loopback device. ScreenCaptureKit times each flash at the window server's display time and an IOProc times each pulse at the device, on the same host clock; the same run also measures each pair at the audio graph. A run passes when p95 is within one frame (33.33 ms) with at most 1% of pairs missing; one with a delay inserted must fail. [Raw JSON](${REPO}/docs/measurements/av-capture.json)`,
+    `30 fps flash-and-pulse fixture in Google Chrome with loopback audio. Shared host clock: ScreenCaptureKit times flashes at display; IOProc times pulses at device; audio graph measured in parallel. Pass: p95 ≤ 1 frame (33.33 ms), ≤1% missing pairs; delayed run must fail. [Raw JSON](${REPO}/docs/measurements/av-capture.json)`,
     table(
       [
         "Run",
@@ -885,7 +884,7 @@ async function generateMeasurements(): Promise<void> {
       captureRows,
     ),
     "## Framework wrappers vs. vanilla",
-    `Recorded ${readStr(wrappers, "recorded", "wrappers").slice(0, 10)} on ${readStr(wrapMachine, "cpu", "wrappers.machine")} (${readStr(wrapBrowser, "name", "wrappers.browser")} ${readStr(wrapBrowser, "version", "wrappers.browser")}), five production runs over WebGL2. [Raw JSON](${REPO}/docs/measurements/wrappers.json)`,
+    `${readStr(wrappers, "recorded", "wrappers").slice(0, 10)} · ${readStr(wrapMachine, "cpu", "wrappers.machine")} (${readStr(wrapBrowser, "name", "wrappers.browser")} ${readStr(wrapBrowser, "version", "wrappers.browser")}), 5 production WebGL2 runs. [Raw JSON](${REPO}/docs/measurements/wrappers.json)`,
     table(
       [
         "Consumer",
@@ -897,16 +896,16 @@ async function generateMeasurements(): Promise<void> {
       wrapRows,
     ),
     "## Waveform peak worker (JS / Rust SIMD)",
-    `Recorded ${readStr(peaks, "recorded", "peaks").slice(0, 10)} on ${readStr(peaksMachine, "cpu", "peaks.machine")}. Median full worker round trips per sample batch size. [Raw JSON](${REPO}/docs/measurements/peaks.json)`,
+    `${readStr(peaks, "recorded", "peaks").slice(0, 10)} · ${readStr(peaksMachine, "cpu", "peaks.machine")}. Median worker round trip by batch size. [Raw JSON](${REPO}/docs/measurements/peaks.json)`,
     table(
       ["Engine", "4,096 samples", "65,536 samples", "262,144 samples", "1,048,576 samples"],
       peakRows,
     ),
     "## Core commit latency (20,000 clips)",
-    `Recorded ${readStr(commit, "recorded", "commit").slice(0, 10)} on ${readStr(commitMachine, "cpu", "commit.machine")} (Node ${readStr(commit, "node", "commit")}). Commit plus first view read on a 40-track, 20,000-clip, 2,000-marker project. [Raw JSON](${REPO}/docs/measurements/commit.json)`,
+    `${readStr(commit, "recorded", "commit").slice(0, 10)} · ${readStr(commitMachine, "cpu", "commit.machine")} (Node ${readStr(commit, "node", "commit")}). Commit + first view read: 40 tracks, 20,000 clips, 2,000 markers. [Raw JSON](${REPO}/docs/measurements/commit.json)`,
     table(["Operation", "p50", "p95"], commitRows),
     "## Snapshot adoption and shared sessions (20,000 clips)",
-    `Recorded ${readStr(session, "recorded", "session").slice(0, 10)} on ${readStr(sessionMachine, "cpu", "session.machine")} (Node ${readStr(session, "node", "session")}). [Raw JSON](${REPO}/docs/measurements/session.json)`,
+    `${readStr(session, "recorded", "session").slice(0, 10)} · ${readStr(sessionMachine, "cpu", "session.machine")} (Node ${readStr(session, "node", "session")}). [Raw JSON](${REPO}/docs/measurements/session.json)`,
     table(["Operation", "p50", "p95"], sessionRows),
   ].join("\n\n");
 
@@ -915,7 +914,7 @@ async function generateMeasurements(): Promise<void> {
     {
       title: "Recorded measurements",
       description:
-        "Machine-readable benchmark results from docs/measurements/ for rendering, wrappers, waveform tiles, core commits and shared sessions.",
+        "Benchmark tables from docs/measurements/: rendering, wrappers, waveforms, core commits, and shared sessions.",
       order: 2,
     },
     body,
@@ -933,7 +932,7 @@ export async function generateAll(): Promise<void> {
   await copyDoc("docs/design.md", "architecture/design.md", {
     title: "Product design",
     description:
-      "Reference dubbing and podcast workflows, project format, editing semantics, playback synchronization, rendering and plugin model.",
+      "Dubbing/podcast workflows, project format, editing semantics, playback sync, rendering, and plugins.",
     order: 1,
   });
   await copyDoc(
@@ -942,7 +941,7 @@ export async function generateAll(): Promise<void> {
     {
       title: "Core architecture",
       description:
-        "Package boundaries, synchronous transaction commit protocol, playback planning, audio scheduling and evidence gates.",
+        "Package boundaries, synchronous transactions, playback planning, audio scheduling, evidence gates.",
       order: 2,
     },
     {
@@ -959,7 +958,7 @@ export async function generateAll(): Promise<void> {
   await copyDoc("ROADMAP.md", "architecture/roadmap.md", {
     title: "Roadmap & release gates",
     description:
-      "Implementation milestones, framework major targets, wrapper acceptance criteria and engine performance targets.",
+      "Milestones, framework majors, wrapper acceptance, and engine performance targets.",
     order: 3,
   });
 
@@ -970,7 +969,7 @@ export async function generateAll(): Promise<void> {
     {
       title: "Headless clip editing",
       description:
-        "Transactional move, trim, split, markers, candidate takes, generated IDs, replace, dispatch gate and state watching in @lumen-timeline/core.",
+        "@lumen-timeline/core: move, trim, split, markers, candidate takes, generated IDs, replace, dispatch gate, state watching.",
       order: 1,
     },
     { mdx: true },
@@ -978,13 +977,13 @@ export async function generateAll(): Promise<void> {
   await copyDoc("docs/selective-history.md", "guides/selective-history.md", {
     title: "Selective undo & redo",
     description:
-      "Record vs. ignore policies, entity data, content-space conflict replay and memory-bounded history stacks.",
+      "Record/ignore policies, entity data, content-space conflict replay, bounded history stacks.",
     order: 2,
   });
   await copyDoc("docs/playback-read-api.md", "guides/queries-and-planning.md", {
     title: "Queries & audio planning",
     description:
-      "Revision-pinned interval queries, marker lookups, stream catalogs, take overrides, isolation and audible span plans.",
+      "Revision-pinned interval queries, markers, stream catalogs, take overrides, isolation, audible span plans.",
     order: 3,
   });
   await copyDoc(
@@ -993,7 +992,7 @@ export async function generateAll(): Promise<void> {
     {
       title: "Media transports",
       description:
-        "Video and audio-only transports, play-to-stop, isolated and mix take auditioning, and marker crossing subscriptions.",
+        "Video/audio-only transports, play-to-stop, isolated/mix take auditioning, marker crossing subscriptions.",
       order: 4,
     },
     { mdx: true },
@@ -1001,7 +1000,7 @@ export async function generateAll(): Promise<void> {
   await copyDoc("docs/incremental-playback.md", "guides/incremental-playback.md", {
     title: "Incremental playback",
     description:
-      "Edit-time voice reconciliation, buffer resolution, seam continuity and offline PCM regression checks.",
+      "Edit-time voice reconciliation, buffer resolution, seam continuity, offline PCM regression checks.",
     order: 5,
   });
   await copyDoc(
@@ -1010,15 +1009,14 @@ export async function generateAll(): Promise<void> {
     {
       title: "Timeline view & rendering",
       description:
-        "Shared browser timeline view, WebGL2/WebGPU/Canvas 2D backends, device-loss recovery, snapping, keyboard editing and 20,000-clip scale.",
+        "Timeline view: WebGL2/WebGPU/Canvas 2D backends, device-loss recovery, snapping, keyboard editing, 20,000-clip scale.",
       order: 6,
     },
     {
       mdx: true,
       prefix: [
         'import Demo from "../../../components/Demo.astro";',
-        '<Demo name="studio" title="Interactive Lumen Timeline studio demo" height="35rem" />',
-        "The live timeline above runs the real `@lumen-timeline/core`, `@lumen-timeline/media`, `@lumen-timeline/timeline` and `@lumen-timeline/react` packages in this browser with synthesized audio and waveform tiles.",
+        '<Demo name="studio" title="Lumen Timeline studio demo" height="35rem" />',
       ].join("\n\n"),
     },
   );
@@ -1028,7 +1026,7 @@ export async function generateAll(): Promise<void> {
     {
       title: "Waveform tiles",
       description:
-        "Six-level waveform tile pyramid built in a module worker with an optional Rust 1.100.0 SIMD kernel and LRU byte budget.",
+        "Six-level worker waveform pyramid with optional Rust 1.100.0 SIMD kernel, LRU byte budget.",
       order: 7,
     },
     { mdx: true },
@@ -1036,7 +1034,7 @@ export async function generateAll(): Promise<void> {
   await copyDoc("docs/long-media.md", "guides/long-media.md", {
     title: "Long media",
     description:
-      "Chunked reads through a host-written reader within a memory budget, loading ahead of the playhead, clock-locked segments and waveform overviews for sessions of hours.",
+      "Host-supplied budgeted chunked reads, playhead lookahead, clock-locked segments, waveform overviews for multi-hour sessions.",
     order: 8,
   });
   await copyDoc(
@@ -1045,40 +1043,36 @@ export async function generateAll(): Promise<void> {
     {
       title: "Shared sessions",
       description:
-        "Server-free multi-editor convergence with @lumen-timeline/sync: sequencer, confirmation policies, transaction review and handover.",
+        "@lumen-timeline/sync: server-free convergence, sequencer, confirmation policies, transaction review, handover.",
       order: 9,
     },
     {
       mdx: true,
       prefix: [
         'import Demo from "../../../components/Demo.astro";',
-        '<Demo name="sync" title="Interactive two-editor shared session demo" />',
-        "The live example above connects two mounted timelines through `@lumen-timeline/sync` in memory. Drag or split a clip in either editor, or take Editor B offline to watch queued edits reconcile on reconnect.",
+        '<Demo name="sync" title="Two-editor shared session demo" />',
       ].join("\n\n"),
     },
   );
   await copyDoc("docs/plugins-and-persistence.md", "guides/plugins-and-persistence.md", {
     title: "Plugins & persistence",
     description:
-      "Domain plugins with validation, migration and split policies, saving projects, schema versions, read-only later schemas and editors without a plugin.",
+      "Plugins (validation, migration, split policies), saving, schema versions, read-only newer schemas, pluginless editors.",
     order: 10,
   });
   await copyDoc("docs/external-players.md", "guides/external-players.md", {
     title: "Attach to an existing player",
-    description:
-      "Follow a player you did not build: hand its media element to the video transport, or adapt an embed's position reports to the transport contract.",
+    description: "Adapt external players via a media element or position-report transport adapter.",
     order: 11,
   });
   await copyDoc("docs/live-timeline.md", "guides/live-timeline.md", {
     title: "A timeline on a live broadcast",
-    description:
-      "Follow a Media over QUIC broadcast at its edge, record it, scrub back through the recording and cut clips at keyframes while it runs.",
+    description: "Follow and record Media over QUIC broadcasts; scrub and keyframe-cut clips live.",
     order: 12,
   });
   await copyDoc("docs/live-demo.md", "guides/live-demo.md", {
     title: "Running the live demo",
-    description:
-      "Put up the live page's relay, broadcaster, bucket and API on Cloudflare, or check them together on one machine.",
+    description: "Deploy the live relay, broadcaster, bucket, and API on Cloudflare or locally.",
     order: 13,
   });
 
@@ -1088,7 +1082,7 @@ export async function generateAll(): Promise<void> {
   await copyDoc("docs/clock-and-wasm.md", "benchmarks/clock-and-wasm.md", {
     title: "Clock & WASM verification",
     description:
-      "Browser A/V sync probes, seam continuity experiments, Rust 1.100.0 SIMD peak kernel parity and reproduction steps.",
+      "Browser A/V sync probes, seam continuity, Rust 1.100.0 SIMD parity, reproduction.",
     order: 1,
   });
   await generateMeasurements();

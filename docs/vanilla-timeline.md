@@ -1,43 +1,76 @@
 # Vanilla Canvas timeline
 
-Run `npm ci` and `npm run example:vanilla`, then open the printed local address. The 24-second guide is an original animated contour study. The dialogue is an eSpeak NG synthesis of “The tide returns. Watch the contour lines drift across the inlet.” The checked-in Opus clip includes a one-second lead and padding to eight seconds. The music is synthesized locally. The example plays without a remote media service. The silent reference can be regenerated using `python3 examples/vanilla/media/generate.py` and FFmpeg with libvpx.
+Run `npm ci` and `npm run example:vanilla`, then open the printed local URL. The example plays offline with local media: a 24 s animated contour study, synthesized music, and an 8 s Opus dialogue clip (1 s lead plus padding) from eSpeak NG reading “The tide returns. Watch the contour lines drift across the inlet.” Regenerate the silent reference with `python3 examples/vanilla/media/generate.py` and FFmpeg (libvpx).
 
-Load `@lumen-timeline/timeline/style.css` and call `mountTimeline(element, { editor, transport })`. The view accepts a `TimelineTransport`: an adapter exposing `snapshot()`, `subscribe(listener)` (returning a disposer), `play()`, `pause()` and `seek(projectTick)`. Media transports satisfy it, and so can any player adapter that reports project ticks. Snapshots carry `playing`, `presentedTick` and a nullable `requestedTick`. The host publishes requests immediately and settles only the latest request. The example bridges the existing Web Audio scheduler and its video frame callback.
+Load `@lumen-timeline/timeline/style.css` and call `mountTimeline(element, { editor, transport })`. `TimelineTransport` requires:
 
-`view.setViewport({startTick, pixelsPerSecond})` changes one mount. `view.update(options)` applies `snap`, `labels`, `waveforms`, `chrome`, `theme`, `layout`, `readOnly`, `shortcuts`, `formatTime`, `gridSpacing`, `clipStyle`, `renderTrackHeader`, `renderOverlay`, `events`, `edgeMode`, `pixelsPerSecond` and `startTick` without a new mount, as a framework wrapper does on every render. Equal config objects change nothing. A key left out keeps its value. `pixelsPerSecond`, `startTick` and `edgeMode` change the view only when they differ from the values last given, so a host that passes the same values again keeps the user's pan, zoom and edge mode. `editor`, `transport` and `renderer` are fixed for a mount. `view.reveal(clipId)` scrolls a clip's lane into view and pans to its start when that is offscreen, for a host list that selects clips. `view.scrollToTrack(trackId)` scrolls a track row into view, `view.renameTrack(trackId)` opens the inline rename field in its header, and `view.repaint(scope?)` triggers an `"all"` or `"overlay"` redraw when external state read by callbacks changes. Ctrl/Command-wheel zooms at the pointer. Shift-wheel or the scroll slider pans. Use the ruler or its arrow keys to seek. Click a clip, Shift-click to change a group or use the native clip navigator. `editor.session.select(ids)`, `getSelection()` and `subscribeSelection(listener)` share a selection across views. Selection is ephemeral. Undo prunes missing IDs.
+- `snapshot()` returning `{ playing, presentedTick, requestedTick }` (`requestedTick` is nullable; publish requests immediately, settle only the latest)
+- `subscribe(listener)` returning a disposer
+- `play()`, `pause()`, and `seek(projectTick)`
 
-The ruler and static clips are cached separately from selection and the moving playhead. Track subrows are assigned from complete track intervals and retained across horizontal pans. Each paint lays out the visible rows once, as rectangles, waveform columns and label crops in stacking order, and the drawing backend draws only that layout. Clip names and captions are rasterized once into a label atlas at the device pixel ratio. Painting and picking use CSS pixels; the backing canvas follows device pixel ratio. `view.hitTest({ x, y })` returns the clip, trim handle or body, track and tick under a point of the clip surface, read from the layout, and whether the point lies on a lane drawn as [coverage](#level-of-detail). `view.getDiagnostics()` returns paint and layout counts, the drawing backend, the clips in the current layout, the lanes and clips drawn as coverage, and the labels rasterized so far. `view.dispose()` releases that mount's observers, animation frame callbacks, subscriptions, DOM and GPU context. The host owns its editor and transport.
+Any media transport or player adapter reporting project ticks qualifies. The example bridges its Web Audio scheduler and video frame callback.
 
-Run `npm test` and `npm run verify:timeline` for geometry, session and real-browser checks. With every media request refused, `verify:timeline` also checks that the clips still draw, a play that cannot load leaves the view and the project as they were, and an edit applies with the clip's takes and assets unchanged. `npm run verify:milestone` runs the milestone 2 acceptance session across both workspaces and a headless replay; pass `firefox` or `webkit` to `node examples/vanilla/verify-milestone.mjs` for the other engines. Install the test browser with `npx playwright install chromium`. CI also runs the traces that take an engine argument in Firefox on Linux, with a silent PulseAudio output, and in WebKit on macOS, whose media stack is Safari's: on a pull request those whose behavior depends on the engine (media, audio, rendering and input), and on main every one. `node scripts/traces.mjs --list` names them. `npm run verify:mounts` changes every option of a mounted view and checks that it keeps one view, then mounts and disposes the view twenty times and checks that nothing is left: no subscription to the editor, transport or waveform provider, no resize observer, no animation frame callback and no live WebGL2 context. The ten-second playback trace asserts zero extra layout or static paint operations at a fixed viewport.
+Mount methods:
+
+- `view.setViewport({startTick, pixelsPerSecond})` updates one mount.
+- `view.update(options)` updates `snap`, `labels`, `waveforms`, `chrome`, `theme`, `layout`, `readOnly`, `shortcuts`, `formatTime`, `gridSpacing`, `clipStyle`, `renderTrackHeader`, `renderOverlay`, `events`, `edgeMode`, `pixelsPerSecond`, and `startTick` without remounting (framework wrappers call this on every render). Equal config objects no-op; omitted keys persist. `pixelsPerSecond`, `startTick`, and `edgeMode` apply only when different from the last passed value, keeping user pan, zoom, and edge mode. `editor`, `transport`, and `renderer` are fixed per mount.
+- `view.reveal(clipId)` scrolls a clip's lane into view and pans to its start if offscreen.
+- `view.scrollToTrack(trackId)` scrolls a track row into view.
+- `view.renameTrack(trackId)` opens the header's inline rename field.
+- `view.repaint(scope?)` triggers an `"all"` or `"overlay"` redraw after external callback state changes.
+
+Ctrl/Command-wheel zooms at the pointer; Shift-wheel or the scroll slider pans; the ruler or its arrow keys seek. Click selects a clip; Shift-click toggles selection (or use the native clip navigator). `editor.session.select(ids)`, `getSelection()`, and `subscribeSelection(listener)` share ephemeral selection across views; undo prunes missing IDs.
+
+Ruler and static clips cache separately from selection and the playhead. Track subrows come from complete track intervals and persist across horizontal pans. Each paint lays out visible rows once (rectangles, waveform columns, label crops in stacking order) for the backend to draw. Labels rasterize once into a DPR-scaled atlas. Painting and picking use CSS pixels; the backing canvas follows DPR.
+
+- `view.hitTest({ x, y })` returns the clip, trim handle or body, track, tick, and whether the lane is drawn as [coverage](#level-of-detail), read from the layout.
+- `view.getDiagnostics()` returns paint/layout counts, drawing backend, clips in the layout, coverage lanes/clips, and labels rasterized so far.
+- `view.dispose()` releases observers, animation frames, subscriptions, DOM, and GPU context. The host owns `editor` and `transport`.
+
+Checks (install Chromium with `npx playwright install chromium`):
+
+- `npm test` and `npm run verify:timeline`: geometry, session, and real-browser checks. With every media request refused, `verify:timeline` confirms clips still draw, unplayable play leaves view and project unchanged, and edits keep takes and assets intact.
+- `npm run verify:milestone`: milestone 2 acceptance across both workspaces and headless replay; pass `firefox` or `webkit` to `node examples/vanilla/verify-milestone.mjs`.
+- `npm run verify:mounts`: updates every option on one view, then mounts/disposes 20 times asserting zero leaked editor, transport, or waveform subscriptions, resize observers, animation frames, or live WebGL2 contexts.
+- Ten-second playback trace: asserts zero extra layout or static paint operations at a fixed viewport.
+
+CI runs engine-parameterized traces in Firefox on Linux (silent PulseAudio) and WebKit on macOS (Safari's media stack): engine-dependent traces (media, audio, rendering, input) on pull requests, and all on `main`. List them with `node scripts/traces.mjs --list`.
 
 ## Markers
 
-The ruler draws saved markers as flags with their labels, with a thin line across the clips. Region markers (those carrying a positive `duration`) also render as translucent spans across the ruler and clip surface. With the ruler or the clip surface focused:
+Saved markers draw as labeled flags on the ruler with thin lines across clips. Region markers (positive `duration`) also render translucent spans across the ruler and clip surface. With the ruler or clip surface focused:
 
-- `]` seeks to the next marker and `[` to the previous one;
-- `M` adds a marker at the playhead.
+- `]` / `[`: seek to next / previous marker
+- `M`: add a marker at the playhead
 
-The marker navigator lists markers in time order and seeks to the chosen one. **Rename marker** and **Remove marker** act on the navigator's marker, and the history controls undo either.
+The marker navigator lists markers in time order and seeks on selection. **Rename marker** and **Remove marker** act on the selected marker and are undoable.
 
-Drags snap to markers. Ties prefer the playhead, then a marker, then a neighboring clip edge, then the grid. Pass `snap: { markers: false }` to opt out.
+Drags snap to markers (tie order: playhead, marker, neighboring clip edge, grid). Pass `snap: { markers: false }` to disable.
 
-Both example projects start with two markers. Save project and Reopen saved keep them. The title row shows the last marker that playback crossed. Seeking past a marker, by any means, does not change it. [Marker crossings](media-transports.md#marker-crossings) `npm run verify:timeline` steps through markers from the keyboard, adds, renames, removes and undoes one, checks that a marker added during playback leaves the music reservation alone, and reopens the saved project. It then plays from 11 s, seeks the video element directly to 18.6 s and checks that only the marker at 19 s is crossed.
+Both examples start with two markers, preserved by Save project and Reopen saved. The title row shows the last marker crossed during playback; seeking never updates it. See [Marker crossings](media-transports.md#marker-crossings).
+
+`npm run verify:timeline` checks keyboard stepping, add/rename/remove/undo, unchanged music reservations during playback, and reopening the saved project. It then plays from 11 s, seeks the video element directly to 18.6 s, and checks only the 19 s marker is crossed.
 
 ## Candidates
 
-Each clip that lists [candidate takes](headless-editing.md#takes) shows a caption after its name: the active take's label, or its ID, and the count, as in `Guide · 3 takes`. A clip with none active reads `No take · 3 takes`. Pass `labels: { take, takes, none }` to use the host's words, such as `{ take: "version" }` for `Guide · 3 versions` and `No version`. `takes` defaults to `take` followed by "s" and `none` to "No " followed by `take`, so a language without that plural passes all three. A clip with a [rate](headless-editing.md#clip-speed) adds its speed as a percentage, as in `Guide · 3 takes · 125%`, or `125%` alone without candidates.
+Clips with [candidate takes](headless-editing.md#takes) show a caption after their name: active take label (or ID) plus count (`Guide · 3 takes`), or `No take · 3 takes` if none is active. Override with `labels: { take, takes, none }` (e.g. `{ take: "version" }` gives `Guide · 3 versions` and `No version`). Defaults are `take + "s"` and `"No " + take`; pass all three for other plural forms. Clips with a [rate](headless-editing.md#clip-speed) append speed percentage (`Guide · 3 takes · 125%`, or `125%` alone).
 
-Selecting a take or changing a clip's list repaints the clip as any clip edit does. Relabeling a take repaints only the tracks where it is the active take of some clip. A label or data change that no caption shows repaints nothing.
+Selecting a take or editing the list repaints the clip. Relabeling repaints only tracks where the take is active. Unshown label or data changes repaint nothing.
 
-The example's **Takes** panel lists the selected clip's candidates in order. Each row can **Audition** the take through the [transport](media-transports.md#audition), in the mix or **Isolated**, and the same button stops it. **Apply** selects it, the arrows reorder the list and **Remove** takes it off the list. The active take cannot be removed. Each of these is one undoable edit, and Save project and Reopen saved keep the list. The first line has three candidates: the recording, the same recording a quarter second later and a synthesized guide. The audio workspace calls them versions. The panel keeps a constant height, so selecting a clip never moves the timeline under the pointer.
+The fixed-height **Takes** panel (preventing timeline shifts on selection) lists candidates in order:
 
-`npm run verify:takes` checks the caption and repaint rules, an isolated and a cancelled audition with the video returning to its position, apply, reorder, remove, undo and reopen in the video workspace, and a mix audition and the renamed words in the audio workspace. Pass `firefox` or `webkit` to `node examples/vanilla/verify-takes.mjs` for the other engines.
+- **Audition**: plays through the [transport](media-transports.md#audition) in the mix or **Isolated**; clicking again stops it.
+- **Apply**, reorder arrows, and **Remove** (active take cannot be removed): each is one undoable edit persisted by Save project and Reopen saved.
+
+The first line has three candidates: the recording, the same recording 0.25 s later, and a synthesized guide. The audio workspace calls them versions.
+
+`npm run verify:takes` checks caption/repaint rules, isolated and cancelled auditions (video restores position), apply, reorder, remove, undo, and reopen in the video workspace, plus mix audition and renamed words in the audio workspace. Pass `firefox` or `webkit` to `node examples/vanilla/verify-takes.mjs`.
 
 ## Waveforms
 
-Pass `waveforms` to `mountTimeline`, or to a [framework wrapper](frameworks.md), to draw a waveform in each clip whose active take or direct `clip.source` has peaks. The view asks the provider for the visible part of the source, one bucket per CSS pixel column, whenever it paints that clip.
+Pass `waveforms` to `mountTimeline` or a [framework wrapper](frameworks.md) to draw waveforms for clips whose active take or direct `clip.source` has peaks. Each paint requests the visible source range at one bucket per CSS pixel column.
 
-A provider is a plain object with no lifecycle, so it lives in a module of its own. This one reads the audio that `decode` in [`host.js`](../apps/docs/src/content/docs/getting-started.mdx#minimal-integration) fetched, on the main thread, which suits short clips. For long sources, [waveform tiles](waveforms.md) build the peaks in a worker.
+A provider is a plain object with no lifecycle, so define it in its own module. This one reads audio fetched by `decode` in [`host.js`](../apps/docs/src/content/docs/getting-started.mdx#minimal-integration) on the main thread (suitable for short clips). For long sources, use [waveform tiles](waveforms.md).
 
 ```js title="peaks.js"
 import { TICKS_PER_SECOND } from "@lumen-timeline/core";
@@ -86,7 +119,7 @@ export const waveforms = {
 };
 ```
 
-Each tab is a whole file that mounts the view with the provider:
+Each tab mounts the view with the provider:
 
 <!-- framework-tabs -->
 
@@ -161,26 +194,26 @@ import { waveforms } from "./peaks.js";
 
 <!-- /framework-tabs -->
 
-Keep the provider outside a component's render, as `peaks.js` does. A wrapper passes its options to the mounted view on every render, and the view compares providers by identity: a new one is subscribed to again and repaints every clip.
+Keep the provider outside component render functions: wrappers pass options every render and compare providers by identity, so a new instance resubscribes and repaints every clip.
 
-- **Peaks.** `peaks` returns `buckets` minimum and maximum pairs between -1 and 1, or `null` to draw nothing for that source yet. A column whose pair is not finite is not drawn. A move keeps the requested range, and a trim or a take's new `sourceAtContentZero` changes it.
-- **Level and scale.** The view multiplies each peak by the clip's [gain](headless-editing.md#clip-gain), so a clip turned down draws smaller, and clips peaks past ±1 at full height. An optional `scale(peak)` on the provider then maps the gained peak to the height drawn. `decibelScale(floor)` draws peaks by their level in decibels, from `floor` (−42 by default) to 0 dB, so speech and other quiet material keep their shape; pass `{ peaks, subscribe, scale: decibelScale() }`. The scale changes the picture only, never the sound.
-- **Late peaks.** When peaks arrive or change, call the `subscribe` listener with the asset ID. The view repaints only the visible tracks whose drawn clips play that asset. The first notification repaints at once; any more before the next frame repaint together in it. A take that starts playing other media repaints the tracks of the clips that list it. Disposing the view unsubscribes.
-- **Scope.** Each paint asks for what is visible. [Waveform tiles](waveforms.md) from the media package answer from tiles built in a worker, and a host can pass any provider of its own.
+- **Peaks.** `peaks` returns `buckets` min/max pairs in `[-1, 1]`, or `null` to draw nothing yet. Non-finite pairs are skipped. Moves keep the requested range; trims and `sourceAtContentZero` changes alter it.
+- **Level and scale.** Peaks multiply by clip [gain](headless-editing.md#clip-gain) and clamp at ±1 (full height). An optional `scale(peak)` maps gained peaks to drawn height. `decibelScale(floor)` maps dB from `floor` (default `−42`) to `0 dB` so speech and quiet material retain shape; pass `{ peaks, subscribe, scale: decibelScale() }`. Visual only—sound is unaffected.
+- **Late peaks.** Call the `subscribe` listener with `assetId` when peaks arrive or change to repaint only visible tracks playing that asset. The first notification repaints immediately; further ones in the same frame coalesce. Retargeting a take repaints tracks listing it. Disposing unsubscribes.
+- **Scope.** Paints request only visible ranges. Use [waveform tiles](waveforms.md) for worker-built peaks, or supply any custom provider.
 
-The video workspace's **Original dialogue** track holds a reference stem under the whole picture: a locked clip that plays the original-language dialogue quietly at a track gain of 0.35. Its waveform shows where each original line falls, for timing the dub against it. The example draws it with `createWaveformTiles` over the decoded stem, so its peaks are built in the media package's worker.
+The video workspace's **Original dialogue** track holds a locked full-length reference stem playing original-language dialogue at track gain `0.35`, drawn via `createWaveformTiles` in the media worker to aid dub timing.
 
-`npm run verify:waveforms` waits for the stem's tiles, then checks that its drawn peaks fall in its phrases and not between them at two zoom levels, and that the stem is locked. In a mount of its own, it checks that pending peaks draw nothing, that a notification repaints once and only the track that plays the asset, the source range after a move, a left trim and a take offset change, and the unsubscription on dispose. Pass `firefox` or `webkit` to `node examples/vanilla/verify-waveforms.mjs` for the other engines.
+`npm run verify:waveforms` waits for tiles, confirms peaks fall inside phrases (not gaps) at two zoom levels, and verifies the stem is locked. On a separate mount, it checks blank pending peaks, single-track repaints, source ranges after move, left trim, and take offset changes, and unsubscribe on dispose. Pass `firefox` or `webkit` to `node examples/vanilla/verify-waveforms.mjs`.
 
 ## A live transport
 
-A transport on a live broadcast, such as `createLiveTransport` from `@lumen-timeline/live`, adds `live: { edgeTick, atEdge }` to its snapshot. The view reads it with no other option. [A timeline on a live broadcast](live-timeline.md) builds the whole workspace.
+Live transports such as `createLiveTransport` (`@lumen-timeline/live`) add `live: { edgeTick, atEdge }` to snapshots; no extra view option is needed. See [A timeline on a live broadcast](live-timeline.md).
 
-- **The ruler grows.** The view spans the edge, the newest tick, and room past it of nine tenths of the visible width, so the edge can stand a tenth in from the left. The time readout's total is the edge.
-- **Following.** While the transport is at the edge, the view keeps the playhead in sight: once it passes nine tenths of the width, the view pages forward and leaves it a tenth in. A pan of the user's, a `setViewport` with a `startTick` or `reveal` stops following, and the view stays where it was put while the edge moves on. `view.followEdge()` follows again at once, as does the transport returning to the edge. `events.onFollowChange(following)` reports each change, and `getDiagnostics().following` the current state.
-- **Clips that grow.** `streams: { end(assetId, streamId), subscribe(listener) }` reports where each growing stream ends, in source ticks. A clip whose end follows its stream (`open`, [schema 3](headless-editing.md#clips-that-follow-a-stream)) is laid out, hit-tested and drawn with its waveform as far as its stream reaches, and its track is laid out again when the stream grows, with no project revision. Such a clip has no right trim handle. `recordingStreams` from the live package gives this object for a recording.
+- **Growing ruler.** Spans `edgeTick` (newest tick) plus 90% of visible width, so the edge can sit 10% from the left. The readout total is `edgeTick`.
+- **Following.** While `atEdge`, passing 90% width pages forward so the playhead returns to 10% from the left. User pan, `setViewport` with `startTick`, or `reveal` stops following. `view.followEdge()` or returning to the edge resumes it immediately. Track state via `events.onFollowChange(following)` and `getDiagnostics().following`.
+- **Growing clips.** `streams: { end(assetId, streamId), subscribe(listener) }` reports each growing stream's end in source ticks. `open` clips ([schema 3](headless-editing.md#clips-that-follow-a-stream)) lay out, hit-test, and draw waveforms to that end, relayout on growth with no project revision, and have no right trim handle. `@lumen-timeline/live` provides `recordingStreams` for recordings.
 
-`npm run verify:live-growth` checks it against a synthetic recording of two hours that grows by a second each second: the open clip reaches the recording's end as it grows, with no revision and no right handle; the ruler extends; the view pages forward, stops following on a pan and follows again on `followEdge()`; a view of the whole recording draws from the recorded peaks and reads no samples; and frame work while it grows and follows stays within the rendering target, which CI's shared runners report rather than check.
+`npm run verify:live-growth` checks a synthetic 2 h recording growing 1 s/s: open clip growth (no revision or right handle), ruler extension, paging, pan-unfollow, `followEdge()`, whole-recording peaks with zero sample reads, and frame work within target (reported, not checked, on CI shared runners).
 
 ## Rendering
 
@@ -193,21 +226,29 @@ Pass `renderer` to `mountTimeline` to choose how clips are drawn. Every backend 
 | `webgpu`         | WebGPU once its device is ready. WebGL2 or Canvas 2D until then, and while a lost device is replaced.                  |
 | `canvas2d`       | Canvas 2D only. The view creates no GPU context.                                                                       |
 
-- **GPU frames.** A GPU backend draws every visible quad in one instanced draw. It draws a task's first paint at once, so the clips reach the screen in the same frame as the ruler, the overlay and the playhead that the paint drew, also when a host moves the viewport from an animation frame callback. Further paints of that task draw once more when it ends, the latest layout only. The geometry is uploaded only when the layout changed, and the label atlas only in the rows that changed. With a fixed viewport and project, playback moves the DOM playhead and uploads nothing. Canvas 2D draws at once and repaints only the rows that changed.
-- **Device loss.** When a WebGL2 context or a WebGPU device is lost, the view puts a fresh canvas in place and draws on the next backend from its CPU layout at once. When the context is restored, or a new WebGPU device is granted, it switches back. Viewport, selection, a drag in progress and every edit stay as they were, since none of them live on the GPU. A lost WebGPU device is replaced up to three times.
-- **Diagnostics.** `getDiagnostics()` reports the `renderer` asked for, the `backend` drawing now, and a `fallback` reason when the two differ, such as `WebGL2 would run on a software rasterizer` or `The WebGPU device was lost`. It also counts `staticUploads`, the geometry uploads since mount, and `deviceLosses`.
+- **GPU frames.** Visible quads draw in one instanced call. A task's first paint draws immediately—matching ruler, overlay, and playhead in the same frame, including inside animation frame callbacks. Subsequent paints in that task coalesce into one trailing draw of the latest layout. Geometry uploads only when layout changes; only changed label atlas rows upload. At a fixed viewport and project, playback moves the DOM playhead and uploads nothing. Canvas 2D draws immediately, repainting only changed rows.
+- **Device loss.** On WebGL2 context loss or WebGPU device loss, the view swaps in a fresh canvas and draws on the next backend from its CPU layout immediately, switching back on restore or replacement. Viewport, selection, active drags, and edits persist. WebGPU replaces a lost device up to three times.
+- **Diagnostics.** `getDiagnostics()` reports requested `renderer`, active `backend`, `fallback` reason when they differ (e.g. `WebGL2 would run on a software rasterizer` or `The WebGPU device was lost`), `staticUploads` (geometry uploads since mount), and `deviceLosses`.
 
-The example takes `?renderer=webgpu`, `webgl2` or `canvas2d` in its address.
+The example accepts `?renderer=webgpu`, `webgl2`, or `canvas2d`.
 
-`npm run verify:renderers` mounts the same fixture on Canvas 2D, WebGL2 and WebGPU at DPR 2: six tracks, 36 clips, captions and waveforms. Hit tests over a grid of 1,357 points agree on all three. Fill and background colors match, and less than 2% of the clip canvas differs from Canvas 2D, at about 0.2% in practice, at clip and waveform edges. The same holds after a pan that brings new labels, which the GPU backends upload into the atlas rows that changed. A paint made in an animation frame callback reaches each GPU canvas inside that callback, and eight more in the same task draw once, when it ends. Steady playback uploads no geometry and repaints nothing. One pointer and keyboard edit trace (select, move, trim, split at the playhead, undo, redo) ends on the same project and selection everywhere. On each GPU backend the trace loses the device during playback, checks that Canvas 2D or WebGL2 draws the same fills while playback continues at the same viewport and selection, and waits for the backend to return. It then loses the device again in the middle of a drag, which commits the same move as on Canvas 2D. Pixels are read back through each backend's own pipeline with an internal `readPixels`, not from screenshots. The trace runs Chromium in its new headless mode, as headless Chromium's older shell loses a WebGPU device on its software adapter. CI runs it with `LUMEN_SOFTWARE_GPU=1`, which forces SwiftShader for both GPU backends. Pass `firefox` or `webkit` to `node examples/vanilla/verify-renderers.mjs` for the other engines. Where the engine lacks a backend, as WebGPU in Playwright's Firefox or WebGL2 in Firefox on a Linux machine without a GPU, the trace checks instead that a view asking for it draws on the next backend and reports why in `fallback`.
+`npm run verify:renderers` tests Canvas 2D, WebGL2, and WebGPU at DPR 2 (6 tracks, 36 clips, captions, waveforms):
+
+- Hit tests agree over a 1,357-point grid. Fills and backgrounds match; < 2% of the clip canvas differs from Canvas 2D (~0.2% typical, at clip/waveform edges), including after panning in new atlas rows.
+- An animation-frame paint reaches GPU canvases inside that callback; eight more in the same task draw once at task end. Steady playback uploads/repaints nothing.
+- Pointer/keyboard edits (select, move, trim, split at playhead, undo, redo) produce identical project state and selection.
+- Mid-playback device loss falls back with matching fills, viewport, and selection, then restores; mid-drag device loss commits the same move as Canvas 2D.
+- Internal `readPixels` reads each backend's pipeline directly (not screenshots) in Chromium's new headless mode (the older shell loses WebGPU on software adapters). CI sets `LUMEN_SOFTWARE_GPU=1` (SwiftShader).
+
+Pass `firefox` or `webkit` to `node examples/vanilla/verify-renderers.mjs`. Where an engine lacks a backend (WebGPU in Playwright's Firefox, or WebGL2 in Firefox on Linux without a GPU), it checks fallback drawing and `fallback` reporting instead.
 
 ### Benchmark
 
-`npm run bench:render` runs the roadmap's [rendering fixture](../ROADMAP.md#engine-acceptance-targets) in Google Chrome on each backend. The fixture in `examples/bench` is two hours long, with 40 tracks, 20,000 clips and 12 rows visible at 1,440 × 900 CSS pixels and DPR 2. A 1080p video plays while it runs, and eight of its tracks play audio through the audio transport. Its waveforms come from 408 tile sources.
+`npm run bench:render` runs the [rendering fixture](../ROADMAP.md#engine-acceptance-targets) in Google Chrome across backends: 2 h timeline, 40 tracks, 20,000 clips, 12 visible rows at 1,440 × 900 CSS px (DPR 2), 1080p video, 8 audio tracks on the audio transport, and 408 waveform tile sources (`examples/bench`).
 
-The trace lasts 60 seconds: 20 s of panning, 20 s of zooming between 0.6 and 630 px/s, and 20 s of pointer drags at one move a frame. For each frame it records main-thread work from the frame's start until its rendering ends, and it counts missed refreshes. Before the trace, ten seeks to regions never drawn, then the same ten again, time how long the tiles they need take to build and to draw. The run also records memory and the peak worker's round trips, and `--write` saves everything to [`docs/measurements/render.json`](measurements/render.json).
+Each 60 s trace runs 20 s panning, 20 s zooming (0.6–630 px/s), and 20 s pointer drags (1 move/frame), recording main-thread frame work (frame start to render end) and missed refreshes. Earlier, 10 cold seeks (then the same 10 warm) time tile build and draw. Memory and peak-worker round trips are recorded; `--write` saves results to [`docs/measurements/render.json`](measurements/render.json).
 
-Recorded on the [reference hardware](../ROADMAP.md#engine-acceptance-targets), an Apple M2 Pro with Chrome 158 (ANGLE Metal), headless, in five runs with the backends interleaved, at a load average of about 2.5 to 3.5 from other work on the machine. `--runs 5` records every run, and the detailed columns are each backend's median run by p95:
+Measured on [reference hardware](../ROADMAP.md#engine-acceptance-targets) (Apple M2 Pro, Chrome 158, ANGLE Metal, headless, 5 interleaved runs, load average ~2.5–3.5 from background work). `--runs 5` records all runs; detailed columns show each backend's median run by p95:
 
 | Backend   | Frame work p50 / p95 / p99 | Missed refreshes | p95 over 5 runs: median ± spread (max) | Missed over 5 runs: median ± spread (max) | Cold seek: built / drawn | Warm seek: built / drawn | JS heap | Tiles    | GPU      |
 | --------- | -------------------------- | ---------------- | -------------------------------------- | ----------------------------------------- | ------------------------ | ------------------------ | ------- | -------- | -------- |
@@ -215,147 +256,146 @@ Recorded on the [reference hardware](../ROADMAP.md#engine-acceptance-targets), a
 | WebGPU    | 2.6 / 4.0 / 5.8 ms         | 0.56%            | 4.0 ± 0.1 ms (4.1)                     | 0.56 ± 0.08% (0.58%)                      | 9 / 17 ms                | 2 / 17 ms                | 126 MiB | 66.8 MiB | 16.3 MiB |
 | Canvas 2D | 3.0 / 4.8 / 6.2 ms         | 0.53%            | 4.8 ± 0.2 ms (4.9)                     | 0.56 ± 0.06% (0.58%)                      | 9 / 17 ms                | 3 / 17 ms                | 136 MiB | 66.8 MiB | 0        |
 
-An earlier single run on an Apple M1 with Chrome 157 measured p95 5.2, 5.7 and 6.4 ms and 0.69–0.92% missed refreshes.
+An earlier single run on an Apple M1 (Chrome 157) measured p95 5.2, 5.7, and 6.4 ms and 0.69–0.92% missed refreshes.
 
-- **Targets.** On every backend and in every run, p95 frame work is within the target's 8 ms and missed refreshes within its 1%. The worst run reached 4.9 ms and 0.86%.
-- **Missed refreshes.** Nearly all fell in the drag phase, where each pointer move is a round trip from the test runner. With playback alone, the idle baseline missed none in 14 of the 15 traces and 0.17% in the other. On the M1, under heavier load from other processes, earlier runs missed up to 2.4%.
-- **Seeks.** A cold seek built 88 tiles. The view draws in the next frame after its tiles are ready, so drawn time is about one refresh in both cases.
-- **GPU memory.** Most of it is the 16 MiB label atlas.
+- **Targets.** Every backend and run stayed within 8 ms p95 and 1% missed refreshes (worst: 4.9 ms, 0.86%).
+- **Missed refreshes.** Nearly all occurred in the drag phase (each pointer move is a test-runner round trip). Idle playback missed 0% in 14 of 15 traces and 0.17% in the other. Earlier heavier-load M1 runs missed up to 2.4%.
+- **Seeks.** Cold seeks built 88 tiles; drawing happens the next frame after tiles finish (~1 refresh).
+- **GPU memory.** Mostly the 16 MiB label atlas.
 
-The benchmark shaped two changes. Labels are left out of clips with less than 24 px of room, which kept the atlas from filling on every frame when zoomed out. Zoomed-out columns read each source's summary instead of whole tiles, which kept zooming from evicting and rebuilding thousands of tiles. Together they took zoom-phase p95 frame work from about 22 ms to 4–6 ms.
+Two changes cut zoom-phase p95 from ~22 ms to 4–6 ms: skipping labels on clips under 24 px (preventing atlas refills) and reading source summaries instead of whole tiles when zoomed out (preventing eviction/rebuild churn).
 
 ## Scale
 
-Work in the view follows what is visible, not the size of the project. A paint lays out only the clips of visible rows in the visible range, which the core's per-track interval index returns. A pan or zoom redraws the ruler and the layout, leaves the track headers alone, and measures no layout: the view reads its sizes and scroll position when the mount changes, not in a paint. A vertical scroll moves the header list, changes a header only where a row comes into view or leaves it, and leaves the ruler alone. The clip navigator updates only the options of the clips an edit patched, and a new clip takes its place in project order. Labels stay in the atlas while they fit; when it fills, the view clears it and lays out again, so it only ever holds one paint's labels.
+View work scales with visible content, not project size:
 
-`npm run verify:scale` mounts the roadmap's benchmark shape: two hours, 40 tracks and 20,000 clips at 1440 × 900 CSS pixels and DPR 2, with 12 rows visible. At three zoom levels, down to the whole project, the layout holds exactly the clips a direct count finds. Sixty pans leave the headers and the navigator unchanged, and sixty more in one task make Chromium lay the page out no more than the frames around them do. Three vertical scrolls change two headers, keep them in row order and never draw the ruler. A split and its undo add and remove one navigator option, which stays in project order. One waveform notification repaints at once and a burst of ten repaints twice, and a paint of every row leaves no waveform repaint behind it. Panning across the project rasterizes thousands of distinct labels, more than the atlas holds, and labels still draw. Hit tests find a clip's body and handle, empty track space and the outside. Pass `firefox` or `webkit` to `node examples/vanilla/verify-scale.mjs` for the other engines, and a renderer after the engine, as in `chromium webgl2`, to run the same checks on that backend. CI runs it on the default backend and on WebGL2.
+- Paints lay out only visible rows in the visible range via the core's per-track interval index.
+- Pan and zoom redraw ruler and layout without touching headers or measuring DOM layout (sizes and scroll position are read on mount changes, not during paint).
+- Vertical scroll shifts the header list, updates only entering/exiting rows, and skips the ruler.
+- The clip navigator patches only edited clips' options, inserting new clips in project order.
+- Labels stay in the atlas while they fit; when full, the atlas clears and re-lays out to hold one paint's labels.
+
+`npm run verify:scale` mounts the benchmark shape (2 h, 40 tracks, 20,000 clips, 1440 × 900 CSS px, DPR 2, 12 visible rows):
+
+- At three zoom levels (down to full project), layout matches a direct clip count.
+- 60 pans skip headers and navigator; 60 more in one task add no extra Chromium layout passes.
+- 3 vertical scrolls change 2 headers in row order without drawing the ruler.
+- Split and undo add/remove one navigator option in project order.
+- One waveform notification repaints immediately; a burst of 10 repaints twice; a full-row paint clears pending waveform repaints.
+- Panning across thousands of distinct labels (beyond atlas capacity) keeps labels drawing.
+- Hit tests distinguish clip body, handle, empty track, and outside.
+
+Pass `firefox` or `webkit` to `node examples/vanilla/verify-scale.mjs`, optionally followed by a renderer (e.g. `chromium webgl2`). CI runs the default backend and WebGL2.
 
 ### Level of detail
 
-Far zoomed out, a lane can hold more clips than the view has pixel columns. Such a lane draws the share of each column its clips cover instead of drawing them one by one: the full color of a clip's edge, which is all a clip that narrow shows, where clips touch, half of it where they cover half, the lane's own color in a gap. Shades round to quarters, and a column with any clip in it shows at least the lightest one. Coverage takes the track's colors, as one column stands for many clips; `clipStyle` and a clip's own `color` apply to clips drawn on their own.
+When a lane holds more clips than pixel columns, it draws per-column coverage instead of individual clips: full clip edge color where clips touch, half where half covered, lane color in gaps. Shades round to quarters; occupied columns show at least the lightest shade. Coverage uses track colors (`clipStyle` and clip `color` apply only to individual clips).
 
-- **When.** A lane aggregates when its visible clips would be on average narrower than `layout.aggregateBelow` CSS pixels. The default, `1`, means more visible clips than columns, so the 20,000-clip benchmark at its whole-project zoom still draws every clip. `0` never aggregates. Each lane decides alone, so a music bed's lane can draw clips while the dialogue lane beside it draws coverage.
-- **Clips that stay clips.** In an aggregated lane, clips at least 12 px wide, the selected clips and the clip showing its take lanes are drawn over the coverage as usual, with labels, waveforms, selection handles and hit regions. Selecting a clip too narrow to see, from the clip navigator or a host, draws it on its own until it is released.
-- **Hits.** Coverage has no hit regions, so a hit test on it names no clip; `TimelineHit.aggregated` is `true` there, and a host can zoom in at that point.
-- **Work.** The first paint that aggregates a track summarizes its lanes once, from the same start order the lane assignments came from, and drops the summary with them when an edit touches the track. From the summary, a lane's coverage costs a search per column, and finding its wide clips costs the clips found, so a paint's work follows the view's columns and not the clips under them. `getDiagnostics()` reports `aggregatedLanes` and `aggregatedClips`, and `visibleClips` counts only the clips laid out one by one.
+- **When.** Lanes aggregate when average visible clip width is below `layout.aggregateBelow` CSS px (default `1`, so the 20,000-clip benchmark still draws every clip; `0` disables). Each lane decides independently.
+- **Individual clips.** Clips ≥ 12 px wide, selected clips, and the clip showing take lanes draw normally over coverage (labels, waveforms, handles, hit regions). Selecting a narrow clip via navigator or host draws it individually until deselected.
+- **Hits.** Coverage has no hit regions: `hitTest` returns no clip and sets `TimelineHit.aggregated` to `true`, letting hosts zoom in.
+- **Work.** The first aggregating paint summarizes each track's lanes once (from lane start order); track edits drop the summary. Coverage costs one search per column and wide clips scale with matches found. `getDiagnostics()` reports `aggregatedLanes`, `aggregatedClips`, and `visibleClips` (individual clips only).
 
-`npm run verify:lod` mounts 230,160 clips on 40 tracks, two hours at 1440 × 900 CSS pixels and DPR 2, with the whole project in view, on Canvas 2D, WebGL2 and WebGPU. Each short-clip lane draws coverage, and coverage and clips drawn on their own add up to exactly the visible clips. A paint's p95 main-thread work stays within the 8 ms rendering target, as short as for a quarter of the clips, against 8 to 22 ms in Chromium with `aggregateBelow: 0`. Hit tests name the wide clips and beds and no clip on coverage, and a fully and a half covered column show the clips' edge color and that color at half strength over the lane. Selecting a narrow clip lays it out on its own, also after a move while zoomed out, and releasing it folds it back. A split adds one clip to the coverage and its undo removes it. Zoomed in, and with `aggregateBelow: 0`, the layout holds exactly the visible clips again. The three backends agree on counts, a grid of hit tests and pixels. Pass `firefox` or `webkit` to `node examples/vanilla/verify-lod.mjs` for the other engines. CI runs it with SwiftShader, where the 8 ms target is reported rather than checked.
+`npm run verify:lod` tests 230,160 clips on 40 tracks (2 h, 1440 × 900 CSS px, DPR 2, whole project in view) on Canvas 2D, WebGL2, and WebGPU: coverage plus individual clips equal visible clips; p95 main-thread work stays within 8 ms (vs. 8–22 ms in Chromium with `aggregateBelow: 0`, as short as a quarter of the clips); hit tests, full/half coverage colors, selecting/moving/deselecting narrow clips, split/undo, zoomed-in and `aggregateBelow: 0` counts, and cross-backend pixels/hits all match. Pass `firefox` or `webkit` to `node examples/vanilla/verify-lod.mjs`. CI runs with SwiftShader (8 ms target reported, not checked).
 
 ## Script
 
-The video workspace has one track per speaker, Narrator and Keeper, beside the music and the reference stem. The **Lines** list below the timeline, in `examples/vanilla/lines.mjs`, shows every clip that carries a line, in timeline order. Each row gives the speaker, which is the clip's track, the range, the active take, the source text and the translation. A split line shows each part, as in `part 1 of 2`.
+The video workspace gives each speaker a track (`Narrator`, `Keeper`) alongside music and the reference stem. The fixed-height **Lines** list (`examples/vanilla/lines.mjs`) shows clips carrying a line in timeline order: speaker (track), range, active take, source text, and translation. Split lines show parts (e.g. `part 1 of 2`).
 
-- **Select and reveal.** Clicking a row selects its clip, and `view.reveal(clipId)` brings it into view in the timeline. The inspector, take panel and line panel follow the selection. A clip selected in the timeline marks its row and scrolls it into view inside the list. The list has a constant height and never scrolls the page, so a selection made with the pointer moves nothing under it.
-- **Line play.** **Play line** seeks to the clip and calls [`play({ until })`](media-transports.md#play-to-a-stop) with the clip's end, so playback stops on the line's last tick. Ordinary playback still begins at the playhead. While playback is inside a line, its row reads **Playing**, whatever has focus.
+- **Select and reveal.** Clicking a row selects its clip and calls `view.reveal(clipId)`, updating inspector, take, and line panels. Selecting in the timeline marks and scrolls the row inside the list without scrolling the page.
+- **Line play.** **Play line** seeks to the clip and calls [`play({ until })`](media-transports.md#play-to-a-stop) with its end. Normal playback starts at the playhead. Rows read **Playing** while playback is inside them regardless of focus.
 
-`npm run verify:lines` checks the rows, select and reveal, a selection from the timeline that leaves the page in place, line play stopping at the line's end, the parts of a split line, a text edit and undo in the video workspace, and line play in the audio workspace. Pass `firefox` or `webkit` to `node examples/vanilla/verify-lines.mjs` for the other engines.
+`npm run verify:lines` checks rows, select/reveal, unchanged page scroll, line-end stop, split parts, text edit/undo (video workspace), and line play (audio workspace). Pass `firefox` or `webkit` to `node examples/vanilla/verify-lines.mjs`.
 
 ## Lines and generation
 
-The example's `studio.generation` plugin, in `examples/vanilla/generation.mjs`, shows how a host adds a take generator without anything in the core knowing of it.
+`examples/vanilla/generation.mjs` (`studio.generation`) demonstrates a host take generator unknown to core:
 
-- **Lines.** A clip names its line in a custom `lineId` field, which a split copies to both halves. The line's source text, translation and text revision live in entity data under `studio.line`. **Save text** writes the translation and advances the revision in one edit.
-- **Requests.** **Generate take** snapshots the clip's line, text revision and content range. The simulated host generator derives audio from that request alone, after a configurable latency.
-- **Results.** The plugin commits each result as one transaction: `expectData` on the text revision, `expectClip` on the clip's `lineId`, then `addTake` with the request in the take's `studio.generation` extension. A result whose line changed meanwhile is rejected whole with `expectation-failed`, so a late result never overwrites newer work. Applying a generated take stays a separate edit.
-- **Job log.** Every job stays in the panel's **Generation jobs** log, applied or rejected, with its asset.
-- **Reopen.** A saved project carries each generated take's request, so a reopened project rebuilds the take's audio from it before playback.
+- **Lines.** Clips reference lines via custom `lineId` (copied to both halves on split). Source text, translation, and text revision live in `studio.line` entity data. **Save text** writes translation and advances the revision in one edit.
+- **Requests.** **Generate take** snapshots line, text revision, and content range; the simulated generator derives audio solely from that request after configurable latency.
+- **Results.** One transaction checks `expectData` (text revision) and `expectClip` (`lineId`), then runs `addTake` storing the request in `studio.generation`. Stale results fail atomically with `expectation-failed`. Applying a take is a separate edit.
+- **Job log.** **Generation jobs** keeps every applied or rejected job and its asset.
+- **Reopen.** Saved projects retain each take's request and rebuild its audio before playback.
 
-`npm run verify:studio` walks milestone 3's exit criteria in the video workspace, and CI runs it. It edits the line, generates and auditions a take and applies it, splits at 14 s and regenerates only the right half. It then undoes the apply and reopens. Afterwards it checks that the left half's candidates, plan and generated samples are unchanged. Last, it edits the text while a slow job runs and checks the rejection, the unchanged line and the job log. Pass `firefox` or `webkit` to `node examples/vanilla/verify-studio.mjs` for the other engines.
+`npm run verify:studio` runs milestone 3's exit criteria in CI (video workspace): edits text, generates/auditions/applies a take, splits at 14 s, regenerates only the right half, undoes apply, reopens, checks left-half candidates/plan/samples are unchanged, then edits text mid-slow-job to verify rejection, unchanged line, and job log entry. Pass `firefox` or `webkit` to `node examples/vanilla/verify-studio.mjs`.
 
 ## Edit clips
 
-Drag a clip body to move the selection. Drag a visible endpoint to trim it. Shift-click adds or removes a clip from the selection. A clipped edge of the viewport still picks the body when the true trim handle is offscreen. The music and reference stem tracks in the example are locked. The speaker tracks reject overlapping placements.
+Drag a clip body to move the selection, or a visible endpoint to trim. Shift-click toggles selection. Clipped viewport edges still pick the body when the trim handle is offscreen. In the example, music and reference stem tracks are locked; speaker tracks reject overlaps.
 
-The dashed overlay previews a candidate move or trim. Release commits one transaction. Escape, pointer cancellation, lost capture and view disposal discard the gesture. A change to a selected placement cancels the drag. Independent metadata writes can advance the revision while the gesture continues. On release the view validates the absolute intent against the latest sequence and track constraints.
+A dashed overlay previews moves/trims; release commits one transaction. Escape, pointer cancel, lost capture, disposal, or changing a selected placement cancels the drag (independent metadata writes do not). Release validates absolute intent against the latest sequence and track constraints.
 
-An edge drag trims by default. In stretch mode it changes the clip's [speed](headless-editing.md#clip-speed) instead: the dragged edge moves, the other stays, and the clip keeps its content, as one `retimeClip` by duration anchored at the other edge. The **Stretch** switch in the toolbar (`chrome.stretchToggle`) and R on the focused clip surface flip the mode, and `events.onEdgeModeChange` reports the user's choice. `edgeMode: "stretch"` mounts the view in it, the way a dubbing tool that fits lines to picture would. A stretch drag shows a column cursor and stops where the rate would leave 0.25 to 4, or the start would pass zero. A clip with a rate shows it after its name, as `125%`.
+**Stretch mode** changes [speed](headless-editing.md#clip-speed) instead of trimming: one `retimeClip` by duration keeps the opposite edge anchored and content intact. Toggle via the toolbar's **Stretch** switch (`chrome.stretchToggle`) or `R` on the focused clip surface; `events.onEdgeModeChange` reports changes, and `edgeMode: "stretch"` sets the initial mode. Stretch drags show a column cursor and stop where rate leaves `0.25–4` or start passes `0`. Retimed clips append their rate (e.g. `125%`).
 
-Configure snapping with `snap: { gridTicks, tolerancePx, neighbors, playhead, markers }` in the mount options. The nearest target within the CSS-pixel tolerance wins. Ties prefer the playhead, then a marker, then a neighboring boundary, then the grid. Hold Alt to bypass snapping. Set the grid interval or the tolerance to zero to disable the grid or all snapping, respectively.
+Snapping options: `snap: { gridTicks, tolerancePx, neighbors, playhead, markers }`. Nearest target within `tolerancePx` wins (tie order: playhead, marker, neighboring boundary, grid). Hold `Alt` to bypass; set `gridTicks` or `tolerancePx` to `0` to disable grid or all snapping.
 
-The clip navigator and numeric edit controls support keyboard operation. Choose Move, Trim start or Trim end; enter a signed delta in seconds and activate Apply. Speed takes a percentage instead, starting from the clip's own, and applies it as one `retimeClip` that keeps the clip's start. With the clip surface focused, Left/Right nudges by one grid interval and S splits at the playhead. Undo uses Ctrl/Command-Z and redo uses Ctrl/Command-Shift-Z or Ctrl-Y. Text entry and IME composition retain their native shortcuts. The split selects the new right-hand clip.
+Keyboard and numeric controls:
 
-Letter shortcuts follow the physical key when the keyboard types another script. A Korean 2-Set or Russian layout reports the letter it types, "ㄴ" or "ы", for the S key, and S still splits; the same holds for M, T, R, the brackets and Ctrl/Command-Z. Latin layouts such as Dvorak and AZERTY keep their own letters.
+- Numeric edit: choose **Move**, **Trim start**, or **Trim end**, enter a signed delta in seconds, and activate **Apply**. **Speed** takes a percentage (starting from the clip's own) and applies one `retimeClip` keeping clip start.
+- Clip surface focused: `Left`/`Right` nudges one grid interval; `S` splits at the playhead and selects the new right-hand clip.
+- History: `Ctrl/Command-Z` undoes; `Ctrl/Command-Shift-Z` or `Ctrl-Y` redoes. Text entry and IME composition keep native shortcuts.
+- Physical-key shortcuts: on non-Latin scripts (e.g. Korean 2-Set `ㄴ`, Russian `ы`), `S`, `M`, `T`, `R`, brackets, and `Ctrl/Command-Z` follow the physical key. Latin layouts (Dvorak, AZERTY) keep their own letters.
 
-A polite live region speaks each edit the view makes from the keyboard or its buttons: "Line split at 00:04.000", "Line, 00:05.000 to 00:07.000" after a move, trim or speed change, "3 clips moved", "Undone" and "Redone". Change the text with `labels.clipSplit` (`{name}`, `{time}`), `labels.clipEdited` (`{name}`, `{start}`, `{end}`), `labels.clipsMoved` (`{count}`), `labels.undone` and `labels.redone`. An edit the editor refuses is spoken with its reason from the status line. The time readout is a timer, which a screen reader reads when asked but does not announce while playback runs.
+A polite live region announces keyboard/button edits: `"Line split at 00:04.000"`, `"Line, 00:05.000 to 00:07.000"`, `"3 clips moved"`, `"Undone"`, and `"Redone"`. Override with `labels.clipSplit` (`{name}`, `{time}`), `labels.clipEdited` (`{name}`, `{start}`, `{end}`), `labels.clipsMoved` (`{count}`), `labels.undone`, and `labels.redone`. Rejected edits speak the status-line reason. The time readout is a timer (read on demand, silent during playback).
 
 ### Screen readers and input methods
 
-Two checks drive the view the way assistive technology and input methods do, on macOS, in Google Chrome and in WebKit (Safari's engine). Neither takes focus: Chrome opens its window in the background, WebKit runs in a window of a helper that never activates, and a watchdog fails the check if either comes to the front. Both are run by hand.
+Two manual macOS checks run Chrome and WebKit (Safari's engine) in the background—a watchdog fails either if it steals focus:
 
-- **`node examples/vanilla/verify-assistive.mjs [chrome|webkit]`** reads the window through the macOS accessibility API, the interface VoiceOver reads and acts through. It checks the role, name and value of each control as VoiceOver reads them; seeks with the slider's increment and decrement actions; presses Snap, Zoom, Split, Undo, Redo and Mute; focuses the clip surface and a track header and moves them with the keyboard; renames a track by setting its field's value; and records what each action announces. Ten seconds of playback must announce nothing.
-- **`node examples/vanilla/verify-ime.mjs [chrome|webkit]`** composes Korean through each engine's input method path: the DevTools protocol's IME commands in Chrome, and in WebKit the `NSTextInputClient` messages an input method sends. 한국 composed into the rename field and 전환 into the marker label each commit as one edit, on the Enter after composition; Enter and Escape that the input method takes while composing leave both fields alone. It also presses the letter shortcuts from Korean and Russian layouts.
+- **`node examples/vanilla/verify-assistive.mjs [chrome|webkit]`**: uses the macOS accessibility API (VoiceOver's interface). Checks control roles, names, and values; seeks via slider increment/decrement; presses Snap, Zoom, Split, Undo, Redo, and Mute; focuses and moves the clip surface and a track header via keyboard; renames a track by setting its field value; logs announcements. Ten seconds of playback must announce nothing.
+- **`node examples/vanilla/verify-ime.mjs [chrome|webkit]`**: composes Korean via Chrome DevTools Protocol IME commands and WebKit `NSTextInputClient`. `한국` (rename field) and `전환` (marker label) each commit as one edit on the post-composition Enter; Enter and Escape consumed during composition leave both fields untouched. Also tests Korean and Russian letter shortcuts.
 
-Neither drives VoiceOver's speech or an input method's own window, which need the keyboard focus.
+Neither drives VoiceOver speech or an input method's own window (those need keyboard focus).
 
-Save project stores the immutable JSON snapshot in local browser storage. Reopen saved loads it into a new editor with the same clip IDs, offsets and active takes, a fresh selection and empty undo/redo stacks. The browser regression repeats the same move and trim via pointer and numeric controls and checks the music node and its end reservation throughout playback.
+**Save project** writes the immutable JSON snapshot to local browser storage; **Reopen saved** loads it into a new editor with the same clip IDs, offsets, and active takes, a fresh selection, and empty undo/redo stacks. The browser regression repeats the move and trim via pointer and numeric controls and checks the music node and end reservation throughout playback.
 
 ## Rename and reorder tracks
 
-The built-in track headers are a list with one tab stop. Each header's text is the track's name, or its ID when it has none.
+Built-in track headers form a single-tab-stop list showing each track's name (or ID if unnamed).
 
-- **Rename.** Double-click a name, or press Enter or F2 on a focused header. The name becomes a text field with the old name selected.
-  - **Commit.** Enter, or a click elsewhere, commits one undoable `updateTrack` edit. Focus returns to the header after Enter.
-  - **Cancel.** Escape cancels.
-  - **No-op drafts.** The draft is trimmed. A blank draft, or the name already shown, makes no edit, so it adds no undo entry.
-  - **IME.** Enter during an IME composition only confirms the composed text.
-  - **Switching windows.** Leaving the window keeps the draft open.
-  - **API.** `view.renameTrack(trackId)` scrolls a track into view and opens its field. Use it to name a track just added with `commands.addTrack`.
+- **Rename.** Double-click a name, or press `Enter`/`F2` on a focused header, to edit with the existing name selected.
+  - `Enter` or blur commits one undoable `updateTrack` edit (`Enter` returns focus to the header). `Escape` cancels.
+  - Drafts are trimmed; blank or unchanged drafts create no edit or undo entry.
+  - `Enter` during IME composition only confirms composition. Switching windows keeps the draft open.
+  - `view.renameTrack(trackId)` scrolls a track into view and opens its field (useful after `commands.addTrack`).
 - **Reorder by pointer.**
-  - **Starting a drag.** Drag a header with the mouse or pen. On touch, drag its grip, which appears at the left edge on hover. A press shorter than 4 px stays a click or double-click.
-  - **During the drag.** The header dims, a lifted copy follows the pointer, and a line across headers and clips marks the gap where the track will land. Rows stay aligned with their headers until the drop, so the line is the only thing that moves. The drop line splits each row at its middle, and it hides over the track's own gaps, where a drop changes nothing.
-  - **Auto-scroll.** Holding the pointer within 32 px of the list's top or bottom scrolls it, faster nearer the edge.
-  - **Ending.** A drop commits one `reorderTracks` edit. Escape, a cancelled pointer or leaving the window discards the drag.
-- **Keyboard.** On a focused header:
-  - Up and Down arrows move focus between tracks; Home and End go to the first and last.
-  - Alt with Up, Down, Home or End moves the focused track one place, or to the top or bottom, as one undoable edit each.
-  - Focus follows the moved track and scrolls it into view. A polite live region announces "Music moved to position 2 of 4". Change its text with `labels.trackMoved`, which fills `{name}`, `{position}` and `{count}`.
-  - Ctrl/Command-Z undoes from the header.
-- **Focus and drafts across scrolls and outside edits.** The view keeps the focused header, and an open rename field, while its row scrolls out of view, so keyboard focus never falls back to the page. When another view or a sync peer reorders the tracks, focus stays with its track. Tab focus scrolls a partly hidden header into view.
-- **Turning it off.** `chrome: { trackRename: false }` and `chrome: { trackReorder: false }` turn either gesture off. The `"minimal"` and `false` presets turn both off. `readOnly` turns both off and leaves arrow-key focus. `shortcuts: false` keeps the pointer gestures and drops their keys.
-- **Custom headers.** Custom `renderTrackHeader` content opts in with two markers:
-  - `data-lt-track-grip` marks the element that starts a drag and takes Alt+Arrow keys.
-  - `data-lt-track-name` marks the element a double-click swaps for the rename field. The view restores it and renders the header again with the new name.
-  - The custom header's other controls keep their own pointer and keys.
-- **Labels.** `labels.trackName` names the rename field for assistive technology, and `labels.reorderTrack` is the grip's tooltip.
+  - Drag a header (mouse/pen) or its left-edge hover grip (touch). Presses under 4 px remain clicks/double-clicks.
+  - During drag, the header dims, a ghost follows the pointer, and a midpoint drop line spans headers and clips (hidden over no-op gaps). Rows stay fixed until drop.
+  - Holding within 32 px of the list's top/bottom auto-scrolls (faster near the edge).
+  - Drop commits one `reorderTracks` edit. `Escape`, cancelled pointer, or leaving the window discards it.
+- **Keyboard.** On a focused header: `Up`/`Down` move focus; `Home`/`End` jump to ends; `Alt` + `Up`/`Down`/`Home`/`End` moves the track (one undoable edit, focus follows and scrolls into view, polite announcement `"Music moved to position 2 of 4"`, customizable via `labels.trackMoved` with `{name}`, `{position}`, `{count}`); `Ctrl/Command-Z` undoes.
+- **Persistence.** Focused headers and open drafts survive scrolling out of view and external track reorders. Tab focus scrolls partly hidden headers into view.
+- **Disabling.** `chrome: { trackRename: false }` and `chrome: { trackReorder: false }` disable gestures individually; `"minimal"` and `false` presets disable both. `readOnly` disables both while keeping arrow-key focus. `shortcuts: false` keeps pointer gestures only.
+- **Custom headers.** Opt in via `renderTrackHeader` markers: `data-lt-track-grip` (drag handle + `Alt+Arrow` keys) and `data-lt-track-name` (double-click swap target, restored and re-rendered on commit). Other controls keep their own events.
+- **Labels.** `labels.trackName` names the rename field; `labels.reorderTrack` sets the grip tooltip.
 
-`npm run verify:tracks` drives these with a real pointer and keyboard. Pass `firefox` or `webkit` to `node examples/vanilla/verify-tracks.mjs` for the other engines. It checks:
-
-- the list semantics;
-- rename by double-click, Enter and F2, with commit, Escape, blank and unchanged drafts, an IME Enter, a blur commit and undo;
-- arrow-key focus and Alt+Arrow moves;
-- a drag with its threshold, ghost, drop line and one edit;
-- a drop in place and an escaped drag, which make no edit;
-- auto-scroll to the last place;
-- focus and a draft surviving scrolls and outside edits;
-- `view.renameTrack` on a new track;
-- read-only, the chrome switches and the minimal preset;
-- custom headers with both markers.
+`npm run verify:tracks` (pass `firefox` or `webkit` to `node examples/vanilla/verify-tracks.mjs`) checks list semantics, double-click/`Enter`/`F2` rename (commit, `Escape`, blank/unchanged, IME `Enter`, blur, undo), arrow focus and `Alt+Arrow` moves, drag threshold/ghost/drop line/single edit, no-op drop and `Escape`, auto-scroll, focus/draft persistence across scrolls and outside edits, `view.renameTrack`, `readOnly`/chrome flags/`"minimal"`, and custom header markers.
 
 ## Appearance
 
-The view comes in two color schemes. `theme: { scheme: "light" }` or `"dark"`, the default, sets the DOM chrome and the canvases together, and `view.update({ theme })` switches a mounted view. The root element carries the scheme as `data-lt-scheme`. Every other `theme` field overrides one color or font of the scheme.
+`theme: { scheme: "light" | "dark" }` (default `"dark"`) sets DOM chrome and canvases together and updates live via `view.update({ theme })`. The root element sets `data-lt-scheme`. Other `theme` fields override individual colors or fonts.
 
-- **Toolbar.** A round play button, the playhead time with the project's length, the clip and marker navigators, undo and redo (`chrome.history`), **Add marker**, the snapping switch (`chrome.snapToggle`), the edge-drag switch between trimming and stretching (`chrome.stretchToggle`) and the zoom buttons with the zoom as a percentage of the mounted `pixelsPerSecond`. With **Snap** off, drags and trims follow the pointer; `snap` still configures what they snap to when it is on.
-- **Panel.** The track headers, the ruler, the lanes and a thin scroll bar share one surface. Tracks meet at a hairline, and the lanes run to the panel's edge. The scroll bar is out of sight while the whole timeline is in view, and appears when it takes keyboard focus. `theme.grid` draws grid lines across the lanes, behind the clips, and is transparent by default.
-- **Ruler.** Each time label stands to the right of its tick. Markers sit in a lane of their own above the labels, as a flag tinted in the marker's color; a marker with a duration tints its span of that lane. `theme.rulerMarkerBackground` sets the text of a flag drawn solid instead. A press on a flag chooses that marker and seeks to it. Marker lines cross the lanes behind the clips and behind a lane's coverage. The playhead is one pixel wide, with a cap on the ruler.
-- **Clips.** A clip is a block with a hairline edge, its name and caption above a filled waveform. The caption shows where the clip has room for all of it. A clip with neither, as when `clipStyle` returns an empty `label` and a `null` caption, gives its whole height to the waveform. Palette entries give `fill`, `stripe` (the accent: the header's bar and, mixed into the fill, the clip's edge), `waveform` and `text`. The built-in clips are deep with bright waveforms on the dark scheme and pale with vivid ones on the light scheme; within a scheme their fills are equally light, names keep a contrast of 7:1 and waveforms 3:1. A `track.color` or `clip.color` is an accent: it draws the waveform, and the scheme derives the fill and the name's color from it. A `clipStyle` that returns a `fill` alone gets a name and a waveform in an ink that reads on it. A locked track's clips use `theme.locked`, a neutral grey.
-- **Selection.** A selected clip has a thin ring and, where it is wide enough, a grip inside each edge. One selected clip also shows a floating toolbar (`chrome.clipToolbar`) with **Split**, which splits at the playhead as S does, and **Takes** for a clip with at least two candidates.
-- **Take lanes** (`chrome.takeLanes`). **Takes**, T on the clip surface, or `view.showTakeLanes(clipId)` shows the clip's candidates as lanes under its track, each with its own waveform. The active one is drawn in the clip's colors and the others in grey. A click on a lane, or on its name in the header column, makes that candidate active as one undoable `selectTake` edit. With `events.onTakeAudition` set, each name has an audition button that calls it with `{ clipId, takeId }`; the view plays nothing itself. The lanes close when the selection moves to other clips, and `view.showTakeLanes(null)` closes them.
-- **Track headers** (`chrome.trackControls`). Beside its name, a header shows a mute and a solo switch, which dispatch `updateTrack`, a lock mark for a locked track, and the track's gain as a line and in decibels. M and S on a focused header switch them. A custom `renderTrackHeader` replaces all of it.
-- **Forms.** The marker form shows while the marker navigator has a marker chosen, and the edit form while clips are selected.
-- **Narrow mounts.** Under 1080 px the navigators drop their captions; under 640 px the length, the zoom percentage and the gain meters go; under 460 px the mute and solo switches go too. The root carries the step as `data-lt-size`.
+- **Toolbar.** Round play button, playhead time/project length, clip and marker navigators, undo/redo (`chrome.history`), **Add marker**, **Snap** (`chrome.snapToggle`), **Stretch** (`chrome.stretchToggle`), and zoom buttons with percentage relative to mounted `pixelsPerSecond`. With Snap off, drags follow the pointer; `snap` still configures targets when on.
+- **Panel.** Headers, ruler, lanes, and thin scroll bar share one surface; hairlines separate tracks, and lanes run edge to edge. The scroll bar hides when the full timeline fits and appears on keyboard focus. `theme.grid` draws behind clips (transparent by default).
+- **Ruler.** Time labels sit right of ticks. Markers occupy a lane above labels as tinted flags (duration markers tint their span); `theme.rulerMarkerBackground` sets solid-flag text color. Clicking a flag selects and seeks. Marker lines run behind clips and coverage. The 1 px playhead has a ruler cap.
+- **Clips.** Hairline-bordered blocks with name and caption above a filled waveform. Captions show only when they fit completely; empty `label` and `null` caption (via `clipStyle`) give full height to the waveform. Palette entries give `fill`, `stripe` (accent bar and edge tint), `waveform`, and `text`. Dark scheme uses deep fills/bright waveforms; light uses pale fills/vivid waveforms. Within a scheme, fills share lightness; names keep 7:1 contrast and waveforms 3:1. `track.color`/`clip.color` act as waveform accents that derive fill and text colors. A `clipStyle` returning only `fill` gets contrasting name and waveform ink. Locked tracks use `theme.locked` (neutral grey).
+- **Selection.** Selected clips show a thin ring and inner edge grips (where wide enough). One selected clip also shows a floating toolbar (`chrome.clipToolbar`) with **Split** (at playhead, like `S`) and **Takes** (when ≥ 2 candidates).
+- **Take lanes** (`chrome.takeLanes`). **Takes**, `T`, or `view.showTakeLanes(clipId)` displays candidate lanes with waveforms under the track (active in clip colors, others grey). Clicking a lane or header-column name commits one undoable `selectTake` edit. When `events.onTakeAudition` is set, each name gets an audition button calling `{ clipId, takeId }` (the view plays nothing itself). Changing selection closes lanes; `view.showTakeLanes(null)` closes them manually.
+- **Track headers** (`chrome.trackControls`). Show mute/solo switches (`updateTrack`), a lock mark if locked, and gain line/dB readout. `M` and `S` toggle on a focused header. Custom `renderTrackHeader` replaces them.
+- **Forms.** Marker form shows while a marker is chosen; edit form shows while clips are selected.
+- **Narrow mounts.** Root sets `data-lt-size`: under `1080 px` navigator captions drop; under `640 px` length, zoom percentage, and gain meters drop; under `460 px` mute and solo drop too.
 
-`npm run verify:chrome` drives these with a real pointer and keyboard: the scheme switch, a marker flag, the clip toolbar, take lanes by button, key, list, lane and API, audition, the snap switch, stretch drags of either edge with the switch, R and `edgeMode`, the speed field, mute and solo, read-only and the chrome flags. Pass `firefox` or `webkit` to `node examples/vanilla/verify-chrome.mjs` for the other engines.
+`npm run verify:chrome` (pass `firefox` or `webkit` to `node examples/vanilla/verify-chrome.mjs`) tests scheme switching, marker flags, clip toolbar, take lanes (button, key, list, lane, API, audition), snap toggle, stretch drags (switch, `R`, `edgeMode`), speed field, mute/solo, `readOnly`, and chrome flags.
 
 ## Customization and headless canvas
 
-Hosts can strip down or customize the built-in timeline UI for diverse domains (video review, podcast editing, DAWs, annotation tools or embedded players) without replacing the layout or GPU rendering pipeline:
+Customize or strip down built-in UI without replacing layout or GPU rendering:
 
-- **Composable chrome (`chrome`).** Defaults to showing all built-in controls. Pass `chrome: "minimal"` for ruler + track headers + clip surface with no toolbars or forms, `chrome: false` for a bare clip canvas, or an object toggling `toolbar`, `ruler`, `trackHeaders`, `scrollBar`, `markerEditor`, `editToolbar`, `status`, `clipNavigator`, `markerNavigator`, `trackRename`, `trackReorder`, `history`, `snapToggle`, `stretchToggle`, `clipToolbar`, `takeLanes` and `trackControls`. Hiding `clipNavigator` skips DOM `<option>` maintenance.
-- **Full localization (`labels`).** `labels` accepts text overrides for every built-in control (`play`, `pause`, `tracks`, `clip`, `selectClip`, `marker`, `selectMarker`, `addMarker`, `markerLabel`, `renameMarker`, `removeMarker`, `scroll`, `zoomIn`, `zoomOut`, `operation`, `move`, `trimStart`, `trimEnd`, `delta`, `apply`, `splitAtPlayhead`, `undo`, `redo`, `trackName`, `reorderTrack`, `trackMoved`, `clipSplit`, `clipEdited`, `clipsMoved`, `undone`, `redone`, `snap`, `split`, `takeLanes`, `mute`, `solo`, `locked`, `audition`) in addition to candidate take captions (`take`, `takes`, `none`).
-- **Theming and layout (`theme`, `layout`, CSS variables).** Choose the built-in palette with `theme.scheme` (see [Appearance](#appearance)), then override canvas and overlay colors, fonts and the track palette via `theme` (`rowEven`, `rowOdd`, `grid`, `selectionStroke`, `handleFill`, `ghostFill`, `ghostStroke`, `marker`, `rulerText`, `rulerMarkerBackground`, `labelColor`, `nameFont`, `captionFont`, `rulerFont`, `markerFont`, `palette`, `locked`), and override DOM chrome colors via `--lt-*` CSS custom properties in `@lumen-timeline/timeline/style.css`. Adjust row density with `layout: { laneHeight, rowInset }`; the defaults, `47` and `10`, give a 44 px clip with its name above its waveform, and a clip under 30 px draws its waveform over its full height. `layout.aggregateBelow` sets when a far zoomed-out lane draws [coverage](#level-of-detail) instead of clips.
-- **Time formatting and grids (`formatTime`, `gridSpacing`).** Customize ruler labels, time readouts and ARIA labels with `formatTime(tick)` (for SMPTE timecode, bars/beats or frame numbers) and choose grid intervals dynamically with `gridSpacing(pixelsPerSecond)`.
-- **Per-clip styling, custom headers and overlays (`clipStyle`, `renderTrackHeader`, `renderOverlay`).** Override any clip's colors, label or caption via `clipStyle(clip, track, trackIndex)` (clips and tracks can also carry static `color` fields in the project). Populate virtualized track header rows with custom DOM controls (such as mute/solo/gain knobs) via `renderTrackHeader(track, context)`. Draw arbitrary 2D graphics—automation curves, comments, loop brackets or spectrogram overlays—above clips via `renderOverlay({ ctx, width, height, scrollTop, view, snapshot, selection, pixelAt, tickAt, boxOf })`, and call `view.repaint("overlay")` or `view.repaint("all")` whenever external host state changes.
-- **Read-only mode, shortcuts and events (`readOnly`, `shortcuts`, `events`).** Set `readOnly: true` to disable drag, keyboard and form mutations while preserving selection, seek, zoom and pan. It defaults to `true` for an editor whose `readOnly` names a reason, such as a project in a [later schema](plugins-and-persistence.md#schema-versions). Set `shortcuts: false` to own all keybindings in the host. Subscribe to surface interactions with `events: { onClipClick, onClipDoubleClick, onContextMenu, onTrackClick, onViewportChange, onTakeAudition }`.
+- **Chrome (`chrome`).** Shows all controls by default. Pass `"minimal"` (ruler, headers, clip surface only), `false` (bare clip canvas), or an object toggling `toolbar`, `ruler`, `trackHeaders`, `scrollBar`, `markerEditor`, `editToolbar`, `status`, `clipNavigator`, `markerNavigator`, `trackRename`, `trackReorder`, `history`, `snapToggle`, `stretchToggle`, `clipToolbar`, `takeLanes`, and `trackControls`. Hiding `clipNavigator` skips `<option>` maintenance.
+- **Localization (`labels`).** Overrides text for built-in controls (`play`, `pause`, `tracks`, `clip`, `selectClip`, `marker`, `selectMarker`, `addMarker`, `markerLabel`, `renameMarker`, `removeMarker`, `scroll`, `zoomIn`, `zoomOut`, `operation`, `move`, `trimStart`, `trimEnd`, `delta`, `apply`, `splitAtPlayhead`, `undo`, `redo`, `trackName`, `reorderTrack`, `trackMoved`, `clipSplit`, `clipEdited`, `clipsMoved`, `undone`, `redone`, `snap`, `split`, `takeLanes`, `mute`, `solo`, `locked`, `audition`) and candidate captions (`take`, `takes`, `none`).
+- **Theming and layout (`theme`, `layout`, CSS variables).** Set `theme.scheme` (see [Appearance](#appearance)), override canvas/overlay fields (`rowEven`, `rowOdd`, `grid`, `selectionStroke`, `handleFill`, `ghostFill`, `ghostStroke`, `marker`, `rulerText`, `rulerMarkerBackground`, `labelColor`, `nameFont`, `captionFont`, `rulerFont`, `markerFont`, `palette`, `locked`), and style DOM chrome with `--lt-*` variables in `@lumen-timeline/timeline/style.css`. `layout: { laneHeight, rowInset }` defaults to `47` and `10` (44 px clip with name above waveform; clips under 30 px use full height for waveforms). `layout.aggregateBelow` configures [coverage](#level-of-detail).
+- **Time and grids (`formatTime`, `gridSpacing`).** `formatTime(tick)` formats ruler labels, time readouts, and ARIA labels (e.g. SMPTE timecode, bars/beats, frames). `gridSpacing(pixelsPerSecond)` sets grid intervals dynamically.
+- **Hooks (`clipStyle`, `renderTrackHeader`, `renderOverlay`).** `clipStyle(clip, track, trackIndex)` overrides colors, label, or caption (projects also support static `color` on clips and tracks). `renderTrackHeader(track, context)` populates virtualized header rows with custom DOM controls. `renderOverlay({ ctx, width, height, scrollTop, view, snapshot, selection, pixelAt, tickAt, boxOf })` draws 2D graphics above clips; call `view.repaint("overlay")` or `view.repaint("all")` when external state changes.
+- **Read-only, shortcuts, events (`readOnly`, `shortcuts`, `events`).** `readOnly: true` disables drag, keyboard, and form mutations while preserving selection, seek, zoom, and pan; it defaults to `true` when the editor's `readOnly` gives a reason (e.g. a [later schema](plugins-and-persistence.md#schema-versions)). `shortcuts: false` delegates all keybindings to the host. `events` accepts `onClipClick`, `onClipDoubleClick`, `onContextMenu`, `onTrackClick`, `onViewportChange`, and `onTakeAudition`.
 
-`npm run verify:reusability` runs a real-browser Playwright check covering headless chrome presets, dynamic theme/layout/i18n updates, custom `renderTrackHeader` controls (mute/solo/gain), `clipStyle` and `renderOverlay` hooks, `readOnly` enforcement, `events` callbacks, region markers, direct `clip.source` waveforms, and live `addTrack`/`reorderTracks`/`removeTrack`/`addClip`/`removeClip` mutations on both GPU and Canvas 2D backends.
+`npm run verify:reusability` tests chrome presets, dynamic theme/layout/i18n updates, custom `renderTrackHeader` (mute/solo/gain), `clipStyle`, `renderOverlay`, `readOnly`, `events`, region markers, direct `clip.source` waveforms, and live `addTrack`/`reorderTracks`/`removeTrack`/`addClip`/`removeClip` edits on GPU and Canvas 2D.

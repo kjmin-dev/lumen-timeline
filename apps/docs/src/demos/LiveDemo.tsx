@@ -43,12 +43,12 @@ function EdgeReadout({ viewer }: { readonly viewer: LiveViewer }): ReactElement 
     <span
       className="demo-meta"
       data-live-latency={report ? report.median.toFixed(0) : ""}
-      title={`Publication to display, by clocks compared to within ${viewer.clockError.toFixed(0)} ms`}
+      title={`Publish-to-display delay (±${viewer.clockError.toFixed(0)} ms clock error)`}
     >
       {viewer.edge.transport() ?? viewer.edge.status()}
       {report
         ? ` · delay ${report.median.toFixed(0)} ms (p95 ${report.p95.toFixed(0)} ms)`
-        : " · measuring the delay"}
+        : " · measuring…"}
     </span>
   );
 }
@@ -170,8 +170,7 @@ function LiveStudio({
       />
       <div className="demo-footer">
         <p className="demo-hint" role="status">
-          {problem ??
-            "Click the ruler to play the recording from there. Mark a range, and cut it into an MP4 while the broadcast goes on."}
+          {problem ?? "Click ruler to seek. Mark in/out to cut an MP4 while live."}
         </p>
         {clips.map((clip, at) => (
           <a
@@ -225,7 +224,7 @@ export function LiveDemo({ api }: { readonly api: string }): ReactElement {
         if (!controller.signal.aborted) setStatus(words(error));
       }
     };
-    setStatus("Starting the broadcast…");
+    setStatus("Starting broadcast…");
     void ask();
     const timer = setInterval(() => void ask(), ASK_EVERY);
     const shown = (): void => void ask();
@@ -243,7 +242,7 @@ export function LiveDemo({ api }: { readonly api: string }): ReactElement {
     if (!context || !onAir || !surfaces.canvas || !surfaces.video) return;
     const controller = new AbortController();
     let opened: LiveViewer | undefined;
-    setStatus("Waiting for the recording to begin…");
+    setStatus("Waiting for recording…");
     openViewer({
       api: address,
       onAir,
@@ -288,9 +287,7 @@ export function LiveDemo({ api }: { readonly api: string }): ReactElement {
               <button type="button" className="demo-btn" data-live-start onClick={start}>
                 Start watching
               </button>
-              <span className="demo-meta">
-                The broadcast goes on the air when someone watches. It beeps once a second.
-              </span>
+              <span className="demo-meta">Starts when watched. Beeps once a second.</span>
             </>
           )}
         </div>

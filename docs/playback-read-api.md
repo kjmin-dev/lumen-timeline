@@ -1,6 +1,6 @@
 # Query clips and plan audio
 
-`editor.read()` pins the current immutable document and its track layouts. Pass a snapshot from a selector callback to `editor.read(snapshot)` to query that exact revision, even if another subscriber has already committed an edit. Retained handles stay readable across move, undo and redo. The examples call `@lumen-timeline/core` alone, so they run unchanged under every framework wrapper; a component calls them from its event handlers, as the [Getting started](../apps/docs/src/content/docs/getting-started.mdx#minimal-integration) tabs do.
+`editor.read()` pins the current immutable document and track layouts. Pass a snapshot from a selector to `editor.read(snapshot)` to query that exact revision even after later edits. Retained handles stay readable across move, undo, and redo. Examples call `@lumen-timeline/core` directly, as in [Getting started](../apps/docs/src/content/docs/getting-started.mdx#minimal-integration).
 
 ```js
 const read = editor.read();
@@ -22,19 +22,14 @@ const alone = read.planAudio(range, catalog, {
 });
 ```
 
-Ranges are half-open safe integer project ticks. Empty ranges contain no clips. Track order follows the document and ties within a track are ordered by start and then clip ID. An explicit track selection accepts existing track IDs and ignores duplicates. Results contain the document's immutable clip references, including muted placements and empty take slots.
+- **Ranges and ordering.** Ranges use half-open safe-integer project ticks (empty = no clips). Results follow document track order, then start, then clip ID. Explicit `trackIds` accepts existing IDs and ignores duplicates. Returned clip references are immutable and include muted placements and empty take slots.
+- **Markers.** `read.markersIn(range)` returns markers with `range.start <= start < range.end` in snapshot order. `read.nextMarker(tick)` returns the first marker after a safe-integer tick; `read.previousMarker(tick)` returns the last before it (`undefined` if none).
+- **Catalog.** Supply one synchronous immutable catalog per version. Catalog and asset versions are nonempty strings or nonnegative safe integers.
+  - **Streams.** Clips resolve active [takes](headless-editing.md#takes) via `streams[take.assetId][take.streamId]`. Take source positions use project ticks; stream availability uses native sample indices.
+  - **Overrides.** `takeOverrides` maps clip IDs to another candidate take or `null` (silence) without editing the project. Unlisted takes report `unresolved-take`.
+  - **Isolation.** `isolate` plans one clip as if its track were soloed and unmuted. Track gain still applies, and only that track can report `invalid-gain`. Unknown clips plan nothing. Used by [isolated audition](media-transports.md#audition).
+  - **Candidates.** `read.takesOf(clipId)` returns frozen takes in list order (same array identity across revisions with identical clip and takes). `read.clipsListing(takeId)` returns listing clip IDs. Unknown IDs throw `missing-clip` or `missing-take`.
+- **Spans.** Each audible span reports clip, track, take, asset/version, stream, sample rate, linear track gain, optional `chainId`, [rate](headless-editing.md#clip-speed) (`1` at normal speed), and `sourceOriginTick` (source at project tick 0). Non-1 rates advance `rate` source ticks per timeline tick via `contentAt`. `audible` covers the full available placement; `window` covers the requested intersection. Both include project ticks (`start`/`end`) and half-open native sample indices (`sourceStart`/`sourceEnd`), so schedulers can discover from a short window and reserve through `audible.end`.
+- **Silence and issues.** Absent active takes, zero-sample intervals, muted tracks, and zero gain produce silence; default track gain is `1`. When any track is soloed, only unmuted solo tracks contribute. `issues` reports clip and take IDs for `unresolved-stream` (with asset/stream IDs) and `invalid-stream` (malformed binding). Queries never change revision, subscriptions, or history.
 
-Marker reads use the same pinned snapshot. `read.markersIn(range)` returns markers with `range.start <= start < range.end` in snapshot order. `read.nextMarker(tick)` returns the first marker after a safe integer tick, and `read.previousMarker(tick)` the last marker before it. Each returns `undefined` when there is none.
-
-Supply a synchronous immutable catalog per version. Catalog and asset versions may be nonempty strings or nonnegative safe integers.
-
-- **Streams.** A clip plays its active [take](headless-editing.md#takes) through `streams[take.assetId][take.streamId]`. The take's source position is in project ticks, and the stream's availability boundaries are native sample indices.
-- **Overrides.** `takeOverrides` maps clip IDs to another of the clip's candidates, or to `null` for silence, for one plan without editing the project, as an audition preview needs. A take the clip does not list is reported as `unresolved-take`.
-- **Isolation.** `isolate` names one clip and plans it alone, as if its track were soloed and unmuted. The track's gain still applies, and only that track can report `invalid-gain`. An unknown clip plans nothing. The transports' [isolated audition](media-transports.md#audition) uses it.
-- **Candidates.** `read.takesOf(clipId)` returns a clip's takes in list order, and `read.clipsListing(takeId)` the IDs of the clips that list a take. The list of takes is frozen, and it is the same array in every revision that holds the same clip and the same takes, so a selector can compare it by identity. An unknown clip throws `missing-clip`, and an unknown take `missing-take`.
-
-Each audible span reports clip, track, take, asset/version, stream, sample rate and linear track gain. The span also exposes the optional clip continuity group as `chainId`, the clip's [rate](headless-editing.md#clip-speed) as `rate` (1 at normal speed) and its source position at project tick zero as `sourceOriginTick`. A span of a clip with a rate covers `rate` ticks of source per tick of timeline: the source positions at each end come from `contentAt`, so a window's sample range is longer or shorter than its timeline range. Its `audible` object covers the complete available placement. Its `window` object covers only the requested intersection. Both carry project ticks in `start/end` and half-open native sample indices in `sourceStart/sourceEnd`. A scheduler can discover a voice from a short window and reserve through its audible end.
-
-An absent active take or a zero-sample interval produces silence. A take whose stream the catalog lacks reports `unresolved-stream` with its asset and stream IDs, and a malformed stream binding reports `invalid-stream`. Both appear in `issues` with the clip and take ID. Default track gain is unity. Muted tracks and zero gain are silent, and when any track is soloed only unmuted solo tracks contribute. A query leaves the revision, subscriptions and undo history untouched.
-
-Run `npm test` for the seeded brute-force query comparison, pinned reads and sample-boundary fixtures. Run `node experiments/query/run.mjs` for the 40-track, 20,000-clip sparse and dense benchmark. It reports visited tree roots, matches and warm public query p95 for one named track.
+Run `npm test` for seeded brute-force comparisons, pinned reads, and sample-boundary fixtures. Run `node experiments/query/run.mjs` for the 40-track, 20,000-clip sparse and dense benchmark (visited tree roots, matches, warm public query p95 for one named track).

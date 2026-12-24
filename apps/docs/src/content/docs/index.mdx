@@ -1,9 +1,9 @@
 ---
 title: Lumen Timeline
-description: A JavaScript framework for building browser-based audio and video editors, with a headless editing core, sample-accurate Web Audio transports, GPU rendering, waveform workers, optional sync and four framework wrappers.
+description: Browser audio/video timeline framework — headless core, Web Audio scheduling, GPU rendering, waveform workers, optional sync, four framework wrappers.
 template: splash
 hero:
-  tagline: Headless editing core, sample-accurate Web Audio scheduling, GPU timeline rendering, waveform workers and thin wrappers for React, Svelte, SolidJS and Vue.
+  tagline: Headless core, sample-accurate Web Audio, GPU rendering, waveform workers, and React, Svelte, SolidJS, Vue wrappers.
   actions:
     - text: Get started
       link: /getting-started/
@@ -23,46 +23,40 @@ import Demo from "../../components/Demo.astro";
 
 <CardGrid>
   <Card title="Headless 282.24 MHz core" icon="setting">
-    One integer tick clock covers 44.1 kHz, 48 kHz and 30000/1001 fps without floating-point drift.
-    Move, trim, split, clip speed, markers, candidate takes, selective history and pure audio
-    planning all run in Node with zero browser dependencies.
+    Drift-free integer clock (44.1 kHz, 48 kHz, 30000/1001 fps). Move, trim, split, speed, markers,
+    takes, selective history, and pure audio planning run in Node with no browser dependencies.
   </Card>
   <Card title="Sample-accurate playback & audition" icon="rocket">
-    Reference-video and audio-only transports share one Web Audio voice scheduler. Local edits
-    reconcile only affected clips while unaffected stems keep playing, and candidate takes audition
-    isolated or in the mix without editing the document. A retimed clip plays as varispeed, or at
-    its own pitch through an optional Signalsmith Stretch engine.
+    Shared Web Audio scheduler for video and audio. Local edits reconcile affected clips; takes
+    audition solo or in-mix non-destructively; retimes use varispeed or pitch-preserving Signalsmith
+    Stretch.
   </Card>
   <Card title="One layout across WebGL2, WebGPU and Canvas 2D" icon="laptop">
-    A single CPU layout drives hit testing and GPU instanced rendering, recovering seamlessly from
-    device loss. Waveform tiles build in a module worker with an optional Rust 1.100.0 SIMD kernel
-    under a strict cache budget.
+    Shared CPU layout drives hit testing, instanced rendering, and device-loss recovery. Worker
+    waveform tiles use an optional Rust 1.100.0 SIMD kernel under a strict cache budget.
   </Card>
   <Card title="React, Svelte, SolidJS and Vue wrappers" icon="puzzle">
-    Every wrapper mounts the same imperative view after client mount and lets panels subscribe to
-    individual editor or transport fields. During steady playback, a take inspector receives zero
-    updates and static clip geometry uploads nothing.
+    Shared client-side imperative view with per-field subscriptions. Steady playback skips
+    take-inspector updates and static-geometry uploads.
   </Card>
 </CardGrid>
 
 ## Example screens
 
-Three products built around the same timeline, running the real packages in the page with voices recorded for them.
-
 <CardGrid>
   <LinkCard
     title="AI dubbing studio"
-    description="A scene dubbed into four languages: one track per speaker, timing measured against the picture, every line heard alone or in the scene."
+    description="Four-language dub: speaker tracks, picture-slot timing, solo or in-scene audition."
     href="/examples/#ai-dubbing-studio"
   />
   <LinkCard
     title="Transcript-driven podcast editor"
-    description="Edit the audio by editing the words: select text and cut, remove filler words and long pauses in one undoable step."
+    description="Cut words to cut audio; strip fillers and pauses in one undo step."
     href="/examples/#transcript-driven-podcast-editor"
   />
   <LinkCard
     title="Multitrack music session"
-    description="Bars and beats, a cycled section, a vocal comped from take lanes and a mixer with live meters."
+    description="Bars and beats, cycle loop, take-lane vocal comp, live mixer meters."
     href="/examples/#multitrack-music-session"
   />
 </CardGrid>
