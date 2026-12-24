@@ -8,7 +8,7 @@ permissions:
 jobs:
   seek:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -16,11 +16,14 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - run: npm run build
       - run: npx playwright install webkit
       - run: brew install ffmpeg
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: cargo +1.95.0 build --release --locked --manifest-path apps/recorder/Cargo.toml
+      - run: npm run moq:tools
+      - run: npm run build:live
       - run: |
-          for v in before after painted; do node experiments/tmp-webkit-seek/run.mjs webkit $v 150 || true; done
-          for n in 1 2 3 4; do yes > /dev/null & done
-          export LOAD=1
-          for v in before after painted before after painted; do node experiments/tmp-webkit-seek/run.mjs webkit $v 100 || true; done
-          kill $(jobs -p)
+          for seed in 1 2 3 4 5 6 7 8 9 10; do
+            node experiments/tmp-webkit-seek/live.mjs webkit --no-build --seed $seed || true
+          done
