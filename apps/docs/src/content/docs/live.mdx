@@ -1,29 +1,29 @@
 ---
 title: Live broadcast
-description: A timeline on a broadcast that is on the air, carried over Media over QUIC — follow the edge, scrub back through the recording and cut a clip while it goes on, with the delay measured on screen.
+description: Live Media over QUIC broadcast timeline — follow the edge, scrub recordings, cut clips live, measure delay.
 template: splash
 ---
 
 import LiveDemo from "../../components/LiveDemo.astro";
 
-A broadcast plays at its live edge in [`@moq/watch`](https://doc.moq.dev/lib/js/watch.html)'s player, carried over Media over QUIC. The timeline under it follows the frame the player draws, and grows with the recording.
+Live stream plays via [`@moq/watch`](https://doc.moq.dev/lib/js/watch.html) over Media over QUIC; the timeline tracks the rendered frame and grows with the recording.
 
 <LiveDemo />
 
-- **Follow the edge.** The playhead is at the frame on screen, and the ruler and the broadcast's clip grow as it airs. The delay beside the badge is the time from a frame's publication to its display.
-- **Go back.** Click the ruler. The recording plays from that frame in a media element, and only one of the two sources is ever audible. **Go live** returns to the edge.
-- **Cut a clip.** Mark a range and cut it. The clip starts at the keyframe at or before the first mark, so nothing is decoded or encoded again, and it lands on the timeline while the broadcast goes on.
+- **Follow the edge.** Playhead tracks the displayed frame as ruler and clip grow; badge shows publish-to-display delay.
+- **Go back.** Click the ruler to play the recording in a media element (one audio source active). **Go live** returns to edge.
+- **Cut a clip.** Mark a range and cut from the prior keyframe—no re-encoding—while the broadcast continues.
 
-The broadcast is a test pattern: numbered frames at 30 fps, the number drawn in binary in the lower half of the picture, with a flash and a beep at the start of every second. It goes on the air when someone starts watching and stops about a minute after the last viewer leaves.
+Test pattern: 30 fps numbered frames (binary bar in lower half), flash and beep every second. Starts on first viewer; stops ~1 min after the last leaves.
 
 ## How it is put together
 
-| Part        | What it does                                                                                                                                                                  |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Broadcaster | Publishes the pattern to a relay and runs the recorder, only while someone watches. [`apps/live-demo`](https://github.com/kjmin-dev/lumen-timeline/tree/main/apps/live-demo)  |
-| Relay       | Carries the broadcast to every viewer over Media over QUIC.                                                                                                                   |
-| Recorder    | Writes each second as an MP4 fragment to a bucket, with an index and waveform peaks. [`apps/recorder`](https://github.com/kjmin-dev/lumen-timeline/tree/main/apps/recorder)   |
-| Live API    | Signs the recording's URLs, serves it by byte range and cuts clips. [`apps/live-api`](https://github.com/kjmin-dev/lumen-timeline/tree/main/apps/live-api)                    |
-| This page   | [`@lumen-timeline/live`](/guides/live-timeline/) under the React wrapper. [Source](https://github.com/kjmin-dev/lumen-timeline/blob/main/apps/docs/src/demos/live-session.ts) |
+| Part        | What it does                                                                                                                                                          |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Broadcaster | Publishes test pattern to relay; runs recorder on demand. [`apps/live-demo`](https://github.com/kjmin-dev/lumen-timeline/tree/main/apps/live-demo)                    |
+| Relay       | Fans out stream over Media over QUIC.                                                                                                                                 |
+| Recorder    | Writes 1 s MP4 fragments, index, and peaks to bucket. [`apps/recorder`](https://github.com/kjmin-dev/lumen-timeline/tree/main/apps/recorder)                          |
+| Live API    | Signs URLs, serves byte ranges, cuts clips. [`apps/live-api`](https://github.com/kjmin-dev/lumen-timeline/tree/main/apps/live-api)                                    |
+| This page   | [`@lumen-timeline/live`](/guides/live-timeline/) + React wrapper. [Source](https://github.com/kjmin-dev/lumen-timeline/blob/main/apps/docs/src/demos/live-session.ts) |
 
-[A timeline on a live broadcast](/guides/live-timeline/) describes each part, and its [latency section](/guides/live-timeline/#latency) lists the delays measured so far.
+Details: [live broadcast guide](/guides/live-timeline/) and [measured latency](/guides/live-timeline/#latency).

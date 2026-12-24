@@ -412,7 +412,7 @@ function audition(session: ExampleSession, clipId: string): void {
 
 /** What a row says beside the speaker, measured from the timeline. */
 function Marks({ line }: { line: LineView }): ReactElement | null {
-  if (line.kept) return <span className="dub-kept">original audio</span>;
+  if (line.kept) return <span className="dub-kept">original</span>;
   const next = lineAfter(line.key);
   return (
     <>
@@ -420,8 +420,8 @@ function Marks({ line }: { line: LineView }): ReactElement | null {
         <span
           className="dub-mark"
           data-kind="over"
-          title={`Runs ${line.over.toFixed(2)} s past its slot${
-            next ? `, into ${SPEAKERS[next.speaker]?.name ?? "the next"}’s line` : ""
+          title={`+${line.over.toFixed(2)} s over slot${
+            next ? ` (into ${SPEAKERS[next.speaker]?.name ?? "next"})` : ""
           }`}
         >
           +{line.over.toFixed(2)} s
@@ -429,7 +429,7 @@ function Marks({ line }: { line: LineView }): ReactElement | null {
       )}
       {line.stale && (
         <span className="dub-mark" data-kind="stale">
-          voice out of date
+          stale voice
         </span>
       )}
     </>
@@ -503,7 +503,7 @@ function LineRow({
         <button
           type="button"
           aria-label={auditioning ? `Stop line ${line.key}` : `Play line ${line.key}`}
-          title={auditioning ? "Stop" : "Play this line alone"}
+          title={auditioning ? "Stop" : "Play alone"}
           data-dub-audition
           onClick={(event) => {
             event.stopPropagation();
@@ -657,7 +657,7 @@ function LineEditor({
               role="radio"
               aria-checked={take.id === line.clip.activeTakeId}
               aria-pressed={take.id === line.clip.activeTakeId}
-              title="Use this voice take and play the line"
+              title="Select and play take"
               onClick={() => {
                 const seconds = source
                   ? takeSeconds(lang, source, takeIndex(take.assetId))
@@ -680,15 +680,15 @@ function LineEditor({
       {line.over > 0 && (
         <div className="dub-editor-fit">
           <span>
-            Runs {line.over.toFixed(2)} s past its slot
-            {next ? `, into ${SPEAKERS[next.speaker]?.name ?? "the next speaker"}’s line` : ""}.
+            +{line.over.toFixed(2)} s over slot
+            {next ? ` (into ${SPEAKERS[next.speaker]?.name ?? "next"})` : ""}.
           </span>
           {shorter && (
             <button
               type="button"
               className="ex-btn"
               data-dub-shorter
-              title="Switch to a recorded take that fits"
+              title="Use a take that fits"
               onClick={() => {
                 editor.dispatch([
                   commands.selectTake({ clipId: clip.id, takeId: shorter.take.id }),
@@ -704,7 +704,7 @@ function LineEditor({
             type="button"
             className="ex-btn"
             data-dub-fit
-            title="Play this take faster so it ends with its slot"
+            title="Speed up to fit slot"
             onClick={() => {
               editor.dispatch(commands.retimeClip({ clipId: clip.id, duration: space }));
               play();
@@ -1024,7 +1024,7 @@ function Studio({
               key={item.id}
               type="button"
               aria-pressed={item.id === lang}
-              title={item.id === "en" ? "The original, as shot" : `The ${item.label} dub`}
+              title={item.id === "en" ? "Original, as shot" : `${item.label} dub`}
               data-dub-lang={item.id}
               onClick={() => onLang(item.id)}
             >
@@ -1099,7 +1099,7 @@ function Studio({
           <button
             type="button"
             className="ex-tool ex-tool-text"
-            title="Split the selected line at the playhead"
+            title="Split at playhead"
             onClick={() => splitAtPlayhead(session)}
           >
             <Icon name="split" /> Split
@@ -1178,7 +1178,7 @@ export default function DubbingStudio(): ReactElement {
     return created;
   }, [host, lang]);
 
-  if (!host || !session) return <Loading label="Loading the scene's audio…" />;
+  if (!host || !session) return <Loading label="Loading audio…" />;
 
   const switchLang = (next: View) => {
     if (next === lang) return;

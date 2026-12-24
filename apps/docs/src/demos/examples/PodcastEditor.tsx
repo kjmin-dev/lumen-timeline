@@ -403,7 +403,7 @@ function Editor({
     const plan = createPlan(snapshot);
     // Last first, so the ticks of the earlier runs still hold when their turn comes.
     for (const span of cutSpans(fillers, words).toReversed()) plan.cut(span.start, span.end);
-    apply(plan.commands, `Removed ${fillers.length} filler words. One undo brings them back.`);
+    apply(plan.commands, `Removed ${fillers.length} filler words.`);
   };
   const shortenGaps = () => {
     const plan = createPlan(snapshot);
@@ -524,7 +524,7 @@ function Editor({
         </button>
         <span className="ex-spacer" />
         <span className="pod-notice" role="status">
-          {notice || "Drag across words to select them, then press Delete to cut the audio."}
+          {notice || "Drag words to select, then Delete to cut."}
         </span>
       </div>
 
@@ -585,7 +585,7 @@ function Editor({
                   <button
                     type="button"
                     className="pod-speaker"
-                    title="Select this paragraph on the timeline to set its level"
+                    title="Select paragraph to adjust level"
                     onClick={() => editor.session.select(block.clipIds)}
                   >
                     {speaker?.name}
@@ -603,11 +603,11 @@ function Editor({
                       type="button"
                       className="pod-add"
                       data-pod-chapter
-                      title="Start a chapter at this paragraph"
+                      title="Add chapter here"
                       onClick={() =>
                         apply(
                           [commands.addMarker({ start: block.start, label: "New chapter" })],
-                          "Chapter added. Click its title to rename it.",
+                          "Chapter added.",
                         )
                       }
                     >
@@ -809,6 +809,6 @@ export default function PodcastEditor(): ReactElement {
     };
   }, []);
 
-  if (!state) return <Loading label="Loading the episode's audio…" />;
+  if (!state) return <Loading label="Loading audio…" />;
   return <Editor host={state.host} session={state.session} paragraphs={state.paragraphs} />;
 }

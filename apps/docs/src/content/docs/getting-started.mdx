@@ -1,11 +1,11 @@
 ---
 title: Getting started
-description: Clone the Lumen Timeline workspace, build the TypeScript packages, run the browser examples and mount your first timeline.
+description: Clone, build, run examples, and mount your first Lumen Timeline.
 ---
 
 import { TabItem, Tabs } from "@astrojs/starlight/components";
 
-Milestones 1 to 6 and all release acceptance gates are complete; the packages are under the MIT license and currently built from this workspace repository ahead of the first npm publish. They are written in strict TypeScript, compiled by [tsrs](https://github.com/oxc-project/tsrs) into ES modules with declarations, and tested directly against both source and build outputs.
+MIT-licensed packages built from this repo (pre-npm publish): strict TypeScript compiled via [tsrs](https://github.com/oxc-project/tsrs) to ESM with declarations.
 
 ## Clone and build
 
@@ -17,7 +17,7 @@ npm ci
 npm run check
 ```
 
-`npm ci` links the workspaces and runs `tsrs -b` to emit each package's `dist/`. `npm run check` runs formatting (`oxfmt`), type-aware linting (`oxlint`), compilation, unit tests and a check of the built entry points, `tsrs`/`tsc` parity, public API snapshot verification and Markdown link checks.
+`npm ci` links workspaces and emits `dist/` via `tsrs -b`. `npm run check` runs `oxfmt`, `oxlint`, build, unit tests, entry-point checks, `tsrs`/`tsc` parity, API snapshots, and Markdown links.
 
 ## Run the interactive examples
 
@@ -25,15 +25,15 @@ npm run check
 npm run example:vanilla
 ```
 
-Open the printed local address to explore three runnable workspaces with zero remote dependencies:
+Open the printed URL for three offline workspaces:
 
-- **Video dubbing workspace** (`/examples/vanilla/index.html`) — reference video, speaker tracks, bilingual line list with line play, candidate take auditioning, waveforms and a simulated take generator.
-- **Audio-only workspace** (`/examples/vanilla/audio.html`) — audio output clock, overlapping tracks, saved markers and marker-crossing announcements.
-- **Shared sessions** (`/examples/sync/index.html`) — open in multiple tabs to watch `@lumen-timeline/sync` converge edits over `BroadcastChannel` with automatic Web Lock leader handover.
+- **Video dubbing** (`/examples/vanilla/index.html`) — reference video, speaker tracks, bilingual lines, take auditioning, waveforms, simulated take generator.
+- **Audio-only** (`/examples/vanilla/audio.html`) — output clock, overlapping tracks, saved markers, crossing announcements.
+- **Shared sessions** (`/examples/sync/index.html`) — multi-tab `@lumen-timeline/sync` convergence over `BroadcastChannel` with Web Lock leader handover.
 
 ## Minimal integration
 
-The host creates what every view shares once, in a module of its own: the editor, the `AudioContext`, the stream catalog, the buffer resolver and the transport. Later guides import these from `./host.js`.
+Create shared host state once in `host.js` (imported by later guides): editor, `AudioContext`, stream catalog, buffer resolver, and transport.
 
 ```js title="host.js"
 import { createEditor, unitsToTicks } from "@lumen-timeline/core";
@@ -105,7 +105,7 @@ export const resolveBuffer = (span) => decode(span.assetId);
 export const transport = createAudioTransport({ editor, context, catalog, resolveBuffer });
 ```
 
-Then mount the view in vanilla JavaScript, or through the [React](/frameworks/react/), [Svelte](/frameworks/svelte/), [SolidJS](/frameworks/solid/) or [Vue](/frameworks/vue/) wrapper. Each tab is a whole file. A wrapper never creates or disposes the editor or the transport, and the button dispatches to the same editor the view edits. The tab you pick is kept on every page of this site:
+Mount the view with Vanilla JS, [React](/frameworks/react/), [Svelte](/frameworks/svelte/), [SolidJS](/frameworks/solid/), or [Vue](/frameworks/vue/). Wrappers never create or dispose the editor or transport; tab choice persists site-wide.
 
 <Tabs syncKey="framework">
 <TabItem label="Vanilla">
@@ -210,8 +210,8 @@ const split = () => editor.dispatch(commands.splitClip({ clipId: "line-1", at: s
 
 ## Where to go next
 
-- [Core architecture](/architecture/core/) explains package boundaries, the transaction commit protocol and playback scheduling.
-- [Headless clip editing](/guides/editing/) covers move, trim, split, markers, candidate takes, generated IDs and dispatch gates.
-- [Timeline view & rendering](/guides/timeline-view/) details WebGL2, WebGPU and Canvas 2D rendering, device-loss recovery and waveforms.
-- [Framework wrappers](/frameworks/overview/) shows how React 19, Svelte 5, SolidJS 2 and Vue 3 share one mounted view.
-- [All packages](/packages/) lists every package, runtime boundary and locked API export.
+- [Core architecture](/architecture/core/) — package boundaries, commit protocol, scheduling.
+- [Headless clip editing](/guides/editing/) — move, trim, split, markers, candidate takes, IDs, dispatch gates.
+- [Timeline view & rendering](/guides/timeline-view/) — WebGL2, WebGPU, Canvas 2D, device-loss recovery, waveforms.
+- [Framework wrappers](/frameworks/overview/) — React 19, Svelte 5, SolidJS 2, Vue 3 sharing one view.
+- [All packages](/packages/) — packages, runtime boundaries, locked API exports.

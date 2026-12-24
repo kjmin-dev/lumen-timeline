@@ -1,8 +1,8 @@
 # Waveform tiles
 
-`createWaveformTiles` in `@lumen-timeline/media` turns the PCM a host already has into the peaks the timeline draws inside clips. Peaks are built in a module worker, with the Rust SIMD kernel for large batches, kept in tiles within a byte budget, and never block the page. The result satisfies the timeline's [`waveforms` option](vanilla-timeline.md#waveforms). [Plan](plans/scale-rendering.md#waveform-tiles)
+`createWaveformTiles` (`@lumen-timeline/media`) builds clip peaks from host PCM in a module worker (Rust SIMD for large batches), caches tiles within a byte budget off the main thread, and satisfies the timeline's [`waveforms` option](vanilla-timeline.md#waveforms). [Plan](plans/scale-rendering.md#waveform-tiles)
 
-`tiles.js` makes the tiles for the assets that [`host.js`](../apps/docs/src/content/docs/getting-started.mdx#minimal-integration) decodes. A source is added once its audio is decoded, and `invalidate` tells the view to draw it:
+`tiles.js` builds tiles for assets decoded by [`host.js`](../apps/docs/src/content/docs/getting-started.mdx#minimal-integration), calling `invalidate` when each finishes:
 
 ```js title="tiles.js"
 import { bufferPeakSource, createWaveformTiles } from "@lumen-timeline/media";
@@ -20,7 +20,7 @@ export function createTiles(assetIds) {
 }
 ```
 
-The tiles run a worker, so a component makes them when it mounts and disposes them when it goes. Each tab is a whole file:
+Create on mount and dispose on unmount to manage the worker. Each tab is a standalone file:
 
 <!-- framework-tabs -->
 
@@ -118,39 +118,39 @@ onUnmounted(() => waveforms.dispose());
 
 ## Sources
 
-A source is `{ version, sampleRate, length, read(start, end) }` for one stream of an asset. `read` returns the samples from `start` to `end`, or a promise of them. The tiles copy what it returns into scratch buffers they own and transfer, so `read` may return a view of a buffer that is still playing. Samples it does not return count as no samples. `bufferPeakSource(buffer, { channel, version })` reads one channel of an `AudioBuffer`. A source may also carry an `overview`, min/max pairs the host computed ahead, as `buildPeakOverview(samples, samplesPerPair)` makes them: columns at least `samplesPerPair` wide draw from it and read no samples, which keeps a zoomed-out view of a long stream cheap. [Long media](long-media.md#waveforms-of-long-streams)
+A source is `{ version, sampleRate, length, read(start, end) }` for one asset stream. `read` returns samples from `start` to `end` (or a promise); tiles copy into owned transferable scratch buffers, so views into playing buffers are safe. Unreturned samples count as absent. `bufferPeakSource(buffer, { channel, version })` wraps one `AudioBuffer` channel. Optional `overview` (min/max pairs from `buildPeakOverview(samples, samplesPerPair)`) lets columns ≥ `samplesPerPair` wide draw with zero reads. [Long media](long-media.md#waveforms-of-long-streams)
 
-- **Versions.** Tiles are kept while the source's `version`, `sampleRate` and `length` are unchanged. Give the source a new version when its samples change; tiles of the old one are dropped and never drawn, including a worker reply that arrives later. `invalidate(assetId)` drops an asset's tiles without a new version and tells listeners.
-- **Growing streams.** A source whose `length` grows under the same `version`, as a recording does while it is made, keeps its tiles: only the last one, which held fewer samples than a tile, is built again, and a build of it still in flight when the stream grows is dropped. A newer source object with the same version and length replaces the old one, so a fuller `overview` is drawn at once. A length that shrinks starts over.
-- **Failures.** A `read` that throws or rejects is reported in `diagnostics().error`. Its tiles are not read again until the asset is invalidated.
+- **Versions.** Tiles stay valid while `version`, `sampleRate`, and `length` match. Bump `version` when samples change to drop old tiles and late worker replies. `invalidate(assetId)` drops tiles without changing `version` and notifies listeners.
+- **Growing streams.** If `length` grows under the same `version` (e.g., live recording), completed tiles stay; only the partial last tile rebuilds, dropping any in-flight build for it. A newer source object with equal `version` and `length` replaces the old one so a fuller `overview` draws immediately. Shrinking `length` resets the asset.
+- **Failures.** A throwing or rejecting `read` records `diagnostics().error` and stops retrying those tiles until invalidated.
 
 ## Tiles
 
-A tile holds 65,536 samples of one stream at six levels: 16, 64, 256, 1,024, 4,096 and 16,384 samples per bucket. Each source also keeps a summary of every tile it has built: the two coarsest levels and one overview pair, 21 pairs or 168 bytes a tile.
+Each tile covers 65,536 samples at six levels: 16, 64, 256, 1,024, 4,096, and 16,384 samples/bucket. Each source also keeps a 21-pair (168 B) summary per built tile: the two coarsest levels plus one overview pair.
 
-- **Pairs.** A bucket holds the minimum and maximum of its finite samples, the last bucket partial. NaN and infinities are left out, and negative zero reads as zero.
-- **Columns.** `peaks(request)` answers the timeline's request, `buckets` equal columns over a source range in ticks. Each column takes the coarsest level no wider than itself and combines the buckets it overlaps. Columns of 4,096 samples or more read the summary, and columns wider than a tile its overview pairs. A column outside the source, without finite samples, or whose tile is not built yet is `NaN` and is not drawn.
-- **Builds.** A column whose tile is missing asks for it. Requests made in one task, such as one paint, are served first, and a tile no paint has asked for in 120 paints is no longer wanted. Contiguous tiles of one stream build together, up to 16 per batch, two batches at a time. When a batch is done, listeners hear its asset ID once, and the timeline repaints the tracks that draw it.
-- **Budget.** Tiles beyond `cacheBytes`, 64 MiB by default, are evicted least recently used. Tiles the current paint drew stay, even over the budget. The summary outlives its tiles and is not evicted, so a zoomed-out view draws without reading samples again. A tile that only zoomed-out columns asked for is summarised and not kept, so zooming out never pushes out the tiles a closer view uses.
+- **Pairs.** Min/max of finite samples per bucket (last bucket partial). NaN and infinities are skipped; `-0` reads as `0`.
+- **Columns.** `peaks(request)` returns `buckets` equal columns over a tick range using the coarsest level ≤ column width. Columns ≥ 4,096 samples read the summary; columns wider than a tile read its overview pairs. Out-of-bounds, empty, or unbuilt columns return `NaN` (undrawn).
+- **Builds.** Missing tiles queue for build. Same-task requests (e.g., one paint) run first; tiles unused for 120 paints expire. Contiguous same-stream tiles batch up to 16 per batch, 2 batches in flight. Each completed batch notifies listeners once per asset ID to repaint matching tracks.
+- **Budget.** LRU eviction enforces `cacheBytes` (default 64 MiB), sparing tiles drawn in the current paint. Summaries are never evicted. Tiles requested only by zoomed-out columns are summarized without retention so zooming out never evicts close-up tiles.
 
 ## Compute
 
-- **Worker.** The package's module worker, `peak-worker.js`, starts on the first batch. Pass `worker` to start it another way, for instance from a bundler's worker import; `null` builds on the main thread.
-- **Rust SIMD.** In the worker, batches of at least `wasmFrom` samples, 4,096 by default, use the kernels in `packages/media/wasm/peaks.rs`, built with Rust 1.100.0. Smaller batches use the JavaScript kernels. Both return the same bits. Main-thread slices choose their kernels the same way, so a page without the worker spends less than half as long building each tile. `wasm: false` keeps both on JavaScript. [The shipping kernel](clock-and-wasm.md#the-shipping-kernel)
-- **Fallbacks.** When the module cannot load or its memory cannot grow, the worker uses JavaScript. When the worker cannot start, fails or sends an unreadable reply, the tiles build on the main thread, one tile per step, yielding every 4 ms, and stop when the source changes. When the module cannot load there either, as under a content security policy without `wasm-unsafe-eval`, they build with JavaScript, and the fallback reason names both failures.
+- **Worker.** Module worker `peak-worker.js` starts on the first batch. Pass `worker` to customize startup (e.g., bundler import) or `null` for main-thread builds.
+- **Rust SIMD.** Batches ≥ `wasmFrom` samples (default 4,096) use `packages/media/wasm/peaks.rs` (Rust 1.100.0); smaller batches use JS, returning identical bits. Main-thread slices share the cutoff (less than half the time per tile). `wasm: false` forces JS everywhere. [The shipping kernel](clock-and-wasm.md#the-shipping-kernel)
+- **Fallbacks.** Failed module load or memory growth drops the worker to JS. Failed/crashed worker or invalid reply drops to the main thread (one tile/step, yielding every 4 ms, stopping on source change). If WASM fails there too (e.g., CSP missing `wasm-unsafe-eval`), it falls back to JS and records both reasons.
 
-`diagnostics()` reports where tiles are built, the kernel of the last batch, batches per kernel, tiles and bytes held, pending, evicted and stale tiles, the reason for any fallback and the last read error. `idle()` resolves once nothing is wanted or building, and `dispose()` stops the worker.
+`diagnostics()` reports build location, last-batch kernel, batches per kernel, held tiles/bytes, pending/evicted/stale counts, fallback reason, and last read error. `idle()` resolves once queues empty; `dispose()` stops the worker.
 
 ## Checks
 
 `npm test` runs `packages/media/test/tiles.test.ts`:
 
-- columns against a direct reduction of the buckets they overlap, at every level and the overview, before the source, inside it and past its end;
-- the JS/WASM cutoff, with the scratch samples transferred, and the same columns from either kernel;
-- a result for an earlier version that is discarded, and the new samples drawn;
-- eviction within the budget that spares the current paint, and an overview that answers with no new reads;
-- tiles that only zoomed-out columns asked for, summarised and not kept, with the summary levels drawn from the summary;
-- a worker that fails, cannot start or cannot build a batch, and a module that cannot load, each with its reason;
-- notifications, invalidation, short and failing reads, unknown sources and disposal.
+- columns vs direct bucket reduction at every level and overview (before, inside, past end);
+- JS/WASM cutoff, scratch buffer transfer, and bit-identical columns;
+- stale version results discarded and new samples drawn;
+- budget eviction sparing current paint; zero-read overview hits;
+- zoomed-out-only tiles summarized without retention; summary levels served from summary;
+- worker start/run/batch failure and module load failure, each with fallback reason;
+- notifications, invalidation, short/failing reads, unknown sources, and disposal.
 
-`npm run verify:peaks` builds the same columns in the browser with the package's worker and on the main thread, each with the Rust SIMD kernel and with the JavaScript one, compares them bit for bit, and checks that a worker that cannot load leaves the main thread on SIMD. CI runs it. `npm run verify:waveforms` blocks the example's peak worker from the start and, in another page, loses it midway: the stem draws its phrases from the main thread, the view keeps its viewport and selection, and `fallback` says why. Pass `firefox` or `webkit` to `node examples/vanilla/verify-peaks.mjs` for the other engines.
+`npm run verify:peaks` (run in CI) compares worker vs main-thread and Rust SIMD vs JS outputs bit for bit in the browser, and checks that a blocked worker leaves the main thread on SIMD. `npm run verify:waveforms` blocks the peak worker from load and mid-run in separate pages, verifying main-thread drawing, preserved viewport/selection, and `fallback`. Pass `firefox` or `webkit` to `node examples/vanilla/verify-peaks.mjs` for other engines.

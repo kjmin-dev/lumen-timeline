@@ -112,8 +112,8 @@ function StudioFooter({
   return (
     <div className="demo-footer">
       <p className="demo-hint">
-        Drag clips to move or trim, click the ruler to scrub. <kbd>S</kbd> splits, <kbd>T</kbd>{" "}
-        shows takes, <kbd>R</kbd> makes edge drags stretch, <kbd>Ctrl/Cmd+Z</kbd> undoes.
+        Drag to move/trim, click ruler to scrub. <kbd>S</kbd> split, <kbd>T</kbd> takes,{" "}
+        <kbd>R</kbd> stretch, <kbd>Ctrl/Cmd+Z</kbd> undo.
       </p>
       <span className="demo-spacer" />
       <span className="demo-badge" data-demo-backend>
@@ -191,7 +191,7 @@ function StudioDemo(): ReactElement {
   if (!session || !waveforms) {
     return (
       <div className="demo-shell">
-        <p className="demo-hint">Initializing Web Audio &amp; waveforms…</p>
+        <p className="demo-hint">Loading audio…</p>
       </div>
     );
   }
@@ -327,7 +327,7 @@ function SyncDemo(): ReactElement {
   const [pendingA, setPendingA] = useState(0);
   const [pendingB, setPendingB] = useState(0);
   const [offlineB, setOfflineB] = useState(false);
-  const [lastEvent, setLastEvent] = useState("Both editors share one in-memory sequencer.");
+  const [lastEvent, setLastEvent] = useState("Shared in-memory sequencer ready.");
 
   useEffect(() => {
     let active = true;
@@ -358,7 +358,7 @@ function SyncDemo(): ReactElement {
       if (report.type === "status") setStatusB(report.status);
       if (report.type === "pending") setPendingB(report.count);
       if (report.type === "rejected") setLastEvent(`Editor B rejected: ${report.reason}`);
-      if (report.type === "settled") setLastEvent("Editor B settled queued edits on reconnect.");
+      if (report.type === "settled") setLastEvent("Editor B settled queued edits.");
     });
 
     const duration = 20 * hz;
@@ -394,14 +394,14 @@ function SyncDemo(): ReactElement {
             closeB();
             sessionB.disconnect();
             setOfflineB(true);
-            setLastEvent("Editor B disconnected (queue policy): local edits stay queued.");
+            setLastEvent("Editor B offline (queue policy). Edits queued.");
           } else {
             isOffline = false;
             linkB = createDirectChannel();
             closeB = sequencer.connect(linkB.sequencer);
             sessionB.reconnect(linkB.editor);
             setOfflineB(false);
-            setLastEvent("Editor B reconnected: sequencer ordered pending transactions.");
+            setLastEvent("Editor B reconnected. Pending transactions ordered.");
           }
           return isOffline;
         },
@@ -446,8 +446,8 @@ function SyncDemo(): ReactElement {
     return (
       <div className="demo-shell">
         <div className="demo-bar">
-          <strong>Shared session demo</strong>
-          <span className="demo-meta">Connecting two editors to sequencer…</span>
+          <strong>Shared session</strong>
+          <span className="demo-meta">Connecting editors…</span>
         </div>
       </div>
     );

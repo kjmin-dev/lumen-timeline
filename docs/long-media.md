@@ -1,12 +1,12 @@
 # Long media
 
-An editor for sessions of two or three hours cannot hold each asset as one decoded buffer: three hours of 48 kHz stereo is 4.1 GB of samples. `createMediaCache` in `@lumen-timeline/media` reads decoded audio in chunks through a reader the host writes, keeps it within a byte budget, and loads ahead of the playhead. Both transports take it as `media` in place of `resolveBuffer`, and play each clip as a run of chunk-sized segments that follow the clock at every chunk edge. Waveforms of long streams draw from overviews the host computes once. [Plan](plans/long-media.md)
+Multi-hour sessions cannot fit whole decoded buffers in RAM (3 h of 48 kHz stereo = 4.1 GB). `createMediaCache` (`@lumen-timeline/media`) fetches decoded chunks via a host reader within a byte budget and loads ahead. Both transports accept `media` instead of `resolveBuffer`, playing clips as chunk-sized segments locked to the clock at every edge. Long-stream waveforms read precomputed overviews. [Plan](plans/long-media.md)
 
-Run `npm run example:vanilla` and open `/examples/vanilla/long.html` for a three-hour session: two stems under the whole session and 2,400 lines across four speakers, read in ten-second WAV segments behind a bearer token that expires.
+Run `npm run example:vanilla` and open `/examples/vanilla/long.html` for a 3-hour demo: two full-length stems and 2,400 lines across four speakers, read in 10 s WAV segments behind an expiring bearer token.
 
 ## Read media in chunks
 
-The reader is where a host fetches, authenticates and decodes its media. The cache asks it for one chunk at a time, `chunkSeconds` of one stream at a time, on a fixed grid from the stream's first sample:
+The reader fetches, authenticates, and decodes one fixed-grid `chunkSeconds` slice per stream:
 
 ```js title="host.js"
 import { createAudioTransport, createMediaCache } from "@lumen-timeline/media";
@@ -27,17 +27,17 @@ export const media = createMediaCache({ reader, chunkSeconds: 10, budgetBytes: 2
 export const transport = createAudioTransport({ editor, context, catalog, media });
 ```
 
-- **Frames.** Resolve a buffer whose frame 0 is `request.start`, at `request.sampleRate`. It may end early where the stream does, and never holds more than `end - start` frames. `decodeAudioData` resamples to the context's rate, so a catalog read that way lists the context's rate. A chunk read where a growing stream ended is read again once nothing holds it and a waveform source's `length` reaches past it; `diagnostics().regrown` counts such reads.
-- **Sources.** Anything that yields those frames works: segments cut when the media is imported, as above; byte ranges of the original file decoded with WebCodecs `AudioDecoder`, which [`createWebCodecsReader`](#read-mp4-files-by-byte-range) does for MP4 files; or a disk cache in the origin private file system in front of either.
-- **Cancellation.** The signal aborts once nothing needs the chunk: no voice plays it, no waveform reads it, no preload holds it and no transport wants it ahead. Two voices or a voice and a waveform that share a chunk share one read.
-- **Failures.** A read that throws or rejects is reported to the transport's `onError` for each voice that needed it, and in `subscribe` events. The cache does not keep the failure: the next voice or preload that needs the chunk reads it again. A chunk only wanted ahead is retried after one second, doubling to 30.
-- **Catalog.** The transports still plan from the [stream catalog](playback-read-api.md), so each stream's rate and length are known before anything is decoded, from the host's own metadata.
+- **Frames.** Return a buffer whose frame `0` is `request.start` at `request.sampleRate` (may end early at stream end; never exceeds `end - start`). `decodeAudioData` resamples to the context's rate, so list that rate in the catalog. A chunk at a growing stream's end re-reads once unused when a waveform source's `length` passes it (`diagnostics().regrown`).
+- **Sources.** Use pre-cut import segments, byte-range WebCodecs decoding via [`createWebCodecsReader`](#read-mp4-files-by-byte-range) (MP4), or an OPFS disk cache in front of either.
+- **Cancellation.** `signal` aborts once no voice, waveform, preload, or lookahead needs the chunk. Shared chunks share one read.
+- **Failures.** Errors report to `onError` per waiting voice and to `subscribe`. Failures are not cached: the next voice or preload retries; lookahead-only chunks retry after 1 s, doubling to 30 s.
+- **Catalog.** Transports still plan from the [stream catalog](playback-read-api.md) (rates and lengths known before decode).
 
-`resolveBuffer` keeps working as before, one buffer and one node per clip. It suits short assets.
+`resolveBuffer` stays available for short assets (one buffer and node per clip).
 
 ## Authenticated sources
 
-The reader owns its requests, so headers, cookies and signed URLs are the host's choice. This reader refreshes an expired bearer token once and retries, and concurrent reads share one refresh. Each attempt keeps the token it sent and clears the shared one only if it is still that token, so a read refused with an old token does not drop the token another read has just fetched:
+Readers own headers, cookies, and signed URLs. Below, expired bearer tokens refresh once with shared single-flight refresh; each attempt clears the shared token only if it still matches what it sent, so a stale 401 never wipes a fresh token:
 
 ```js title="reader.js"
 let token = null;
@@ -75,11 +75,11 @@ export function createReader(context) {
 }
 ```
 
-Decoded chunks stay in the cache, so a token that expires later does not affect audio already loaded. A reference `<video>` cannot send headers: give it a signed URL, a cookie with `crossorigin="use-credentials"`, or Media Source Extensions fed by the same authenticated fetches.
+Cached decoded chunks survive later token expiry. `<video>` cannot send headers: use signed URLs, cookies with `crossorigin="use-credentials"`, or Media Source Extensions fed by the same fetches.
 
 ## Read MP4 files by byte range
 
-`createWebCodecsReader` is a reader for audio in MP4 and M4A files, the originals as recorded or exported. It reads a file's index once, then fetches only the packets a chunk needs and decodes them with WebCodecs `AudioDecoder`. The host supplies bytes:
+`createWebCodecsReader` indexes MP4/M4A originals once, fetches only needed packet ranges, and decodes via WebCodecs `AudioDecoder`:
 
 ```js title="mp4.js"
 import { createMediaCache, createWebCodecsReader } from "@lumen-timeline/media";
@@ -112,18 +112,18 @@ const { sampleRate, frames } = await reader.describe({
 export const media = createMediaCache({ reader });
 ```
 
-- **Files.** ISO base media files (MP4, M4A, MOV) with their index in a `moov` box (before or after the media) or fragmented MP4 (`sidx` and per-fragment `moof` boxes), plus WebM (`SeekHead`, `Cues` and `Cluster`s) and Ogg (Opus and FLAC, sought by bisection over granule positions). Supported codecs are AAC, Opus and FLAC. The first audio track is read, or the one `trackId(stream)` names; video and other tracks are skipped. Unsupported containers or codecs fail with `ContainerError` (`Mp4Error` is a subclass of `ContainerError`); give those a reader of your own.
-- **Frames.** The stream's frames are the ones the file presents: MP4 edit lists, Opus pre-skip / `CodecDelay` and `DiscardPadding`, and Ogg end granules trim encoder priming and trailing padding, and a leading MP4 empty edit reads as silence. A chunk is decoded at the file's own rate, which `describe` reports for the catalog; the cache asks at that rate.
-- **Reads.** Opening reads only the index: one 64 KiB read when a `moov` or global `sidx` comes first, up to three for a trailing `moov` or WebM `Cues` + final cluster, and two (head and tail) for Ogg. A chunk reads only its packets (or fragments, clusters or pages) and those decoded before it, merging ranges less than `gapBytes` apart, 64 KiB by default, so audio interleaved with video costs a few requests. Each chunk decodes on its own: AAC from two packets earlier and Opus from 400 ms earlier, where it agrees with one continuous decode within 10⁻⁶; FLAC exactly. AAC coded with perceptual noise substitution decodes that noise differently from each starting point, so its chunks differ from one decode by noise at the codec's own level.
-- **Origin private file system.** A `File` is a byte source too: `{ size: file.size, read: (start, end) => file.slice(start, end).arrayBuffer() }`.
-- **Browsers.** On macOS, Chromium and Firefox decoded all three codecs and WebKit AAC and Opus; builds without proprietary codecs, as on Linux, may lack AAC. Where a codec is missing, the read fails and the voice reports it, rather than playing silence.
+- **Files.** ISO BMFF (MP4, M4A, MOV with leading/trailing `moov` or fragmented `sidx`/`moof`), WebM (`SeekHead`, `Cues`, `Cluster`s), and Ogg (Opus/FLAC via granule bisection). Codecs: AAC, Opus, FLAC. Reads the first audio track or `trackId(stream)`, skipping video/other tracks. Unsupported containers/codecs throw `ContainerError` (`Mp4Error` subclasses it).
+- **Frames.** Exposes presented frames: MP4 edit lists, Opus pre-skip/`CodecDelay`/`DiscardPadding`, and Ogg end granules trim priming/padding; leading MP4 empty edits read as silence. Decodes at the file's rate (reported by `describe`).
+- **Reads.** Opening reads only the index: one 64 KiB read (leading `moov`/global `sidx`), up to 3 (trailing `moov` or WebM `Cues` + final cluster), or 2 (Ogg head/tail). Chunk reads fetch only needed packets/fragments/clusters/pages plus preroll, coalescing gaps < `gapBytes` (default 64 KiB). Independent preroll: AAC 2 packets, Opus 400 ms (matches continuous decode within 10⁻⁶), FLAC exact. AAC with perceptual noise substitution varies at codec noise level across start points.
+- **Origin private file system.** Wrap a `File` as `{ size: file.size, read: (start, end) => file.slice(start, end).arrayBuffer() }`.
+- **Browsers.** On macOS, Chromium and Firefox decode all three codecs; WebKit decodes AAC and Opus. Builds without proprietary codecs (e.g., Linux) may lack AAC; missing codecs fail the read instead of playing silence.
 
 ## Load ahead
 
-- **Following the playhead.** Each transport tells the cache which chunks it wants: those under the playhead, then `ahead` seconds after it, 30 by default, then `behind` seconds before it, 5 by default, in that order. It updates the list every 250 ms while playing, and at once when a seek or a pause moves the playhead. Reads for chunks that drop off the list are aborted.
-- **Starting with sound.** With a media cache, `play()` and `audition()` wait at `starting` and a playing seek at `seeking` until the chunks of the second after the position are loaded, for at most two seconds. Playback then starts with its first and next chunk, also when it starts just before a chunk edge.
-- **Order.** At most `concurrency` reads run at once, 4 by default. A voice about to play reads first, then a waveform, then a preload, then chunks wanted ahead.
-- **Preloading.** `media.preload(ranges)` loads stream ranges in sample frames, or the source ranges of planned spans, and keeps them until the returned handle is released. To have a clip ready before it is played, preload its plan:
+- **Following the playhead.** Transports request the playhead chunk, then `ahead` (default 30 s), then `behind` (default 5 s), refreshing every 250 ms while playing and immediately on seek/pause. Dropped chunks abort.
+- **Starting with sound.** With `media`, `play()`/`audition()` wait in `starting` and playing seeks wait in `seeking` for the next 1 s of audio (up to 2 s), starting with both first and next chunk even near an edge.
+- **Order.** `concurrency` defaults to 4. Priority: imminent voice, waveform, preload, lookahead.
+- **Preloading.** `media.preload(ranges)` loads sample-frame ranges or planned spans and pins them until `release()`:
 
 ```js
 const range = { start: clip.start, end: clip.start + clip.duration };
@@ -132,24 +132,24 @@ await hold.settled; // the number of chunks that failed
 hold.release();
 ```
 
-- **What is loaded.** `media.loaded(assetId, streamId, assetVersion)` lists the loaded sample ranges of a stream, merged, for a buffered overlay. `media.subscribe(listener)` hears each chunk that loads, is dropped or fails.
+- **What is loaded.** `media.loaded(assetId, streamId, assetVersion)` returns merged loaded sample ranges for overlays. `media.subscribe(listener)` emits load, drop, and fail events.
 
 ## Memory budget
 
-The cache keeps decoded chunks within `budgetBytes`, 256 MiB by default. A chunk costs its frames times its channels times four bytes: ten seconds of 48 kHz stereo is 3.84 MB, so the default holds about 11 minutes of stereo across all streams. Chunks that a voice plays, a waveform reads or a preload holds are never dropped, even past the budget. Others stay until their room is needed, least recently used first, so seeking back is often warm. Chunks wanted ahead load only while they fit. `media.diagnostics()` reports bytes held and the most ever held, chunks in use, loading and queued, and counts of reads, hits, drops, failures and aborted reads. `media.clear()` drops everything unused.
+Default `budgetBytes` is 256 MiB. Chunk cost = frames × channels × 4 B (10 s of 48 kHz stereo = 3.84 MB, ~11 min total). Chunks held by voices, waveforms, or preloads are never evicted (even past budget); unused chunks evict LRU. Lookahead loads only while fitting. `media.diagnostics()` reports held/peak bytes, in-use/loading/queued chunks, and read/hit/drop/fail/abort counts. `media.clear()` drops unused chunks.
 
 ## Timing
 
-- **Segments.** A clip read through the cache plays as one source node per chunk it crosses. Each segment starts on the output sample where the previous one stopped, and plays exactly the frames of its chunk. Its far edge follows the latest clock anchor: when the clock has moved more than one frame from the segment's nominal length, the segment absorbs the difference, by at most 0.1% of its length, and plays its frames over that length. The video transport's clock therefore stays locked to a stem of any length, and an error never accumulates past one segment.
-- **Clock rate.** The video transport estimates how fast the audio device runs against the video from the frames it presents, over the last two minutes, and books at that rate once the frames span ten seconds and the difference is clear of their jitter. Each frame's anchor is the trimmed mean of the last ten seconds of frames, carried to it at that rate. A segment's far edge, twelve seconds ahead when it is booked, then lands within a fraction of the frame timestamps' jitter instead of 12 s × the clock difference, and a whole-stream node from `resolveBuffer` keeps its lock too. `transport.playback().clockRate` reports the rate in use: audio seconds per second of video, 1 until it is known.
-- **Clip speed.** A retimed clip read through the cache plays as varispeed: each chunk's frames play over its share of the timeline, faster and higher or slower and lower. A `stretch` engine renders a clip from its whole stream, so it applies only to clips given by `resolveBuffer`.
-- **Booking.** Segments are booked two seconds ahead of the playhead, so a long task on the main thread does not open a gap at a chunk edge.
-- **Late audio.** A voice whose first chunk arrives after its place on the timeline joins in time and counts a late start. A segment whose chunk arrives after it was due rejoins where playback is and counts an underrun. `transport.playback()` reports booked nodes, seams, clock corrections, late starts, underruns and, on the video transport, phase resets and the latest phase error. `diagnostics(clipId).segments` counts a voice's booked nodes.
-- **Frame-exact seeks.** Give the video transport `frameRate`, such as `30000 / 1001`, and a seek asks the element for the middle of the frame that holds the target tick, so floating-point rounding at a frame boundary never shows the previous frame. The target tick itself is presented.
+- **Segments.** Cached clips play one source node per chunk, starting on the previous stop sample and playing exact chunk frames. If the clock drifts >1 frame from nominal length, the far edge absorbs the delta (capped at ±0.1%) so error never accumulates past one segment.
+- **Clock rate.** Video transport estimates audio-vs-video rate over the last 2 min of presented frames, applying it once frames span ≥10 s and drift exceeds jitter. Each anchor uses the 10 s trimmed mean carried at that rate, keeping 12 s-ahead segment edges within a fraction of jitter (instead of 12 s × drift) and keeping whole-stream `resolveBuffer` nodes locked. `transport.playback().clockRate` reports audio seconds per video second (`1` until known).
+- **Clip speed.** Cached retimed clips play varispeed. `stretch` requires a full stream, so it applies only to `resolveBuffer`.
+- **Booking.** Segments book 2 s ahead to avoid main-thread stalls at chunk edges.
+- **Late audio.** Late first chunks join in time (late start); late mid-clip segments rejoin at the playhead (underrun). `transport.playback()` reports booked nodes, seams, clock corrections, late starts, underruns, and (video) phase resets and latest phase error. `diagnostics(clipId).segments` counts a voice's booked nodes.
+- **Frame-exact seeks.** With `frameRate` (e.g., `30000 / 1001`), seeks target the frame midpoint to avoid boundary rounding while presenting the target tick.
 
 ## Waveforms of long streams
 
-A zoomed-out view of three hours covers every sample, and building its tiles would read and decode the whole stream. Give each source an overview instead: min/max pairs the host computes once, when the recording is imported, with `buildPeakOverview(samples, 4096)` or its own tool, and stores beside the media. Columns at least `samplesPerPair` wide draw from the overview and read nothing. Closer views build [tiles](waveforms.md) from samples read through the same cache:
+Compute a min/max overview once on import with `buildPeakOverview(samples, 4096)` (or your own tool) so zoomed-out views never decode 3 h of audio. Columns ≥ `samplesPerPair` draw from the overview with zero reads; closer zooms build [tiles](waveforms.md) through the same cache:
 
 ```js title="tiles.js"
 import { createWaveformTiles } from "@lumen-timeline/media";
@@ -182,18 +182,18 @@ export async function createLongTiles(assetIds) {
 
 `npm test` runs `packages/media/test/media-cache.test.ts` and `packages/media/test/long-media.test.ts`:
 
-- chunks on the grid, four reads at a time, progress and merged loaded ranges;
-- a budget that drops the least recently used unused chunk and never one in use, and a shared read aborted only when no holder needs it;
-- reader failures reported and read again, mismatched buffers refused, a short last chunk accepted, disposal;
-- peak sources that read across chunk edges, and a zoomed-out three-hour view drawn from its overview with no read;
-- three hours against a video clock that runs 100 ppm slower than the audio device: with chunks, 1,080 contiguous stem segments, no phase reset and a worst phase error of 1.2 ms, in the ten seconds before the clock rate is known, and after the first minute every segment edge within a sample of the video; with one node per clip, one reset, where at the nominal rate it resets every few minutes;
-- the same sessions booked at the nominal rate and at the estimated one, at ±100 and 30 ppm and with ±1 and ±4 ms of timestamp jitter, and in `clock-rate.test.ts` the estimate through jitter, seeks and late frames ([measurements](plans/long-media-follow-ups.md#measurements));
-- a play, an audition and a playing seek that wait for their audio, loading around a paused playhead, an underrun that rejoins in time, frame-centred seeks and option checks.
+- grid chunks, 4 concurrent reads, progress, merged loaded ranges;
+- LRU eviction sparing in-use chunks; shared reads aborting only when unheld;
+- error reporting/retry, mismatched buffer rejection, short last chunk, disposal;
+- cross-chunk peak sources; zero-read 3 h overview;
+- 3 h vs a 100 ppm slower video clock: chunked plays 1,080 contiguous stem segments, 0 phase resets, 1.2 ms worst phase error (in the first 10 s before clock rate settles), ≤1 sample edge error after 1 min; whole-clip hits 1 reset (vs every few minutes at nominal rate);
+- nominal vs estimated rate at ±100 and 30 ppm with ±1 and ±4 ms jitter; `clock-rate.test.ts` covers jitter, seeks, and late frames ([measurements](plans/long-media-follow-ups.md#measurements));
+- play/audition/playing-seek audio gating, paused lookahead, underrun rejoin, frame-centred seeks, option checks.
 
-`packages/media/test/webcodecs-reader.test.ts` reads the MP4, fragmented MP4, WebM and Ogg fixtures' indexes, edit lists, 64-bit offsets, compact sizes and `sidx`/`Cues`-less fallbacks, and decodes through a fake `AudioDecoder` that trims or misplaces its output.
+`packages/media/test/webcodecs-reader.test.ts` checks MP4, fragmented MP4, WebM, and Ogg indexes, edit lists, 64-bit offsets, compact sizes, `sidx`/`Cues`-less fallbacks, and a fake `AudioDecoder` that trims or misplaces output.
 
-`npm run verify:webcodecs` reads eight tone fixtures (MP4 FLAC/Opus/AAC, fragmented MP4 Opus/AAC, WebM Opus, and Ogg Opus/FLAC) by range request in Chromium (pass `firefox` or `webkit` to `node examples/vanilla/verify-webcodecs.mjs` for the others): FLAC decodes to the tone exactly, Opus and AAC on the right frame, chunks equal one continuous read, a chunk of AAC interleaved with video reads only its own packets, and a codec the browser lacks fails the read.
+`npm run verify:webcodecs` tests 8 tone fixtures (MP4 FLAC/Opus/AAC, fragmented MP4 Opus/AAC, WebM Opus, Ogg Opus/FLAC) by range request in Chromium (`firefox` or `webkit` via `node examples/vanilla/verify-webcodecs.mjs`): exact FLAC, frame-accurate Opus/AAC, chunk equals continuous read, AAC+video reads only audio packets, missing codec fails.
 
-`npm run verify:pcm` renders chunked playback through native nodes at 44.1 and 48 kHz, with 256-frame chunks so a stem crosses twelve edges and two touching clips in one chain start mid-chunk, and compares every frame with the sources.
+`npm run verify:pcm` checks native chunked playback at 44.1 and 48 kHz (256-frame chunks, 12 stem edges, 2 touching clips starting mid-chunk) against sources.
 
-`npm run verify:long` plays the three-hour example in Chromium with eight-second tokens and a 192 MiB budget. Playback starts and ten seeks across the session land with their audio, playback runs on across chunk edges with no underrun or late start, the cache never holds more than its budget, expired tokens are refused and refreshed with no failed read, and the whole session draws from overviews without building a tile. Pass `firefox` or `webkit` to `node examples/vanilla/verify-long.mjs` for the other engines, and `--record` to write the [measurements](measurements/long-media.json). On an Apple M2 Pro in Chromium, a seek to audio not in the cache reached sound in a median of 0.33 s, most of it the example server synthesizing the segment, and one to cached audio in 0.08 s. The JavaScript heap stayed at 6 MB; decoded audio lives outside it.
+`npm run verify:long` runs the 3 h demo in Chromium (8 s tokens, 192 MiB budget): startup, 10 seeks with audio, 0 underruns/late starts across edges, budget respected, token refresh with 0 failed reads, zero-tile overview draw (`firefox` or `webkit` via `node examples/vanilla/verify-long.mjs`; `--record` writes [measurements](measurements/long-media.json)). Apple M2 Pro / Chromium: uncached seek to sound 0.33 s median (mostly server synthesis), cached 0.08 s, JS heap flat at 6 MB (decoded audio lives outside JS heap).

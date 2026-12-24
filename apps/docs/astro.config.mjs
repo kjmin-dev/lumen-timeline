@@ -25,7 +25,7 @@ export default defineConfig({
         },
       ],
       description:
-        "A JavaScript framework for browser-based audio and video editors: headless editing core, sample-accurate Web Audio transports, GPU timeline rendering, waveform workers, optional sync and React, Svelte, SolidJS and Vue wrappers.",
+        "JavaScript framework for browser audio/video editors: headless core, sample-accurate Web Audio, GPU timeline, waveform workers, optional sync, React/Svelte/SolidJS/Vue wrappers.",
       defaultLocale: "root",
       locales: {
         root: { label: "English", lang: "en" },
@@ -41,7 +41,7 @@ export default defineConfig({
         starlightLlmsTxt({
           projectName: "Lumen Timeline",
           description:
-            "Lumen Timeline is a JavaScript framework for building browser-based audio and video editors. The headless @lumen-timeline/core package owns 282,240,000 Hz project ticks, transactional clip/take/marker editing, selective history and pure audio planning; @lumen-timeline/media drives video and audio-only Web Audio transports and a Rust SIMD waveform tile worker; @lumen-timeline/timeline renders one CPU layout through WebGL2, WebGPU or Canvas 2D; @lumen-timeline/sync provides optional server-free session convergence; and thin wrappers ship for React 19, Svelte 5, SolidJS 2 and Vue 3.",
+            "JavaScript framework for browser audio/video editors. @lumen-timeline/core: headless 282,240,000 Hz ticks, transactional clip/take/marker edits, selective history, pure audio planning. @lumen-timeline/media: video/audio-only Web Audio transports, Rust SIMD waveform tile worker. @lumen-timeline/timeline: one CPU layout via WebGL2, WebGPU, or Canvas 2D. @lumen-timeline/sync: optional server-free convergence. Wrappers: React 19, Svelte 5, SolidJS 2, Vue 3.",
           // The Korean pages translate the English ones; one language is enough for a model.
           exclude: ["ko/**"],
           customSelectors: {
@@ -81,8 +81,8 @@ export default defineConfig({
           items: [{ autogenerate: { directory: "benchmarks" } }],
         },
         {
-          label: "Hosting this site",
-          translations: { ko: "사이트 호스팅" },
+          label: "Hosting",
+          translations: { ko: "호스팅" },
           items: [{ slug: "hosting" }],
         },
       ],
