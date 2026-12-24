@@ -584,6 +584,11 @@ async fn main() -> Result<()> {
 
     let mut config = moq_tokio::connect::Config::default();
     config.url = Some(args.connect.clone());
+    // The relay's and the publisher's own setting: a host without IPv6 cannot open the default,
+    // dual-stack address, and needs `0.0.0.0:0` here.
+    if let Ok(bind) = std::env::var("MOQ_CONNECT_BIND") {
+        config.bind = Some(bind.parse().context("MOQ_CONNECT_BIND is not an address")?);
+    }
     let client = config.init(Default::default())?;
     eprintln!("recording {} into {}", args.broadcast, args.out);
 

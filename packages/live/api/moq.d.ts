@@ -39,6 +39,11 @@ export interface MoqEdge {
      * expire. A connection that is up stays up.
      */
     setUrl(url: URL): void;
+    /**
+     * How often the player stopped presenting frames of a live broadcast and was started again.
+     * `@moq/watch` does not come back by itself from a decoder that failed or went silent.
+     */
+    restarts(): number;
     /** Calls the listener when the connection's state changes. */
     subscribeStatus(listener: (status: string) => void): () => void;
     close(): void;
@@ -46,7 +51,9 @@ export interface MoqEdge {
 /**
  * Plays a broadcast at its live edge with `@moq/watch` and presents the media
  * timestamp of the frame the player last drew, which it reports as
- * `renderer.out.timestamp` in the same animation frame as the drawing.
+ * `renderer.out.timestamp` in the same animation frame as the drawing. The page
+ * has no `WebSocketStream` while an edge is open: Chromium's crashes the page
+ * when a connection over it drops.
  */
 export declare function createMoqEdge(options: MoqEdgeOptions): MoqEdge;
 export interface IndexFeedOptions {

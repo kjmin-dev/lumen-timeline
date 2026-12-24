@@ -53,6 +53,7 @@ function fixture(
   const nodes = [],
     errors = [];
   const ctx = {
+    state: "running",
     currentTime: 0,
     sampleRate: rate,
     getOutputTimestamp() {

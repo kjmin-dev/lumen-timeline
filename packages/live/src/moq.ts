@@ -1,5 +1,6 @@
 import * as Watch from "@moq/watch";
 import { parseEntry, type IndexEntry } from "./recording.ts";
+import { watchStall } from "./stall.ts";
 import type { EdgeSource } from "./types.ts";
 
 /** The catalog clock counts from here: 2020-01-01T00:00:00Z. */
@@ -44,27 +45,61 @@ export interface MoqEdge {
    * expire. A connection that is up stays up.
    */
   setUrl(url: URL): void;
+  /**
+   * How often the player stopped presenting frames of a live broadcast and was started again.
+   * `@moq/watch` does not come back by itself from a decoder that failed or went silent.
+   */
+  restarts(): number;
   /** Calls the listener when the connection's state changes. */
   subscribeStatus(listener: (status: string) => void): () => void;
   close(): void;
 }
 
+let hiding = 0;
+let hidden: PropertyDescriptor | undefined;
+
+/**
+ * Hides Chromium's `WebSocketStream` from `@moq/net`, which then falls back to
+ * a plain `WebSocket`, as in every other browser. Chromium 156 to 159 crash the
+ * page when a `WebSocketStream`'s peer goes away with a write in flight, as when
+ * the network drops while the connection runs over WebSocket. `@moq/net` looks
+ * the global up each time it connects and takes no other implementation, so it
+ * stays hidden while an edge is open. Returns what puts it back.
+ */
+function hideWebSocketStream(): () => void {
+  if (hiding++ === 0) {
+    hidden = Object.getOwnPropertyDescriptor(globalThis, "WebSocketStream");
+    if (hidden) Reflect.deleteProperty(globalThis, "WebSocketStream");
+  }
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    if (--hiding === 0 && hidden) Object.defineProperty(globalThis, "WebSocketStream", hidden);
+  };
+}
+
 /**
  * Plays a broadcast at its live edge with `@moq/watch` and presents the media
  * timestamp of the frame the player last drew, which it reports as
- * `renderer.out.timestamp` in the same animation frame as the drawing.
+ * `renderer.out.timestamp` in the same animation frame as the drawing. The page
+ * has no `WebSocketStream` while an edge is open: Chromium's crashes the page
+ * when a connection over it drops.
  */
 export function createMoqEdge(options: MoqEdgeOptions): MoqEdge {
   const { Signals, Net } = Watch;
   const paused = new Signals.Signal(false);
   const muted = new Signals.Signal(false);
   const address = new Signals.Signal<URL | undefined>(options.url);
+  const enabled = new Signals.Signal(true);
+  const showWebSocketStream = hideWebSocketStream();
   const connection = new Net.Connection({ url: address, enabled: true });
   const player = new Watch.Player({
     origin: connection.origin,
     probe: connection.probe,
     name: Net.Path.from(options.broadcast),
     canvas: options.canvas,
+    enabled,
     paused,
     muted,
     ...(options.delay === undefined || options.delay === "auto"
@@ -72,6 +107,22 @@ export function createMoqEdge(options: MoqEdgeOptions): MoqEdge {
       : { delay: Net.Time.Milli(options.delay) }),
   });
   const timestamp = player.renderer.out.timestamp;
+
+  let restarts = 0;
+  const stopWatch = watchStall({
+    expected: () =>
+      !paused.peek() &&
+      connection.status.peek() === "connected" &&
+      player.broadcast.out.active.peek() !== undefined &&
+      player.renderer.out.visible.peek(),
+    presented: () => timestamp.peek(),
+    restart() {
+      restarts++;
+      // Disabling drops the subscriptions and decoders; the next turn makes new ones.
+      enabled.set(false);
+      setTimeout(() => enabled.set(true));
+    },
+  });
 
   const source: EdgeSource = {
     presented() {
@@ -123,12 +174,15 @@ export function createMoqEdge(options: MoqEdgeOptions): MoqEdge {
       next = url;
       takeUrl(connection.status.peek());
     },
+    restarts: () => restarts,
     subscribeStatus: (listener) =>
       connection.status.subscribe((status) => listener(String(status))),
     close() {
       stopUrl();
+      stopWatch();
       player.close();
       connection.close();
+      showWebSocketStream();
     },
   };
 }

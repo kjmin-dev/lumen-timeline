@@ -15,3 +15,4 @@ export { createRecordingAudio } from "./audio.ts";
 export type { RecordingAudio, RecordingAudioOptions } from "./audio.ts";
 export { fragmentSamples, initDefaults } from "./fmp4.ts";
 export type { FragmentSample } from "./fmp4.ts";
+export { watchStall, type StallWatch } from "./stall.ts";
