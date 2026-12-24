@@ -100,7 +100,7 @@ function resolveRepoPath(sourceFile: string, targetPath: string): string {
 /**
  * Rewrites relative Markdown links outside fenced code blocks:
  * - links to mapped docs pages become site-root routes (`/guides/editing/#takes`)
- * - links to repo-only artifacts (`docs/plans/*`, `docs/measurements/*`, `README.md`) become
+ * - links to repo-only artifacts (`docs/plans/*`, `docs/measurements/*`, `README.md`, `LICENSE`) become
  *   GitHub links under `REPO`
  * Throws if any relative `.md` or `.json` link cannot be mapped.
  */
@@ -142,7 +142,8 @@ export function rewriteDocLinks(
         if (
           repoPath.startsWith("docs/plans/") ||
           repoPath.startsWith("docs/measurements/") ||
-          repoPath === "README.md"
+          repoPath === "README.md" ||
+          repoPath === "LICENSE"
         ) {
           return `](${REPO}/${repoPath}${hashPart}${suffix})`;
         }

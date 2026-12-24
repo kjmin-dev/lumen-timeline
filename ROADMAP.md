@@ -34,7 +34,7 @@ The vanilla Canvas 2D example connects selection, seeking, pointer and keyboard 
 
 ## After the first release
 
-One plan is under way: [a timeline on a live broadcast](docs/plans/live-timeline.md) carried over Media over QUIC. Steps L1 to L4 are delivered: a timeline whose playhead follows `@moq/watch`'s player at the live edge, schema 3's clips that follow a growing stream, a Rust recorder writing fragments, an index and peaks, a live API that cuts clips at keyframes, and one transport that moves between the edge and the recording. [A timeline on a live broadcast](docs/live-timeline.md) describes them and the `verify:live-*` traces that check them in three engines. L0, a license file and published packages, and L5, the public demo, are open.
+One plan is under way: [a timeline on a live broadcast](docs/plans/live-timeline.md) carried over Media over QUIC. Steps L1 to L4 are delivered: a timeline whose playhead follows `@moq/watch`'s player at the live edge, schema 3's clips that follow a growing stream, a Rust recorder writing fragments, an index and peaks, a live API that cuts clips at keyframes, and one transport that moves between the edge and the recording. [A timeline on a live broadcast](docs/live-timeline.md) describes them and the `verify:live-*` traces that check them in three engines. L0 is ready to publish: the packages are at 0.1.0 under the MIT license, and `npm run pack:check` installs and loads them outside the repository. Publishing them to npm, and L5, the public demo, are open.
 
 ## Wrapper acceptance tests
 

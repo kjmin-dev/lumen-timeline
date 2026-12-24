@@ -1,7 +1,27 @@
 {
   "name": "@lumen-timeline/core",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Headless editing engine for audio and video timelines: commands, exact time, history and versioned project JSON",
+  "keywords": [
+    "audio-editor",
+    "editor",
+    "headless",
+    "timeline",
+    "undo-redo",
+    "video-editor"
+  ],
+  "homepage": "https://lumen-timeline.studiocyf.app",
+  "bugs": "https://github.com/kjmin-dev/lumen-timeline/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kjmin-dev/lumen-timeline.git",
+    "directory": "packages/core"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
   "type": "module",
   "exports": {
     ".": {
@@ -14,5 +34,8 @@
       "types": "./dist/internal.d.ts",
       "default": "./dist/internal.js"
     }
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -51,6 +51,7 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run dist:check
+      - run: npm run pack:check
       - run: npm run parity
       - run: npm run api:check
       - run: npm run docs:check

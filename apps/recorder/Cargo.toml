@@ -4,6 +4,7 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.95"
 publish = false
+license = "MIT"
 description = "Records a Media over QUIC broadcast as CMAF fragments, an index and waveform peaks"
 
 [dependencies]
