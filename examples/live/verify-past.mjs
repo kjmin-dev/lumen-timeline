@@ -1,8 +1,8 @@
 // Step L3's gates in docs/plans/live-timeline.md for the past, over a local relay with the
 // recorder running:
 // - Seeks into the past: 100 seeded seeks inside the recorded range present the frame of their
-//   tick, read from the recording element's pixels. So do 100 more, each far enough back that
-//   what surrounds its target is no longer buffered and is appended again as it lands.
+//   tick, read from the recording element's pixels. So do 200 more, back
+//   and forth between the recording's start and end, each past what is buffered.
 // - Changing source: 100 seeded changes between the edge and the past, mixed with seeks and with
 //   fragment requests stalled at random: the two sources are never audible together, and once
 //   everything has landed exactly one is, the one the transport names, while it plays.
@@ -131,8 +131,7 @@ try {
   const far = Array.from({ length: 200 }, (_, at) =>
     Math.floor((at % 2 ? 2 + place() * 5 : 17 + place() * 1.5) * hz),
   );
-  const back = (await l(present, far)).filter((_, at) => at % 2);
-  wrong += check(back, "seeks far back");
+  wrong += check(await l(present, far), "seeks between the start and the end");
   assert.equal(wrong, 0, "every seek presents the frame of its tick");
 
   // ------------------------------------------------------------ 100 changes of source

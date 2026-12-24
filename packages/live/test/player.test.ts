@@ -35,6 +35,8 @@ class FakeVideo extends EventTarget {
 
 /** Appends are recorded by the one byte each fake object holds. */
 const appended: number[] = [];
+/** The start of each range removed, in seconds. */
+const removed: number[] = [];
 
 class FakeBuffer extends EventTarget {
   updating = false;
@@ -44,7 +46,8 @@ class FakeBuffer extends EventTarget {
     if (first !== undefined) appended.push(first);
     this.#update();
   }
-  remove() {
+  remove(start: number) {
+    removed.push(start);
     this.#update();
   }
   #update() {
@@ -70,7 +73,6 @@ class FakeMediaSource extends EventTarget {
   endOfStream() {}
 }
 
-const INIT = 255;
 const settle = async () => {
   for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
 };
@@ -104,13 +106,22 @@ async function open(t: test.TestContext) {
     })),
   );
   const video = new FakeVideo();
+  let stalled = Promise.resolve();
+  /** Holds every fetch from now on until the function it returns is called. */
+  const stall = () => {
+    let go = () => {};
+    stalled = new Promise((resolve) => (go = resolve));
+    return go;
+  };
   const player = createRecordingPlayer({
     // @ts-expect-error -- The members of the element that the player uses.
     video,
     index,
     url: (key) => new URL("http://fake/" + key),
-    fetch: async (url) =>
-      new Response(new Uint8Array([Number(new Request(url).url.split("/").at(-1))])),
+    fetch: async (url) => {
+      await stalled;
+      return new Response(new Uint8Array([Number(new Request(url).url.split("/").at(-1))]));
+    },
   });
   t.after(() => {
     player.dispose();
@@ -120,64 +131,83 @@ async function open(t: test.TestContext) {
   await player.ready;
   await settle();
   // Far ahead, so what surrounds a target near the start is no longer buffered.
-  await player.prepare(25 * hz);
+  await player.prepare(25.5 * hz);
   video.currentTime = 25.5;
   video.land();
   video.present(25.5);
   await settle();
   appended.length = 0;
-  return { player, video };
+  return { player, video, stall };
 }
 
 const sorted = (list: readonly number[]) => list.toSorted((a, b) => a - b);
 
-test("a seek back appends nothing behind its target until its frame is presented", async (t) => {
+test("a seek back appends nothing behind its target, then or later", async (t) => {
   const { player, video } = await open(t);
   await player.prepare(5.5 * hz);
   assert.deepEqual(sorted(appended), [5, 6], "the target and the second after it");
   video.currentTime = 5.5;
   await settle();
-  assert.ok(!appended.includes(INIT));
-  assert.deepEqual(
-    appended.filter((at) => at < 5),
-    [],
-    "nothing behind the target while seeking",
-  );
-  assert.ok(appended.includes(10), "what follows the target is not held");
+  const ahead = [5, 6, 7, 8, 9, 10, 11, 12, 13];
+  assert.deepEqual(sorted(appended), ahead);
   video.land();
-  video.present(25.5);
-  await settle();
-  assert.ok(!appended.some((at) => at < 5), "nor while the frame before the seek is shown");
   video.present(5.5);
   await settle();
-  assert.deepEqual(sorted(appended.filter((at) => at < 5)), [0, 1, 2, 3, 4]);
+  assert.deepEqual(sorted(appended), ahead);
+  await player.prepare(3.5 * hz);
+  assert.deepEqual(sorted(appended), [3, 4, ...ahead], "a scrub back fetches what it needs");
 });
 
-test("a seek that presents no frame holds nothing for long", async (t) => {
+test("a seek ahead removes nothing until its frame is presented", async (t) => {
   const { player, video } = await open(t);
   await player.prepare(5.5 * hz);
   video.currentTime = 5.5;
   video.land();
+  video.present(5.5);
+  await settle();
+  removed.length = 0;
+  await player.prepare(27.5 * hz);
+  video.currentTime = 27.5;
+  video.land();
+  video.present(5.5);
+  await settle();
+  assert.deepEqual(removed, [], "nothing while the frame before the seek is shown");
+  video.present(27.5);
+  await settle();
+  assert.deepEqual(sorted(removed), [5, 6, 7, 8, 9, 10, 11, 12, 13]);
+});
+
+test("fragments still on their way when a seek leaves them behind are not appended", async (t) => {
+  const { player, video, stall } = await open(t);
+  await player.prepare(5.5 * hz);
+  const go = stall();
+  video.currentTime = 5.5;
+  await settle();
+  const ahead = player.prepare(20.5 * hz);
+  go();
+  await ahead;
+  await settle();
+  assert.deepEqual(
+    appended.filter((at) => at > 6 && at < 20),
+    [],
+  );
+  assert.ok(appended.includes(20) && appended.includes(21));
+});
+
+test("a seek that presents no frame holds removals for half a second", async (t) => {
+  const { player, video } = await open(t);
+  await player.prepare(5.5 * hz);
+  video.currentTime = 5.5;
+  video.land();
+  video.present(5.5);
+  await settle();
+  removed.length = 0;
+  await player.prepare(27.5 * hz);
+  video.currentTime = 27.5;
+  video.land();
+  await settle();
+  assert.deepEqual(removed, []);
   await new Promise((resolve) => setTimeout(resolve, 600));
   await settle();
-  assert.deepEqual(sorted(appended.filter((at) => at < 5)), [0, 1, 2, 3, 4]);
-});
-
-test("a newer seek does not wait for the one it replaces", async (t) => {
-  const { player, video } = await open(t);
-  await player.prepare(5.5 * hz);
-  video.currentTime = 5.5;
-  await settle();
-  // The element is still seeking to 5.5 s, with the fragments at 2.5 s fetched and held.
-  await player.prepare(2.5 * hz);
-  assert.deepEqual(sorted(appended.filter((at) => at < 5)), [2, 3]);
-  video.currentTime = 2.5;
-  await settle();
-  assert.ok(appended.includes(4), "now ahead of the target, so no longer held");
-  assert.ok(!appended.includes(0) && !appended.includes(1));
-  video.land();
-  video.present(2.5);
-  await settle();
-  assert.deepEqual(sorted(appended.filter((at) => at < 5)), [0, 1, 2, 3, 4]);
-  assert.equal(new Set(appended).size, appended.length, "each fragment is appended once");
+  assert.ok(removed.length > 0);
 });

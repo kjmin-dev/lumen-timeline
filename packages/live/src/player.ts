@@ -11,7 +11,10 @@ export interface RecordingPlayerOptions {
   readonly url: (key: string) => URL;
   /** Seconds of media kept appended ahead of the playhead. Defaults to 8. */
   readonly ahead?: number | undefined;
-  /** Seconds kept behind it, which a short scrub back finds without a fetch. Defaults to 8. */
+  /**
+   * Seconds kept behind it of what was played or sought, which a short scrub back finds without
+   * a fetch. Defaults to 8.
+   */
   readonly behind?: number | undefined;
   readonly fetch?: typeof fetch | undefined;
 }
@@ -37,7 +40,8 @@ export interface RecordingPlayer {
    * Appends every track's fragment at `tick` and the second after it, and
    * resolves once they are buffered. The element can only seek to what it
    * holds: a live source's seekable range is what is buffered, and a seek
-   * past it lands at its end.
+   * past it lands at its end. The buffers are then left alone until the element
+   * has moved and presents its frame. A newer call replaces one still waiting.
    */
   prepare(tick: Tick): Promise<void>;
   diagnostics(): RecordingPlayerDiagnostics;
@@ -71,6 +75,13 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
   let disposed = false;
   // Fragments wait until every buffer holds its initialization segment.
   let opened = false;
+  // Where the element is about to be moved, in seconds, from `prepare` until it seeks there.
+  let goal: number | undefined;
+  // From `prepare`, or from a seek of the element's own, until the seek's frame is presented.
+  let settling = false;
+  let shown = false;
+  let seeks = 0;
+  let late: ReturnType<typeof setTimeout> | undefined;
   const objectUrl = URL.createObjectURL(media);
   video.src = objectUrl;
 
@@ -136,13 +147,21 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
     });
   }
 
-  /** Appends to one track's buffer after whatever that track has queued. */
-  function append(track: string, bytes: ArrayBuffer): Promise<void> {
+  /**
+   * Appends to one track's buffer after whatever that track has queued, unless
+   * `wanted` says by then that it no longer is.
+   */
+  function append(
+    track: string,
+    bytes: ArrayBuffer,
+    wanted: () => boolean = () => true,
+  ): Promise<void> {
     const buffer = buffers.get(track);
     if (!buffer) return Promise.resolve();
     const run = (queues.get(track) ?? Promise.resolve()).then(async () => {
       if (disposed) return;
       await settled(buffer);
+      if (!wanted()) return;
       buffer.appendBuffer(bytes);
       await settled(buffer);
     });
@@ -176,10 +195,18 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
     };
   }
 
-  /** Fetches and appends the fragments of the window around the playhead that are missing. */
+  /** Where the element is, or is about to be. */
+  const position = (): number => goal ?? video.currentTime;
+
+  /**
+   * Fetches and appends the fragments from the playhead on that are missing, and
+   * removes those far behind it. Nothing is appended behind the playhead: WebKit
+   * presents the frames of a fragment appended there, paused or seeking, and can
+   * stay on the last of them. Nor is anything removed until a seek has settled.
+   */
   function feed(): void {
     if (disposed || !opened) return;
-    const at = video.currentTime;
+    const at = position();
     const wanted = window(at);
     for (const track of tracks) {
       const have = appended.get(track);
@@ -188,14 +215,14 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
       for (const fragment of index.fragments(track)) {
         const span = index.ticksOf(fragment);
         if (span.end <= wanted.start || span.start >= wanted.end) {
-          if (have.has(fragment.seq) && span.end < wanted.start - TICKS_PER_SECOND) {
+          if (!settling && have.has(fragment.seq) && span.end < wanted.start - TICKS_PER_SECOND) {
             have.delete(fragment.seq);
             remove(track, seconds(span.start), seconds(span.end));
             evicted++;
           }
           continue;
         }
-        if (!have.has(fragment.seq)) missing.push(fragment);
+        if (!have.has(fragment.seq) && seconds(span.end) > at) missing.push(fragment);
       }
       // Nearest the playhead first, so a seek lands before the window fills.
       missing.sort(
@@ -209,72 +236,6 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
 
   // Appends in flight, by fragment, so a seek can wait for the ones it lands in.
   const inflight = new Map<number, Promise<void>>();
-  // Fragments the next seek waits for, which are never held.
-  const urgent = new Set<number>();
-  // Fetched fragments held until the element shows its seek's frame, by what lets each one go.
-  const held = new Map<number, () => void>();
-  // From the start of a seek until its frame is presented.
-  let settling = false;
-  let shown = false;
-  let seeks = 0;
-  let late: ReturnType<typeof setTimeout> | undefined;
-
-  /**
-   * Waits, until a seek's frame is presented, before a fragment behind its
-   * target is appended. WebKit runs through the frames of a fragment appended
-   * there on its way to the target, and shows them. The fragments at the target
-   * and after it are not held: the seek may need them to land.
-   */
-  async function clearOfSeek(fragment: FragmentEntry): Promise<void> {
-    while (
-      !disposed &&
-      !urgent.has(fragment.seq) &&
-      settling &&
-      seconds(index.ticksOf(fragment).end) <= video.currentTime
-    )
-      await new Promise<void>((resolve) => held.set(fragment.seq, resolve));
-  }
-
-  function release(): void {
-    const waiting = [...held.values()];
-    held.clear();
-    for (const go of waiting) go();
-  }
-
-  function settle(): void {
-    clearTimeout(late);
-    settling = false;
-    release();
-  }
-
-  function onSeeking(): void {
-    clearTimeout(late);
-    const seek = ++seeks;
-    settling = true;
-    shown = false;
-    const look: VideoFrameRequestCallback = (_now, frame) => {
-      if (disposed || seek !== seeks || !settling) return;
-      shown = Math.abs(frame.mediaTime - video.currentTime) < 0.1;
-      if (!shown) video.requestVideoFrameCallback(look);
-      else if (!video.seeking) settle();
-    };
-    if ("requestVideoFrameCallback" in video) video.requestVideoFrameCallback(look);
-    else shown = true;
-    feed();
-    // The target may have moved ahead of what an earlier seek held, so each is checked again.
-    release();
-  }
-
-  function onSeeked(): void {
-    if (video.seeking) return;
-    if (shown) settle();
-    else {
-      // No frame is presented in a hidden page, or when the seek lands on the one shown.
-      clearTimeout(late);
-      late = setTimeout(settle, 500);
-    }
-  }
-
   /** Fetches and appends one fragment unless it is appended or on its way. */
   function ensure(track: string, fragment: FragmentEntry): Promise<void> {
     const have = appended.get(track);
@@ -283,21 +244,20 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
     if (!have || have.has(fragment.seq)) return Promise.resolve();
     have.add(fragment.seq);
     const run = load(fragment.key)
-      .then(async (bytes) => {
-        await clearOfSeek(fragment);
-        await append(track, bytes);
-      })
-      .then(() => {
-        counts[track] = (counts[track] ?? 0) + 1;
-      })
+      .then((bytes) =>
+        append(track, bytes, () => {
+          // The playhead can have passed it, or a seek left it behind, since it was asked for.
+          const wanted = seconds(index.ticksOf(fragment).end) > position();
+          if (wanted) counts[track] = (counts[track] ?? 0) + 1;
+          else have.delete(fragment.seq);
+          return wanted;
+        }),
+      )
       .catch((failure: unknown) => {
         have.delete(fragment.seq);
         if (!disposed) error = String(failure);
       })
-      .finally(() => {
-        inflight.delete(fragment.seq);
-        urgent.delete(fragment.seq);
-      });
+      .finally(() => inflight.delete(fragment.seq));
     inflight.set(fragment.seq, run);
     return run;
   }
@@ -319,6 +279,45 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
     video.currentTime = seconds(index.ticksOf(next).start) + 0.001;
   }
 
+  /** Ends a seek: what it held back is done now. */
+  function settle(): void {
+    clearTimeout(late);
+    if (disposed) return;
+    settling = false;
+    goal = undefined;
+    feed();
+  }
+
+  /** Settles after half a second, for a seek whose frame is not presented, as in a hidden page. */
+  function settleLater(): void {
+    clearTimeout(late);
+    late = setTimeout(settle, 500);
+  }
+
+  function onSeeking(): void {
+    const seek = ++seeks;
+    clearTimeout(late);
+    // An earlier seek can start while the next one is prepared.
+    if (goal !== undefined && Math.abs(goal - video.currentTime) < 0.1) goal = undefined;
+    settling = true;
+    shown = false;
+    const look: VideoFrameRequestCallback = (_now, frame) => {
+      if (disposed || seek !== seeks || !settling) return;
+      shown = Math.abs(frame.mediaTime - video.currentTime) < 0.1;
+      if (!shown) video.requestVideoFrameCallback(look);
+      else if (!video.seeking && goal === undefined) settle();
+    };
+    if ("requestVideoFrameCallback" in video) video.requestVideoFrameCallback(look);
+    else shown = true;
+    feed();
+  }
+
+  function onSeeked(): void {
+    if (video.seeking || goal !== undefined) return;
+    if (shown) settle();
+    else settleLater();
+  }
+
   const { signal } = controller;
   video.addEventListener("seeking", onSeeking, { signal });
   video.addEventListener("seeked", onSeeked, { signal });
@@ -332,21 +331,24 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
     async prepare(tick) {
       await ready;
       if (disposed) return;
+      const target = seconds(tick);
       const until = tick + TICKS_PER_SECOND;
-      const waits: Promise<void>[] = [];
-      for (const track of tracks)
-        for (const fragment of index.fragments(track)) {
-          const span = index.ticksOf(fragment);
-          if (span.end <= tick || span.start >= until) continue;
-          const wait = ensure(track, fragment);
-          if (inflight.has(fragment.seq)) {
-            urgent.add(fragment.seq);
-            held.get(fragment.seq)?.();
-            held.delete(fragment.seq);
+      goal = target;
+      settling = true;
+      clearTimeout(late);
+      // Twice, for a fragment that was let go as this seek began.
+      for (let pass = 0; pass < 2; pass++) {
+        const waits: Promise<void>[] = [];
+        for (const track of tracks)
+          for (const fragment of index.fragments(track)) {
+            const span = index.ticksOf(fragment);
+            if (span.end > tick && span.start < until) waits.push(ensure(track, fragment));
           }
-          waits.push(wait);
-        }
-      await Promise.all(waits);
+        await Promise.all(waits);
+      }
+      await Promise.all(queues.values());
+      // The caller moves the element now. If it does not, the player goes on where it is.
+      if (goal === target) settleLater();
     },
     diagnostics() {
       const buffered: { [track: string]: [number, number][] } = {};
@@ -365,7 +367,6 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
       disposed = true;
       controller.abort();
       clearTimeout(late);
-      release();
       unsubscribe();
       if (media.readyState === "open") {
         try {
