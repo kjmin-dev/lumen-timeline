@@ -84,7 +84,8 @@ async function open(t: test.TestContext) {
   t.mock.method(URL, "createObjectURL", () => "blob:fake");
   t.mock.method(URL, "revokeObjectURL", () => {});
   const index = createRecordingIndex({
-    version: 1,
+    version: 2,
+    index: { pageEntries: 256, first: 0 },
     broadcast: "test",
     origin: 0,
     started: 0,

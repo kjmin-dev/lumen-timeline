@@ -4,8 +4,8 @@ import type { TimelineOptions, TimelineTransport } from "@lumen-timeline/timelin
 export type TimelineProps = TimelineOptions;
 /**
  * Mounts the timeline view in a `div` once Vue has mounted the component, and
- * disposes it before unmount. A different `editor`, `transport` or `renderer`
- * mounts a new view; every other prop reaches the mounted view through
+ * disposes it before unmount. A different `editor`, `transport`,
+ * `renderer` or `streams` mounts a new view; every other prop reaches the mounted view through
  * `view.update`, which ignores equal values. The template ref exposes `view`.
  * Nothing is mounted on the server. Props are read raw, so an editor kept in a
  * deep `ref` still reaches the view as the object the host made.

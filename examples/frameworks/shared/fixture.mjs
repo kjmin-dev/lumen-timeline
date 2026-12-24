@@ -235,6 +235,7 @@ export function initialControls({ timeline = true, renderer = "auto" } = {}) {
     panels: true,
     pair: "a",
     renderer,
+    streams: false,
     options: {
       pixelsPerSecond: 40,
       snap: { gridTicks: hz / 10 },
@@ -244,10 +245,15 @@ export function initialControls({ timeline = true, renderer = "auto" } = {}) {
   };
 }
 
-/** The view options of a controls state, with the host's waveform provider. */
+/** The view options of a controls state, with the host's waveform provider and growing streams. */
 export function viewOptions(host, state) {
   const { waveforms, ...options } = state.options;
-  return { ...options, waveforms: waveforms ? host.tiles : undefined, renderer: state.renderer };
+  return {
+    ...options,
+    waveforms: waveforms ? host.tiles : undefined,
+    renderer: state.renderer,
+    streams: state.streams ? host.streams : undefined,
+  };
 }
 
 /**

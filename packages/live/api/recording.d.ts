@@ -27,8 +27,16 @@ export interface RecordingPeaks {
     readonly samplesPerPair: number;
     readonly pagePairs: number;
 }
+/**
+ * How the index is stored: `pageEntries` entries to a page, by their `seq`, under
+ * `indexPageKey`. Retention deletes whole pages; `first` is the first one left.
+ */
+export interface RecordingIndexLayout {
+    readonly pageEntries: number;
+    readonly first: number;
+}
 export interface RecordingManifest {
-    readonly version: 1;
+    readonly version: 2;
     readonly broadcast: string;
     /** The timestamp of tick zero, or `null` before the first video group is recorded. */
     readonly origin: number | null;
@@ -37,8 +45,11 @@ export interface RecordingManifest {
     readonly tracks: {
         readonly [name: string]: RecordingTrack;
     };
+    readonly index: RecordingIndexLayout;
     readonly peaks?: RecordingPeaks | undefined;
 }
+/** The object key of a page of the index. */
+export declare const indexPageKey: (page: number) => string;
 /** One recorded group: a CMAF fragment file. */
 export interface FragmentEntry {
     readonly seq: number;
@@ -78,7 +89,7 @@ export type IndexEntry = FragmentEntry | GapEntry | PruneEntry;
 export declare function parseManifest(value: unknown): RecordingManifest;
 /** Checks one index entry read as JSON, or `null` for an entry of a kind this version does not know. */
 export declare function parseEntry(value: unknown): IndexEntry | null;
-/** Parses the lines of `index.jsonl`, skipping blank ones and entries of unknown kinds. */
+/** Parses the lines of an index page, skipping blank ones and entries of unknown kinds. */
 export declare function parseIndexLines(lines: string): IndexEntry[];
 export declare const isFragment: (entry: IndexEntry) => entry is FragmentEntry;
 export declare const isGap: (entry: IndexEntry) => entry is GapEntry;

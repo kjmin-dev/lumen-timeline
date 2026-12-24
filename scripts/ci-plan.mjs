@@ -17,6 +17,11 @@ import { fileURLToPath } from "node:url";
 const rules = [
   // Words and snapshots: the quality and docs jobs check them.
   [/\.mdx?$/, []],
+  // The live demo is a page of the site that the relay traces drive.
+  [
+    /^apps\/docs\/src\/(demos\/(LiveDemo\.tsx|live-session\.ts|scheme\.ts)|styles\/demo\.css)$/,
+    ["live"],
+  ],
   [/^(docs|apps\/docs|tools)\//, []],
   [/^packages\/[^/]+\/(api|test)\//, []],
   [/^apps\/live-api\/(api|test)\//, []],
@@ -32,7 +37,7 @@ const rules = [
   // Packages, by who uses them.
   [/^packages\/(core|media|timeline)\//, ["browser", "live"]],
   [/^packages\/(sync|react|svelte|solid|vue)\//, ["browser"]],
-  [/^(packages\/live|apps\/live-api|apps\/recorder|examples\/live)\//, ["live"]],
+  [/^(packages\/live|apps\/live-api|apps\/recorder|apps\/live-demo|examples\/live)\//, ["live"]],
   [/^scripts\/moq-tools\.mjs$/, ["live"]],
   [/^(examples\/(vanilla|sync|frameworks|bench)|experiments)\//, ["browser"]],
   [/^scripts\/install-browsers\.mjs$/, ["browser", "live"]],

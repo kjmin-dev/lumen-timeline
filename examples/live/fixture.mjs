@@ -7,10 +7,12 @@
 //
 // Run `node scripts/moq-tools.mjs` once first, or let `startRelay` install the tools.
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { install } from "../../scripts/moq-tools.mjs";
+import { fragmentClock } from "./fragment-clock.mjs";
 import { BITS, FRAME_RATE, HEIGHT, WIDTH } from "./fixture-pixels.mjs";
 
 export { FRAME_RATE, readFrameNumber } from "./fixture-pixels.mjs";
@@ -102,6 +104,7 @@ export async function startRelay({ port = 4443, log } = {}) {
   await start();
   return {
     url,
+    watch: url,
     tools,
     logs: () => lines.slice(),
     stop,
@@ -112,6 +115,32 @@ export async function startRelay({ port = 4443, log } = {}) {
     },
   };
 }
+
+/**
+ * The relay a trace runs over: one of its own on `port`, or the one the environment names, such as
+ * Cloudflare's. `LIVE_RELAY_PUBLISH` is its URL with a token that may publish and subscribe, for
+ * the fixture and the recorder, and `LIVE_RELAY_WATCH` the one the page watches at, by default the
+ * same. They hold tokens, so they are not arguments and no trace prints them.
+ */
+export async function openRelay({ port, log } = {}) {
+  const publish = process.env.LIVE_RELAY_PUBLISH;
+  if (!publish) return startRelay({ port, log });
+  return {
+    url: new URL(publish),
+    watch: new URL(process.env.LIVE_RELAY_WATCH || publish),
+    tools: await install(),
+    shared: true,
+    logs: () => [],
+    async stop() {},
+    async restart() {
+      throw new Error("This trace restarts its relay, so it needs one of its own");
+    },
+  };
+}
+
+/** A broadcast's name: the one asked for, or on a shared relay one that no other run has. */
+export const broadcastName = (relay, name) =>
+  relay.shared ? `lumen-${randomUUID()}/${name}` : name;
 
 /**
  * Publishes the fixture to `broadcast` on the relay, at `rate` times real time
@@ -179,7 +208,8 @@ export async function startPublisher({ relay, broadcast, seconds, rate = 1, log 
     ],
     { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1" } },
   );
-  ffmpeg.stdout.pipe(publisher.stdin);
+  const clock = fragmentClock();
+  ffmpeg.stdout.pipe(clock.stream).pipe(publisher.stdin);
   publisher.stdin.on("error", () => {});
   const ffmpegLines = collect(ffmpeg, "ffmpeg", log);
   const publisherLines = collect(publisher, "publisher", log);
@@ -187,6 +217,8 @@ export async function startPublisher({ relay, broadcast, seconds, rate = 1, log 
   const encoded = new Promise((resolve) => ffmpeg.once("exit", resolve));
   return {
     broadcast,
+    /** When each frame was handed to the publisher: `{ media, at }`, both in milliseconds. */
+    fragments: clock.fragments,
     done,
     logs: () => [...ffmpegLines, ...publisherLines],
     async stop() {
@@ -199,6 +231,7 @@ export async function startPublisher({ relay, broadcast, seconds, rate = 1, log 
       // Once the publisher is gone, ffmpeg's output waits on a pipe no one reads,
       // and its open handle would keep this process alive: close every stream.
       ffmpeg.stdout.unpipe();
+      clock.stream.destroy();
       for (const stream of [
         ffmpeg.stdout,
         ffmpeg.stderr,

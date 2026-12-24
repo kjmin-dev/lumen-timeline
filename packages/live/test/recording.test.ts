@@ -10,12 +10,13 @@ import {
   parseManifest,
   recordingCatalog,
   recordingStreams,
+  requestAccess,
 } from "@lumen-timeline/live";
 import type { FragmentEntry, IndexEntry, RecordingManifest } from "@lumen-timeline/live";
 
 const origin = 10_272_721;
 const manifest: RecordingManifest = parseManifest({
-  version: 1,
+  version: 2,
   broadcast: "demo/fixture.hang",
   origin,
   started: 1_796_167_814_320,
@@ -36,6 +37,7 @@ const manifest: RecordingManifest = parseManifest({
       description: "118856e500",
     },
   },
+  index: { pageEntries: 256, first: 0 },
   peaks: { track: "1.m4s", sampleRate: 48000, samplesPerPair: 1024, pagePairs: 8192 },
 });
 
@@ -65,7 +67,7 @@ function fragment(
 
 test("manifests and entries are checked as they are read", () => {
   assert.equal(manifest.tracks["0.m4s"]?.kind, "video");
-  assert.throws(() => parseManifest({ ...manifest, version: 2 }), TypeError);
+  assert.throws(() => parseManifest({ ...manifest, version: 1 }), TypeError);
   assert.throws(() => parseManifest({ ...manifest, origin: 1.5 }), TypeError);
   assert.throws(() => parseManifest({ ...manifest, tracks: { a: { kind: "text" } } }), TypeError);
   assert.equal(parseManifest({ ...manifest, origin: null }).origin, null);
@@ -193,4 +195,47 @@ test("a followed recording waits for its origin, reads the index, then asks for 
     "http://api.test/api/recordings/fixture/media/0.m4s/init.mp4",
   );
   followed.stop();
+});
+
+test("a server that does not wait is asked at intervals, and signed URLs are renewed in time", async () => {
+  seq = 0;
+  const entries: IndexEntry[] = [fragment("0.m4s", 0)];
+  const asked: number[] = [];
+  let given = 0;
+  const base = new URL("http://api.test/api/recordings/fixture/");
+  const fake: typeof fetch = async (input) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    if (url.pathname.endsWith("access"))
+      return Response.json({
+        query: `expires=${++given}&signature=s${given}`,
+        expires: Date.now() + 90,
+        relay: "https://relay.test/token",
+      });
+    if (!url.searchParams.get("signature")) return new Response(null, { status: 403 });
+    if (url.pathname.endsWith("manifest.json")) return Response.json(manifest);
+    asked.push(Date.now());
+    const after = Number(url.searchParams.get("after"));
+    return Response.json({ entries: entries.filter((entry) => entry.seq > after) });
+  };
+  const access = await requestAccess(base, { fetch: fake });
+  assert.equal(access.relay?.href, "https://relay.test/token");
+  const followed = await followRecording({
+    base,
+    fetch: fake,
+    poll: 50,
+    access: () => requestAccess(base, { fetch: fake }),
+  });
+  try {
+    assert.equal(followed.url("media/a.m4s").search, "?expires=2&signature=s2");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.ok(asked.length <= 9, `${asked.length} requests in 300 ms at 50 ms apart`);
+    assert.ok(given >= 4, `access given ${given} times in 300 ms, each for 90 ms`);
+    assert.equal(followed.url("media/a.m4s").search, `?expires=${given}&signature=s${given}`);
+    entries.push(fragment("0.m4s", 1));
+    for (let i = 0; i < 100 && followed.index.lastSeq() < 1; i++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(followed.index.lastSeq(), 1);
+  } finally {
+    followed.stop();
+  }
 });

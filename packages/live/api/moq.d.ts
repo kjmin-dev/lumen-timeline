@@ -29,6 +29,17 @@ export interface MoqEdge {
     /** The wire transport of the current session, such as `"webtransport"` or `"websocket"`. */
     transport(): string | undefined;
     /**
+     * When the frame on screen was published, in milliseconds since the epoch: its timestamp on
+     * the clock the publisher put in the catalog. `undefined` before the first frame, or for a
+     * broadcast whose catalog has no clock.
+     */
+    publishedAt(): number | undefined;
+    /**
+     * Uses another URL from the next connection on, as when the token in this one is about to
+     * expire. A connection that is up stays up.
+     */
+    setUrl(url: URL): void;
+    /**
      * How often the player stopped presenting frames of a live broadcast and was started again.
      * `@moq/watch` does not come back by itself from a decoder that failed or went silent.
      */

@@ -8,6 +8,7 @@ name: Docs
 #   - variable DOCS_DEPLOY=true to deploy on every push to main; without it, only a manual run
 #     deploys
 #   - variable DOCS_SITE with the site's public address, https://lumen-timeline.studiocyf.app
+#   - variable LIVE_API with the live API's address, once the live demo runs (docs/live-demo.md)
 #
 # The repository is public and the token can replace any Worker in the account, so:
 #   - Nothing here runs for a pull request, and a fork's pull request never sees a secret.
@@ -53,6 +54,7 @@ jobs:
       - run: npm run docs:build
         env:
           DOCS_SITE: ${{ vars.DOCS_SITE }}
+          PUBLIC_LIVE_API: ${{ vars.LIVE_API }}
       - run: npm run docs:typecheck
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

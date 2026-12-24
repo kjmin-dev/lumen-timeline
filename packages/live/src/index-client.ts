@@ -4,6 +4,7 @@ import {
   type Tick,
   type TickRange,
 } from "@lumen-timeline/core";
+import type { RecordingAccess } from "./access.ts";
 import { microsToTicks } from "./time.ts";
 import {
   isFragment,
@@ -218,6 +219,16 @@ export interface FollowOptions {
   readonly base: URL;
   /** How long one index request may wait for new entries, in milliseconds. Defaults to 10 s. */
   readonly wait?: number | undefined;
+  /**
+   * How long to leave between requests, in milliseconds, when the server answers without waiting
+   * for a new entry, as a Worker does. Defaults to 2 s.
+   */
+  readonly poll?: number | undefined;
+  /**
+   * Gives access to a recording whose URLs are signed, such as `() => requestAccess(base)`. It is
+   * asked again before the last access expires.
+   */
+  readonly access?: (() => Promise<RecordingAccess>) | undefined;
   readonly fetch?: typeof fetch | undefined;
 }
 
@@ -225,7 +236,7 @@ export interface FollowedRecording {
   readonly index: RecordingIndex;
   /** Fetches any entries newer than the index holds, as after a missed push. */
   refresh(): Promise<void>;
-  /** The URL of an object of the recording. */
+  /** The URL of an object of the recording, signed for as long as the access it was made with. */
   url(key: string): URL;
   stop(): void;
 }
@@ -233,16 +244,49 @@ export interface FollowedRecording {
 /**
  * Opens a recording over HTTP: waits for its manifest to name tick zero, reads
  * its whole index, then keeps asking for newer entries, each request waiting
- * up to `wait` for one to exist.
+ * up to `wait` for one to exist, or `poll` apart where the server does not wait.
  */
 export async function followRecording(options: FollowOptions): Promise<FollowedRecording> {
   const get = options.fetch ?? fetch;
   const wait = options.wait ?? 10_000;
+  const poll = options.poll ?? 2_000;
   const controller = new AbortController();
   const { signal } = controller;
+  let stopped = false;
+  let access = await options.access?.();
+  let renewing: Promise<void> | undefined;
+  let renewal: ReturnType<typeof setTimeout> | undefined;
+  /** Asks for access again, once at a time, and again two thirds into what it was given. */
+  function renew(): Promise<void> {
+    renewing ??= (async () => {
+      try {
+        access = await options.access?.();
+        renewLater();
+      } catch {
+        renewLater(1000);
+      } finally {
+        renewing = undefined;
+      }
+    })();
+    return renewing;
+  }
+  function renewLater(atLeast = 0): void {
+    clearTimeout(renewal);
+    if (stopped || !access) return;
+    const left = ((access.expires - Date.now()) * 2) / 3;
+    renewal = setTimeout(() => void renew(), Math.min(2 ** 31 - 1, Math.max(atLeast, left)));
+  }
+  renewLater();
+  const urlOf = (key: string): URL => {
+    const url = new URL(key, options.base);
+    if (access)
+      for (const [name, value] of new URLSearchParams(access.query))
+        url.searchParams.set(name, value);
+    return url;
+  };
   let manifest: RecordingManifest | undefined;
   while (!manifest) {
-    const response = await get(new URL("manifest.json", options.base), { signal });
+    const response = await get(urlOf("manifest.json"), { signal, cache: "no-store" });
     if (response.ok) {
       const parsed = parseManifest(await response.json());
       if (parsed.origin !== null) manifest = parsed;
@@ -250,11 +294,14 @@ export async function followRecording(options: FollowOptions): Promise<FollowedR
     if (!manifest) await new Promise((resolve) => setTimeout(resolve, 250));
   }
   const index = createRecordingIndex(manifest);
-  async function pull(waitFor: number): Promise<void> {
-    const url = new URL("index", options.base);
+  /** Asks for newer entries and returns how many came. */
+  async function pull(waitFor: number): Promise<number> {
+    const url = urlOf("index");
     url.searchParams.set("after", String(index.lastSeq()));
     url.searchParams.set("wait", String(waitFor));
     const response = await get(url, { signal, cache: "no-store" });
+    // Access that expired early, as when the clocks disagree or the signing key changed.
+    if (response.status === 403 && options.access) await renew();
     if (!response.ok) throw new Error("The index answered " + response.status);
     const body: unknown = await response.json();
     const raw: unknown =
@@ -266,13 +313,16 @@ export async function followRecording(options: FollowOptions): Promise<FollowedR
       if (entry) entries.push(entry);
     }
     index.add(entries);
+    return entries.length;
   }
   await pull(0);
-  let stopped = false;
   void (async () => {
     while (!stopped) {
       try {
-        await pull(wait);
+        const asked = Date.now();
+        const came = await pull(wait);
+        const spare = poll - (Date.now() - asked);
+        if (!came && spare > 0) await new Promise((resolve) => setTimeout(resolve, spare));
       } catch {
         if (stopped) return;
         await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -281,10 +331,13 @@ export async function followRecording(options: FollowOptions): Promise<FollowedR
   })();
   return {
     index,
-    refresh: () => pull(0),
-    url: (key) => new URL(key, options.base),
+    async refresh() {
+      await pull(0);
+    },
+    url: urlOf,
     stop() {
       stopped = true;
+      clearTimeout(renewal);
       controller.abort();
     },
   };

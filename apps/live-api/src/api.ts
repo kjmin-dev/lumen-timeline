@@ -1,10 +1,13 @@
 import {
+  indexPageKey,
   isFragment,
   parseIndexLines,
   parseManifest,
   type FragmentEntry,
   type IndexEntry,
+  type RecordingIndexLayout,
 } from "@lumen-timeline/live";
+import { createAccess, type AccessOptions } from "./access.ts";
 import { ClipError, buildClip } from "./clip.ts";
 
 /** An object, or the part of it a range asked for, with the size of the whole. */
@@ -26,13 +29,31 @@ export interface ObjectStore {
   put(key: string, bytes: Uint8Array): Promise<void>;
 }
 
+/** A broadcast on the air: what `POST /api/session` answers. */
+export interface LiveSession {
+  /** The recording's name, under `/api/recordings/`. */
+  readonly recording: string;
+  /** The broadcast's path on the relay, and that of the recorder's index. */
+  readonly broadcast: string;
+  readonly index: string;
+}
+
 export interface LiveApiOptions {
   readonly store: ObjectStore;
+  /**
+   * Answers `POST /api/session`: the broadcast on the air, started first when nobody was watching.
+   * A viewer asks again while it watches, so a broadcast without viewers can stop.
+   */
+  readonly session?: (() => Promise<LiveSession>) | undefined;
   /**
    * The longest an index request may wait for entries after the one it names,
    * in milliseconds. 0, the default, answers at once, as a Worker must.
    */
   readonly maxWait?: number | undefined;
+  /** Signs the recordings' URLs. Without it, anyone who can reach the API can read them. */
+  readonly access?: AccessOptions | undefined;
+  /** The longest range a clip may be asked for, in microseconds. No limit by default. */
+  readonly maxClip?: number | undefined;
   /** Names a new clip. Defaults to a random UUID. */
   readonly clipId?: (() => string) | undefined;
 }
@@ -43,11 +64,17 @@ export interface LiveApi {
 
 const NAME = /^[A-Za-z0-9._-]+$/;
 const OBJECT = /^(media|peaks|clips)\/[A-Za-z0-9._/-]+$/;
+/** Full index pages held in memory, and how many are asked for at once. */
+const MAX_PAGES = 512;
+const PAGES_AT_ONCE = 8;
 const types: { readonly [extension: string]: string } = {
   mp4: "video/mp4",
   m4s: "video/iso.segment",
   f32: "application/octet-stream",
 };
+
+/** Every answer may be read by a page of another origin; signed URLs, not origins, limit reading. */
+const ANY_ORIGIN = { "Access-Control-Allow-Origin": "*" };
 
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), {
@@ -55,7 +82,7 @@ const json = (status: number, body: unknown): Response =>
     headers: {
       "Content-Type": "application/json",
       "Cache-Control": "no-store",
-      "Access-Control-Allow-Origin": "*",
+      ...ANY_ORIGIN,
     },
   });
 
@@ -81,43 +108,79 @@ function parseRange(
 
 /**
  * The live timeline's HTTP side, as a fetch handler that runs in Node and in a
- * Worker alike. Under `/api/recordings/<name>/`: `manifest.json`; `index`,
+ * Worker alike. Under `/api/recordings/<name>/`: `access`, which signs the
+ * rest when `options.access` is set; `manifest.json`; `index`,
  * whose `after` names the last entry the client holds and whose `wait` holds
  * the answer until a newer one exists; the media, peaks and clip objects, with
- * byte ranges; and `POST clips`, which cuts a clip at keyframes.
+ * byte ranges; and `POST clips`, which cuts a clip at keyframes. Beside them,
+ * `/api/time` tells the server's clock, and `POST /api/session` names the
+ * broadcast on the air.
  */
 export function createLiveApi(options: LiveApiOptions): LiveApi {
   const { store } = options;
   const maxWait = options.maxWait ?? 0;
   const clipId = options.clipId ?? (() => crypto.randomUUID());
-  // Each recording's index as read so far: the bytes read and their entries.
-  const indexes = new Map<string, { size: number; tail: string; entries: IndexEntry[] }>();
+  const access = options.access ? createAccess(options.access) : undefined;
+  // How each recording's index is stored, and its full pages, which never change. The page still
+  // filling is read each time.
+  const layouts = new Map<string, RecordingIndexLayout>();
+  const full = new Map<string, readonly IndexEntry[]>();
 
-  // One read of a recording's index at a time: two that started from the same offset would
-  // both append what they read, and the next would skip as much.
-  const reading = new Map<string, Promise<IndexEntry[]>>();
-  function readIndex(name: string): Promise<IndexEntry[]> {
-    const previous = reading.get(name) ?? Promise.resolve([]);
-    const next = previous.catch(() => []).then(() => readMore(name));
-    reading.set(name, next);
-    return next;
+  async function layoutOf(name: string): Promise<RecordingIndexLayout | null> {
+    const manifest = await manifestOf(name);
+    if (!manifest) return null;
+    layouts.set(name, manifest.index);
+    return manifest.index;
   }
 
-  async function readMore(name: string): Promise<IndexEntry[]> {
-    let cached = indexes.get(name);
-    if (!cached) {
-      cached = { size: 0, tail: "", entries: [] };
-      indexes.set(name, cached);
+  /** A page's entries and whether it is full, or `null` for a page that is not stored. */
+  async function readPage(name: string, page: number, pageEntries: number) {
+    const key = name + "/" + indexPageKey(page);
+    const kept = full.get(key);
+    if (kept) return { entries: kept, whole: true };
+    const found = await store.get(key);
+    if (!found) return null;
+    const text = new TextDecoder().decode(found.bytes);
+    const entries = parseIndexLines(text);
+    const whole = text.split("\n").filter((line) => line.trim()).length >= pageEntries;
+    if (whole) {
+      full.set(key, entries);
+      // The oldest page read goes first, so a server of many recordings stays small.
+      const [oldest] = full.keys();
+      if (full.size > MAX_PAGES && oldest !== undefined) full.delete(oldest);
     }
-    const found = await store.get(name + "/index.jsonl", { offset: cached.size });
-    if (found && found.bytes.length) {
-      cached.size += found.bytes.length;
-      const text = cached.tail + new TextDecoder().decode(found.bytes);
-      const cut = text.lastIndexOf("\n") + 1;
-      cached.tail = text.slice(cut);
-      cached.entries.push(...parseIndexLines(text.slice(0, cut)));
+    return { entries, whole };
+  }
+
+  /** The entries after `after`, or `null` for no such recording. */
+  async function readIndex(name: string, after: number): Promise<IndexEntry[] | null> {
+    let layout = after < 0 ? undefined : layouts.get(name);
+    layout ??= (await layoutOf(name)) ?? undefined;
+    if (!layout) return null;
+    const { pageEntries } = layout;
+    let page = Math.max(layout.first, Math.floor((after + 1) / pageEntries));
+    let read = await readPage(name, page, pageEntries);
+    if (!read) {
+      // Not written yet, or deleted by retention since the layout was read.
+      const { first } = (await layoutOf(name)) ?? { first: 0 };
+      if (first <= page) return [];
+      page = first;
+      read = await readPage(name, page, pageEntries);
     }
-    return cached.entries;
+    const entries: IndexEntry[] = [];
+    // Pages are read some at a time, up to the first that is not full: the newest.
+    let ahead = [read];
+    for (;;) {
+      for (const one of ahead) {
+        if (one) for (const entry of one.entries) if (entry.seq > after) entries.push(entry);
+        if (!one?.whole) return entries;
+        page++;
+      }
+      const from = page;
+      ahead = await Promise.all(
+        Array.from({ length: PAGES_AT_ONCE }, (_, i) => readPage(name, from + i, pageEntries)),
+      );
+    }
   }
 
   async function manifestOf(name: string) {
@@ -134,36 +197,38 @@ export function createLiveApi(options: LiveApiOptions): LiveApi {
       return json(400, { error: "Bad query" });
     const until = Date.now() + wait;
     for (;;) {
-      const entries = await readIndex(name);
-      // Entries are appended in sequence order, so the newer ones are a suffix.
-      let first = entries.length;
-      while (first > 0 && (entries[first - 1]?.seq ?? -1) > after) first--;
-      const fresh = entries.slice(first);
+      const fresh = await readIndex(name, after);
+      if (!fresh) return json(404, { error: "No such recording" });
       if (fresh.length || Date.now() >= until)
-        return json(200, { entries: fresh, last: entries.at(-1)?.seq ?? -1 });
+        return json(200, { entries: fresh, last: fresh.at(-1)?.seq ?? after });
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
 
   async function object(name: string, key: string, request: Request): Promise<Response> {
     const whole = await store.get(name + "/" + key, { offset: 0, length: 0 });
-    if (!whole) return new Response(null, { status: 404 });
+    if (!whole) return new Response(null, { status: 404, headers: ANY_ORIGIN });
     const range = parseRange(request.headers.get("Range"), whole.size);
     if (range === "invalid")
       return new Response(null, {
         status: 416,
-        headers: { "Content-Range": "bytes */" + whole.size },
+        headers: { ...ANY_ORIGIN, "Content-Range": "bytes */" + whole.size },
       });
     const found = await store.get(name + "/" + key, range ?? undefined);
-    if (!found) return new Response(null, { status: 404 });
+    if (!found) return new Response(null, { status: 404, headers: ANY_ORIGIN });
     const extension = key.slice(key.lastIndexOf(".") + 1);
     const headers: Record<string, string> = {
       "Content-Type": types[extension] ?? "application/octet-stream",
       "Accept-Ranges": "bytes",
       "Content-Length": String(found.bytes.length),
-      "Access-Control-Allow-Origin": "*",
+      ...ANY_ORIGIN,
       // A fragment never changes once written; a peaks page changes while it fills.
-      "Cache-Control": extension === "f32" ? "no-store" : "public, max-age=31536000, immutable",
+      "Cache-Control":
+        extension === "f32"
+          ? "no-store"
+          : access
+            ? "private, max-age=31536000, immutable"
+            : "public, max-age=31536000, immutable",
     };
     if (range)
       headers["Content-Range"] =
@@ -179,9 +244,12 @@ export function createLiveApi(options: LiveApiOptions): LiveApi {
       typeof body === "object" && body !== null ? Reflect.get(body, "end") : undefined;
     if (typeof start !== "number" || typeof end !== "number")
       return json(400, { error: "Expected { start, end } in microseconds from tick zero" });
+    if (options.maxClip !== undefined && end - start > options.maxClip)
+      return json(413, { error: `A clip is at most ${options.maxClip / 1_000_000} s long` });
     const manifest = await manifestOf(name);
-    if (!manifest) return json(404, { error: "No such recording" });
-    const fragments: FragmentEntry[] = (await readIndex(name)).filter(isFragment);
+    const entries = manifest && (await readIndex(name, -1));
+    if (!manifest || !entries) return json(404, { error: "No such recording" });
+    const fragments: FragmentEntry[] = entries.filter(isFragment);
     const read = async (key: string): Promise<Uint8Array> => {
       const found = await store.get(name + "/" + key);
       if (!found) throw new ClipError(410, "A fragment of the range is no longer stored");
@@ -212,13 +280,42 @@ export function createLiveApi(options: LiveApiOptions): LiveApi {
   return {
     async fetch(request) {
       const url = new URL(request.url);
+      if (options.session && url.pathname === "/api/session" && request.method === "POST") {
+        try {
+          return json(200, await options.session());
+        } catch {
+          return json(503, { error: "The broadcast did not start" });
+        }
+      }
+      // For a viewer to measure how far its clock is from the server's.
+      if (url.pathname === "/api/time") return json(200, { now: Date.now() });
       const match = /^\/api\/recordings\/([^/]+)\/(.+)$/.exec(url.pathname);
       const name = match?.[1] ? decodeURIComponent(match[1]) : undefined;
       const rest = match?.[2];
       if (!name || !rest || !NAME.test(name)) return json(404, { error: "Not found" });
+      // A page of another origin asks first before it posts JSON.
+      if (request.method === "OPTIONS")
+        return new Response(null, {
+          status: 204,
+          headers: {
+            ...ANY_ORIGIN,
+            "Access-Control-Allow-Methods": "GET, HEAD, POST",
+            "Access-Control-Allow-Headers": "Content-Type, Range, Authorization",
+            "Access-Control-Max-Age": "86400",
+          },
+        });
+      if (access && rest === "access" && request.method === "GET") {
+        const granted = await access.grant(request, name);
+        return granted ? json(200, granted) : json(403, { error: "Access is not given" });
+      }
+      if (access && !(await access.check(url, name)))
+        return json(403, { error: "Access to this recording is missing or has expired" });
       if (request.method === "POST" && rest === "clips") return clip(name, request, url);
       if (request.method !== "GET" && request.method !== "HEAD")
-        return new Response(null, { status: 405, headers: { Allow: "GET, HEAD, POST" } });
+        return new Response(null, {
+          status: 405,
+          headers: { ...ANY_ORIGIN, Allow: "GET, HEAD, POST" },
+        });
       if (rest === "manifest.json") {
         const manifest = await manifestOf(name);
         return manifest ? json(200, manifest) : json(404, { error: "No such recording" });

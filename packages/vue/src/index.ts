@@ -37,6 +37,7 @@ const optionNames = [
   "editor",
   "transport",
   "renderer",
+  "streams",
   "pixelsPerSecond",
   "startTick",
   "snap",
@@ -58,8 +59,8 @@ const optionNames = [
 
 /**
  * Mounts the timeline view in a `div` once Vue has mounted the component, and
- * disposes it before unmount. A different `editor`, `transport` or `renderer`
- * mounts a new view; every other prop reaches the mounted view through
+ * disposes it before unmount. A different `editor`, `transport`,
+ * `renderer` or `streams` mounts a new view; every other prop reaches the mounted view through
  * `view.update`, which ignores equal values. The template ref exposes `view`.
  * Nothing is mounted on the server. Props are read raw, so an editor kept in a
  * deep `ref` still reaches the view as the object the host made.
@@ -95,6 +96,7 @@ export const Timeline: DefineSetupFnComponent<TimelineProps> = defineComponent(
         editor: toRaw(props.editor),
         transport: toRaw(props.transport),
         renderer: props.renderer,
+        streams: toRaw(props.streams),
       });
     }
     function unmount(): void {
@@ -103,11 +105,14 @@ export const Timeline: DefineSetupFnComponent<TimelineProps> = defineComponent(
     }
     onMounted(mount);
     onBeforeUnmount(unmount);
-    watch([() => props.editor, () => props.transport, () => props.renderer], () => {
-      if (!view.value) return;
-      unmount();
-      mount();
-    });
+    watch(
+      [() => props.editor, () => props.transport, () => props.renderer, () => props.streams],
+      () => {
+        if (!view.value) return;
+        unmount();
+        mount();
+      },
+    );
     watch(
       [
         () => props.pixelsPerSecond,

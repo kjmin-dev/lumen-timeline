@@ -1,0 +1,7 @@
+*
+!apps/recorder/Cargo.toml
+!apps/recorder/Cargo.lock
+!apps/recorder/src
+!apps/live-demo/*.mjs
+!examples/live/*.mjs
+!scripts/moq-tools.mjs

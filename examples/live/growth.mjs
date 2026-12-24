@@ -18,7 +18,8 @@ const rate = 48000;
 const samplesPerPair = 1024;
 const origin = 5_000_000;
 const manifest = parseManifest({
-  version: 1,
+  version: 2,
+  index: { pageEntries: 256, first: 0 },
   broadcast: "synthetic",
   origin,
   started: 0,

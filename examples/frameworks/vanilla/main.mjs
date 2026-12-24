@@ -81,7 +81,11 @@ function sync() {
   const state = host.controls.get();
   const { editor, transport } = host.pairs[state.pair];
   const { renderer, ...options } = viewOptions(host, state);
-  const stale = mounted && (mounted.editor !== editor || mounted.transport !== transport);
+  const stale =
+    mounted &&
+    (mounted.editor !== editor ||
+      mounted.transport !== transport ||
+      mounted.streams !== options.streams);
   if (mounted && (!state.timeline || stale || mounted.renderer !== renderer)) {
     mounted.view.dispose();
     mounted.element.remove();
@@ -93,7 +97,7 @@ function sync() {
     element.className = "timeline";
     main.prepend(element);
     const view = mountTimeline(element, { editor, transport, renderer, ...options });
-    mounted = { view, element, editor, transport, renderer };
+    mounted = { view, element, editor, transport, renderer, streams: options.streams };
     host.setView(view);
   } else mounted?.view.update(options);
   if (panels && (!state.panels || panels.editor !== editor)) {

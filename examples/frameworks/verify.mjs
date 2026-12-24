@@ -210,7 +210,7 @@ async function lifecycle(name) {
   const audio = await page.evaluate(() => window.live.audio);
   const depth = await page.evaluate(() => window.consumer.pairs.a.editor.history.undoDepth);
   // StrictMode in development mounts a new component's effects twice, so the
-  // first view is disposed at once; a changed editor or renderer mounts once.
+  // first view is disposed at once; a changed editor, renderer or streams mounts once.
   const fresh = name === "react-dev" ? 2 : 1;
   let views = 0;
   for (let round = 0; round < 5; round++) {
@@ -279,6 +279,13 @@ async function lifecycle(name) {
   assert.equal((await counts(page)).contexts, 0);
   await set(page, { renderer });
   assert.equal((await viewState(page)).views, ++views);
+  // Growing streams are fixed for a view's life too: given or taken away, they mount another.
+  await set(page, { streams: true });
+  assert.equal((await viewState(page)).views, ++views, `${name}: streams mount a view`);
+  assert.equal((await counts(page)).subscriptions.streams, 1, `${name}: the view follows them`);
+  await set(page, { streams: false });
+  assert.equal((await viewState(page)).views, ++views);
+  assert.equal((await counts(page)).subscriptions.streams, undefined);
   // Everything off: only the host's own subscriptions remain.
   await set(page, { timeline: false, panels: false });
   assert.deepEqual(await counts(page), host, `${name}: the panels let go`);
