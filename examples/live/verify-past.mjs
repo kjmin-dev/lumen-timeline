@@ -1,8 +1,11 @@
 // Step L3's gates in docs/plans/live-timeline.md for the past, over a local relay with the
 // recorder running:
 // - Seeks into the past: 100 seeded seeks inside the recorded range present the frame of their
-//   tick, read from the recording element's pixels. So do 200 more, back
-//   and forth between the recording's start and end, each past what is buffered.
+//   tick, read from the recording element's pixels.
+// - Seeks back to evicted media: 40 seeks to fragments the player let go of, which it fetches
+//   again, present the frame of their tick and keep it while the player fills its buffers.
+// - Scrubs: 40 bursts of five seeks, most asked for while the one before is under way, end on
+//   the frame of the last one's tick and stay on it.
 // - Changing source: 100 seeded changes between the edge and the past, mixed with seeks and with
 //   fragment requests stalled at random: the two sources are never audible together, and once
 //   everything has landed exactly one is, the one the transport names, while it plays.
@@ -29,110 +32,138 @@ try {
     return frameOnCanvas() - Math.round((transport.snapshot().presentedTick * 30) / 282_240_000);
   });
 
+  // Seeks to each tick in turn and reads every picture the element shows from the moment the seek
+  // lands until its frame has shown for `hold` milliseconds, or two seconds have passed. An engine
+  // can paint the frame it sought after `seeked`, as WebKit does, so the picture from before the
+  // seek may stand for up to 300 ms. Any other picture is wrong, however briefly it shows.
+  const present = (ticks, hold = 50) =>
+    l(
+      async ({ ticks, hold, n0 }) => {
+        const { transport, frameOnVideo, player } = window.lumenLive;
+        const element = document.querySelector("#past");
+        const painted = () => new Promise((resolve) => requestAnimationFrame(resolve));
+        const out = [];
+        for (const tick of ticks) {
+          const expected = n0 + Math.floor((tick * 30) / 282_240_000 + 1e-9);
+          const before = frameOnVideo();
+          let result;
+          try {
+            result = await transport.seek(tick);
+          } catch (error) {
+            result = "failed: " + error.message;
+          }
+          const landed = performance.now();
+          // Each picture shown, with the milliseconds since the seek landed.
+          const shown = [];
+          let rightSince;
+          for (;;) {
+            await painted();
+            const ms = Math.round(performance.now() - landed);
+            const frame = frameOnVideo();
+            if (frame !== shown.at(-1)?.[0]) shown.push([frame, ms]);
+            if (frame !== expected) rightSince = undefined;
+            else rightSince ??= ms;
+            if ((rightSince !== undefined && ms - rightSince >= hold) || ms >= 2000) break;
+          }
+          const late = shown.length > 1 && shown[0][0] === before && shown[1][1] <= 300 ? 1 : 0;
+          const right =
+            result === "past" && shown.slice(late).every(([frame]) => frame === expected);
+          out.push({
+            tick,
+            right,
+            ...(right
+              ? {}
+              : {
+                  result,
+                  expected,
+                  before,
+                  shown,
+                  at: element.currentTime,
+                  ready: element.readyState,
+                  player: player.diagnostics(),
+                }),
+          });
+        }
+        return out;
+      },
+      { ticks, hold, n0 },
+    );
+  function report(what, seeks) {
+    const wrong = seeks.filter((seek) => !seek.right);
+    console.log(
+      `${engine}: ${what}, ${seeks.length - wrong.length} of ${seeks.length} presented the ` +
+        "frame of their tick",
+    );
+    for (const { tick, result, expected, before, shown, ...rest } of wrong.slice(0, 8))
+      console.log(
+        `  tick ${(tick / hz).toFixed(4)} s: ${result}, expected ${expected}, from ${before}, ` +
+          `showed ${shown.map(([frame, ms]) => `${frame} at ${ms} ms`).join(", ")}; ` +
+          JSON.stringify(rest),
+      );
+    return wrong.length;
+  }
+
   // ------------------------------------------------------------ 100 seeks into the past
   const random = seeded(seed);
   await l(() => window.lumenLive.transport.pause());
   const end = await l(() => window.lumenLive.index.range().end);
   const ticks = Array.from({ length: 100 }, () => Math.floor(random() * (end - 1.5 * hz)));
-  const present = async (ticks) => {
-    const { transport, frameOnVideo } = window.lumenLive;
-    const out = [];
-    const events = [];
-    const element = document.querySelector("#past");
-    for (const type of [
-      "seeking",
-      "seeked",
-      "waiting",
-      "playing",
-      "pause",
-      "play",
-      "emptied",
-      "stalled",
-      "error",
-    ])
-      element.addEventListener(type, () => {
-        events.push(type + "@" + element.currentTime.toFixed(4) + " rs" + element.readyState);
-        if (events.length > 30) events.shift();
-      });
-    // Every frame the element presents. An engine can report the frame's own time or the time
-    // sought, so a seek's frame is one within a frame of its tick.
-    const near = (a, b) => Math.abs(a - b) < 0.05;
-    const reports = "requestVideoFrameCallback" in element;
-    let presents = [];
-    const watch = (_now, { mediaTime }) => {
-      presents.push(mediaTime);
-      element.requestVideoFrameCallback(watch);
-    };
-    if (reports) element.requestVideoFrameCallback(watch);
-    let before = element.currentTime;
-    for (const tick of ticks) {
-      let result;
-      const target = tick / 282_240_000;
-      presents = [];
-      try {
-        result = await transport.seek(tick);
-      } catch (error) {
-        const video = document.querySelector("#past");
-        out.push({
-          tick,
-          result: "failed: " + error.message,
-          frame: -1,
-          presented: transport.snapshot().presentedTick,
-          at: video.currentTime,
-          ready: video.readyState,
-          player: window.lumenLive.player.diagnostics(),
-          events: events.slice(),
-          source: transport.snapshot().source,
-        });
-        continue;
-      }
-      // The element can paint the frame it sought after `seeked`: WebKit does, later on a loaded
-      // machine. Until then it shows the frame before the seek, and never another.
-      const until = performance.now() + (reports ? 2000 : 300);
-      while (performance.now() < until && !presents.some((at) => near(at, target)))
-        await new Promise((resolve) => setTimeout(resolve, 4));
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      out.push({
-        tick,
-        result,
-        frame: frameOnVideo(),
-        passed: presents.filter((at) => !near(at, target) && !near(at, before)),
-        presented: transport.snapshot().presentedTick,
-      });
-      before = target;
-    }
-    return out;
-  };
-  const expected = (seek) => n0 + Math.floor((seek.tick * 30) / hz + 1e-9);
-  const check = (seeks, what) => {
-    const wrong = seeks.filter(
-      (seek) => seek.result !== "past" || seek.frame !== expected(seek) || seek.passed.length > 0,
-    );
-    console.log(
-      `${engine}: ${seeks.length} ${what}, ` +
-        `${seeks.length - wrong.length} presented the frame of their tick`,
-    );
-    for (const seek of wrong.filter((seek) => seek.player).slice(0, 3))
-      console.log(JSON.stringify(seek));
-    for (const seek of wrong.slice(0, 5))
-      console.log(
-        `  tick ${(seek.tick / hz).toFixed(4)} s: ${seek.result}, frame ${seek.frame}, ` +
-          `expected ${expected(seek)}` +
-          (seek.passed?.length ? `, after frames at ${seek.passed.join(", ")} s` : ""),
-      );
-    return wrong.length;
-  };
-  let wrong = check(await l(present, ticks), `seeks into ${(end / hz).toFixed(1)} s recorded`);
+  const wrong = report(`100 seeks into ${(end / hz).toFixed(1)} s recorded`, await present(ticks));
 
-  // From the recording's end back to its start, and again: the player keeps 8 s behind the
-  // playhead, so each seek back appends the fragments before its target once more.
-  await page.waitForFunction((end) => window.lumenLive.index.range().end >= end, 20 * hz);
-  const place = seeded(seed + 200);
-  const far = Array.from({ length: 200 }, (_, at) =>
-    Math.floor((at % 2 ? 2 + place() * 5 : 17 + place() * 1.5) * hz),
+  // ------------------------------------------------------------ 40 seeks back to what was evicted
+  // From 13.4 s the player has let go of the first four seconds, so each seek back fetches its
+  // target again. The seeks above do so about five times in a hundred.
+  const returns = seeded(seed + 200);
+  const back = Array.from({ length: 40 }, () => [
+    Math.floor(13.4 * hz),
+    Math.floor((1 + returns() * 3) * hz),
+  ]).flat();
+  const evicted = () => l(() => window.lumenLive.player.diagnostics().evicted);
+  const evictedBefore = await evicted();
+  const wrongBack = report("40 seeks back to evicted media and 40 away", await present(back, 150));
+  assert.ok((await evicted()) - evictedBefore >= 40, "the player let go of what it seeks back to");
+
+  // ------------------------------------------------------------ 40 bursts of five seeks
+  // What the seeks passed over is still being fetched as the last one lands.
+  const scrubs = seeded(seed + 300);
+  const bursts = Array.from({ length: 40 }, () => ({
+    ticks: Array.from({ length: 5 }, () => Math.floor(scrubs() * (end - 1.5 * hz))),
+    gap: scrubs() * 80,
+  }));
+  const stuck = await l(
+    async ({ bursts, n0 }) => {
+      const { transport, frameOnVideo } = window.lumenLive;
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const out = [];
+      for (const { ticks, gap } of bursts) {
+        const last = ticks.at(-1);
+        const expected = n0 + Math.floor((last * 30) / 282_240_000 + 1e-9);
+        let failure;
+        const seeks = [];
+        for (const tick of ticks) {
+          seeks.push(transport.seek(tick).catch((error) => (failure = error.message)));
+          if (tick !== last) await sleep(gap);
+        }
+        await Promise.all(seeks);
+        // Whatever the last seek's frame is reached through, it is reached, and stands.
+        const until = performance.now() + 2000;
+        let right = 0;
+        while (right < 10 && performance.now() < until) {
+          await sleep(20);
+          right = frameOnVideo() === expected ? right + 1 : 0;
+        }
+        if (right < 10 || failure) out.push({ last, expected, frame: frameOnVideo(), failure });
+      }
+      return out;
+    },
+    { bursts, n0 },
   );
-  wrong += check(await l(present, far), "seeks between the start and the end");
+  console.log(`${engine}: 40 bursts of five seeks, ${40 - stuck.length} ended on their frame`);
+  for (const burst of stuck.slice(0, 5)) console.log("  " + JSON.stringify(burst));
+
   assert.equal(wrong, 0, "every seek presents the frame of its tick");
+  assert.equal(wrongBack, 0, "every seek back to evicted media presents the frame of its tick");
+  assert.equal(stuck.length, 0, "every burst of seeks ends on the frame of its last tick");
 
   // ------------------------------------------------------------ 100 changes of source
   // Fragment requests stall at random, up to 1.2 s, as a slow network would.

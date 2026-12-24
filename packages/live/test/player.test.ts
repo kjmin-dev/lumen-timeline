@@ -148,11 +148,12 @@ test("a seek back appends nothing behind its target, then or later", async (t) =
   assert.deepEqual(sorted(appended), [5, 6], "the target and the second after it");
   video.currentTime = 5.5;
   await settle();
-  const ahead = [5, 6, 7, 8, 9, 10, 11, 12, 13];
-  assert.deepEqual(sorted(appended), ahead);
   video.land();
+  await settle();
+  assert.deepEqual(sorted(appended), [5, 6], "nothing more until its frame is presented");
   video.present(5.5);
   await settle();
+  const ahead = [5, 6, 7, 8, 9, 10, 11, 12, 13];
   assert.deepEqual(sorted(appended), ahead);
   await player.prepare(3.5 * hz);
   assert.deepEqual(sorted(appended), [3, 4, ...ahead], "a scrub back fetches what it needs");

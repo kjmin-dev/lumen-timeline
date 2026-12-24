@@ -12,8 +12,8 @@ export interface RecordingPlayerOptions {
   /** Seconds of media kept appended ahead of the playhead. Defaults to 8. */
   readonly ahead?: number | undefined;
   /**
-   * Seconds kept behind it of what was played or sought, which a short scrub back finds without
-   * a fetch. Defaults to 8.
+   * Seconds of what it passed kept behind it, which a short scrub back finds without a fetch.
+   * Defaults to 8.
    */
   readonly behind?: number | undefined;
   readonly fetch?: typeof fetch | undefined;
@@ -52,7 +52,7 @@ const seconds = (tick: Tick): number => tick / TICKS_PER_SECOND;
 
 /**
  * Plays the recording in a media element through Media Source Extensions,
- * appending each track's fragments around the playhead as it moves and as the
+ * appending each track's fragments ahead of the playhead as it moves and as the
  * recording grows. The element's time is the recording's ticks in seconds, so
  * `createVideoTransport` over it presents the frame of the tick it is asked
  * for. Playback that reaches a gap in the recording jumps to its end.
@@ -79,6 +79,8 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
   let goal: number | undefined;
   // From `prepare`, or from a seek of the element's own, until the seek's frame is presented.
   let settling = false;
+  // The same for a seek that `prepare` buffered, which needs nothing more to land.
+  let prepared = false;
   let shown = false;
   let seeks = 0;
   let late: ReturnType<typeof setTimeout> | undefined;
@@ -199,13 +201,13 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
   const position = (): number => goal ?? video.currentTime;
 
   /**
-   * Fetches and appends the fragments from the playhead on that are missing, and
-   * removes those far behind it. Nothing is appended behind the playhead: WebKit
-   * presents the frames of a fragment appended there, paused or seeking, and can
-   * stay on the last of them. Nor is anything removed until a seek has settled.
+   * Fetches and appends the fragments missing from the playhead to the window's end, and lets
+   * go of those behind the window. A missing fragment behind the playhead stays missing until
+   * a seek asks for it: WebKit can paint frames of one appended just after a seek landed past it.
+   * From `prepare` until its seek settles, nothing is appended or let go of.
    */
   function feed(): void {
-    if (disposed || !opened) return;
+    if (disposed || !opened || prepared) return;
     const at = position();
     const wanted = window(at);
     for (const track of tracks) {
@@ -222,7 +224,7 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
           }
           continue;
         }
-        if (!have.has(fragment.seq) && seconds(span.end) > at) missing.push(fragment);
+        if (seconds(span.end) > at && !have.has(fragment.seq)) missing.push(fragment);
       }
       // Nearest the playhead first, so a seek lands before the window fills.
       missing.sort(
@@ -284,6 +286,7 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
     clearTimeout(late);
     if (disposed) return;
     settling = false;
+    prepared = false;
     goal = undefined;
     feed();
   }
@@ -299,6 +302,7 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
     clearTimeout(late);
     // An earlier seek can start while the next one is prepared.
     if (goal !== undefined && Math.abs(goal - video.currentTime) < 0.1) goal = undefined;
+    else if (goal === undefined) prepared = false;
     settling = true;
     shown = false;
     const look: VideoFrameRequestCallback = (_now, frame) => {
@@ -334,6 +338,7 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
       const target = seconds(tick);
       const until = tick + TICKS_PER_SECOND;
       goal = target;
+      prepared = true;
       settling = true;
       clearTimeout(late);
       // Twice, for a fragment that was let go as this seek began.
