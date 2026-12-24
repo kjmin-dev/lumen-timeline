@@ -1,7 +1,8 @@
 // Step L3's gates in docs/plans/live-timeline.md for the past, over a local relay with the
 // recorder running:
 // - Seeks into the past: 100 seeded seeks inside the recorded range present the frame of their
-//   tick, read from the recording element's pixels.
+//   tick, read from the recording element's pixels. So do 100 more, each far enough back that
+//   what surrounds its target is no longer buffered and is appended again as it lands.
 // - Changing source: 100 seeded changes between the edge and the past, mixed with seeks and with
 //   fragment requests stalled at random: the two sources are never audible together, and once
 //   everything has landed exactly one is, the one the transport names, while it plays.
@@ -33,7 +34,7 @@ try {
   await l(() => window.lumenLive.transport.pause());
   const end = await l(() => window.lumenLive.index.range().end);
   const ticks = Array.from({ length: 100 }, () => Math.floor(random() * (end - 1.5 * hz)));
-  const seeks = await l(async (ticks) => {
+  const present = async (ticks) => {
     const { transport, frameOnVideo } = window.lumenLive;
     const out = [];
     const events = [];
@@ -90,23 +91,35 @@ try {
       });
     }
     return out;
-  }, ticks);
-  const wrong = seeks.filter(
-    (seek) =>
-      seek.result !== "past" || seek.frame !== n0 + Math.floor((seek.tick * 30) / hz + 1e-9),
-  );
-  console.log(
-    `${engine}: ${seeks.length} seeks into ${(end / hz).toFixed(1)} s recorded, ` +
-      `${seeks.length - wrong.length} presented the frame of their tick`,
-  );
-  for (const seek of wrong.filter((seek) => seek.player).slice(0, 3))
-    console.log(JSON.stringify(seek));
-  for (const seek of wrong.slice(0, 5))
+  };
+  const expected = (seek) => n0 + Math.floor((seek.tick * 30) / hz + 1e-9);
+  const check = (seeks, what) => {
+    const wrong = seeks.filter((seek) => seek.result !== "past" || seek.frame !== expected(seek));
     console.log(
-      `  tick ${(seek.tick / hz).toFixed(4)} s: ${seek.result}, frame ${seek.frame}, ` +
-        `expected ${n0 + Math.floor((seek.tick * 30) / hz + 1e-9)}`,
+      `${engine}: ${seeks.length} ${what}, ` +
+        `${seeks.length - wrong.length} presented the frame of their tick`,
     );
-  assert.equal(wrong.length, 0, "every seek presents the frame of its tick");
+    for (const seek of wrong.filter((seek) => seek.player).slice(0, 3))
+      console.log(JSON.stringify(seek));
+    for (const seek of wrong.slice(0, 5))
+      console.log(
+        `  tick ${(seek.tick / hz).toFixed(4)} s: ${seek.result}, frame ${seek.frame}, ` +
+          `expected ${expected(seek)}`,
+      );
+    return wrong.length;
+  };
+  let wrong = check(await l(present, ticks), `seeks into ${(end / hz).toFixed(1)} s recorded`);
+
+  // From the recording's end back to its start, and again: the player keeps 8 s behind the
+  // playhead, so each seek back appends the fragments before its target once more.
+  await page.waitForFunction((end) => window.lumenLive.index.range().end >= end, 20 * hz);
+  const place = seeded(seed + 200);
+  const far = Array.from({ length: 200 }, (_, at) =>
+    Math.floor((at % 2 ? 2 + place() * 5 : 17 + place() * 1.5) * hz),
+  );
+  const back = (await l(present, far)).filter((_, at) => at % 2);
+  wrong += check(back, "seeks far back");
+  assert.equal(wrong, 0, "every seek presents the frame of its tick");
 
   // ------------------------------------------------------------ 100 changes of source
   // Fragment requests stall at random, up to 1.2 s, as a slow network would.
