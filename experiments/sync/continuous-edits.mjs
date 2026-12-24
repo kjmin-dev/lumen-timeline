@@ -55,6 +55,7 @@ export async function verifyContinuousEdits(rate) {
   // OfflineAudioContext owns the actual nodes and sample clock for rendering.
   // The facade supplies deterministic observation/edit timestamps for scheduling.
   const clock = {
+    state: "running",
     currentTime: 0,
     sampleRate: rate,
     getOutputTimestamp() {

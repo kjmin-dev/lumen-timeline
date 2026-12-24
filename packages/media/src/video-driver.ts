@@ -169,6 +169,8 @@ export class VideoTransport {
       this.running = mediaTime > previous;
     if (this.video.paused || this.running) this.onFrame(mediaTime);
     if (this.video.paused || !this.running) return;
+    // Voices booked on a clock that stands would pile up at one time.
+    if (this.context.state !== "running") return;
     let audio: number;
     if (reportsOutputTime(this.context)) {
       // Missing timestamp fields read as NaN, exactly as undefined did in arithmetic.

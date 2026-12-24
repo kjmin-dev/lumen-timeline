@@ -12,6 +12,9 @@ import type {
   VideoTransportState,
 } from "./types.ts";
 
+/** How long playback waits for the audio context before the video starts without it. */
+const RESUME_WAIT = 1000;
+
 interface ActiveAudition {
   readonly state: Audition;
   readonly resolve: (result: AuditionResult) => void;
@@ -162,6 +165,16 @@ export function createVideoTransport({
     // Frames that arrive before the pause event must not book voices.
     driver.invalidate();
   }
+  // Waits for the audio context to run, for a second at most. Without an output device Firefox
+  // leaves `resume()` pending for good; the video is the clock and plays without it, and voices
+  // join when the context does start.
+  function resumed(): Promise<void> {
+    const running = context.resume();
+    if (context.state === "running") return running;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const enough = new Promise<void>((resolve) => (timer = setTimeout(resolve, RESUME_WAIT)));
+    return Promise.race([running, enough]).finally(() => clearTimeout(timer));
+  }
   // Ends the audition and settles its promise. With `restore`, the element
   // seeks back to the position the audition left before the promise settles.
   async function endAudition(
@@ -222,7 +235,7 @@ export function createVideoTransport({
       if (audition) await endAudition(cancelled, true);
       setStop(stopTick);
       const intent = ++playIntent;
-      await context.resume();
+      await resumed();
       if (intent === playIntent) await video.play();
     },
     pause() {
@@ -289,7 +302,7 @@ export function createVideoTransport({
       update({ audition: active.state });
       try {
         await move(plan.range.start);
-        if (audition === active) await context.resume();
+        if (audition === active) await resumed();
         if (audition === active) await video.play();
       } catch (error) {
         if (audition === active) await endAudition((a) => a.reject(error), true);

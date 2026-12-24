@@ -46,6 +46,7 @@ try {
     );
   }
   await page.evaluate(() => window.lumenLive.stop());
+  const restarts = await page.evaluate(() => window.lumenLive.edge.restarts());
   const total = report.reduce(
     (sum, part) => ({
       samples: sum.samples + part.samples,
@@ -60,7 +61,7 @@ try {
   console.log(
     `${engine}, ${transportName}: ${total.samples} samples over ${minutes} min, ` +
       `${total.frames} frames drawn as the picture advanced ${advanced} frames, ` +
-      `worst difference ${total.worst} frame(s)`,
+      `worst difference ${total.worst} frame(s), ${restarts} restart(s) of the player`,
   );
   assert.deepEqual(errors, [], "no page errors");
   // A slow engine paints fewer frames than the broadcast holds; the picture still keeps pace.

@@ -200,6 +200,10 @@ The public video factory accepts seeks in integer project ticks. Use `snapshot()
 
 The host owns the editor, video element, AudioContext, output and asset cache. Disposing the factory detaches the driver and cancels its work; the host decides when to pause the element or close its context. [Scheduling behavior and probes](incremental-playback.md)
 
+### Without audio output
+
+`play()` waits up to a second for the `AudioContext` to run, then starts the video without it. Firefox leaves `resume()` pending for as long as the machine has no output device; the picture and the playhead still move, and the voices join once the context runs. A denied `resume()` rejects `play()`.
+
 ## Audio-only editing
 
 Run `npm run example:vanilla` and follow **Audio workspace**. The route uses the same timeline mount, selection, clip inspector, edit commands and JSON save/reopen controls. It has its own storage key and loads no video. Its playhead clock display identifies the timing source in use.

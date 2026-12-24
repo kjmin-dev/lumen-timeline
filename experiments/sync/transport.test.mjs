@@ -54,6 +54,7 @@ test("a fake clock cancels scheduled sound across a stall, seek and disposal", a
   const starts = [];
   let stops = 0;
   const context = {
+    state: "running",
     sampleRate: 48000,
     currentTime: 4,
     getOutputTimestamp: () => ({ contextTime: 4, performanceTime: 4000 }),
@@ -133,6 +134,7 @@ test("adjacent clips share an absolute output sample despite jitter in frame obs
   });
   const nodes = [];
   const ctx = {
+    state: "running",
     currentTime: 0.2,
     sampleRate: 48000,
     getOutputTimestamp() {
@@ -212,6 +214,7 @@ test("a 100 ppm clock difference across thirty minutes preserves touching sample
       cancelVideoFrameCallback() {},
     });
     const ctx = {
+      state: "running",
       currentTime: 0,
       sampleRate: 48000,
       getOutputTimestamp() {
