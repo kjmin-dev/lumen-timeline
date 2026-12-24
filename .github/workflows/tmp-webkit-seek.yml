@@ -1,0 +1,24 @@
+name: tmp webkit seek
+on:
+  push:
+    branches: [claude/relaxed-lovelace-2gdlt3]
+    paths: [experiments/tmp-webkit-seek/**]
+permissions:
+  contents: read
+jobs:
+  seek:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install webkit
+      - run: brew install ffmpeg
+      - run: |
+          for round in 1 2; do for v in before after painted nobehind nofeed; do
+            node experiments/tmp-webkit-seek/run.mjs webkit $v 100 || true
+          done; done
