@@ -209,6 +209,33 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
 
   // Appends in flight, by fragment, so a seek can wait for the ones it lands in.
   const inflight = new Map<number, Promise<void>>();
+  // Fragments the next seek waits for, which are never held.
+  const urgent = new Set<number>();
+  // Fetched fragments held until the element's seek lands, by what lets each one go.
+  const held = new Map<number, () => void>();
+
+  /**
+   * Waits, while the element is seeking, before a fragment behind its target is
+   * appended. WebKit can present frames of a fragment appended behind the target
+   * of a seek still under way, and stay on one of them. The fragments at the
+   * target and after it are not held: the seek may need them to land.
+   */
+  async function clearOfSeek(fragment: FragmentEntry): Promise<void> {
+    while (
+      !disposed &&
+      !urgent.has(fragment.seq) &&
+      video.seeking &&
+      seconds(index.ticksOf(fragment).end) <= video.currentTime
+    )
+      await new Promise<void>((resolve) => held.set(fragment.seq, resolve));
+  }
+
+  function release(): void {
+    const waiting = [...held.values()];
+    held.clear();
+    for (const go of waiting) go();
+  }
+
   /** Fetches and appends one fragment unless it is appended or on its way. */
   function ensure(track: string, fragment: FragmentEntry): Promise<void> {
     const have = appended.get(track);
@@ -217,7 +244,10 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
     if (!have || have.has(fragment.seq)) return Promise.resolve();
     have.add(fragment.seq);
     const run = load(fragment.key)
-      .then((bytes) => append(track, bytes))
+      .then(async (bytes) => {
+        await clearOfSeek(fragment);
+        await append(track, bytes);
+      })
       .then(() => {
         counts[track] = (counts[track] ?? 0) + 1;
       })
@@ -225,7 +255,10 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
         have.delete(fragment.seq);
         if (!disposed) error = String(failure);
       })
-      .finally(() => inflight.delete(fragment.seq));
+      .finally(() => {
+        inflight.delete(fragment.seq);
+        urgent.delete(fragment.seq);
+      });
     inflight.set(fragment.seq, run);
     return run;
   }
@@ -249,6 +282,9 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
 
   const { signal } = controller;
   video.addEventListener("seeking", feed, { signal });
+  // A newer seek may have moved the target, so each held fragment is checked again.
+  video.addEventListener("seeking", release, { signal });
+  video.addEventListener("seeked", release, { signal });
   video.addEventListener("timeupdate", feed, { signal });
   video.addEventListener("waiting", overGap, { signal });
   const unsubscribe = index.subscribe(feed);
@@ -264,7 +300,14 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
       for (const track of tracks)
         for (const fragment of index.fragments(track)) {
           const span = index.ticksOf(fragment);
-          if (span.end > tick && span.start < until) waits.push(ensure(track, fragment));
+          if (span.end <= tick || span.start >= until) continue;
+          const wait = ensure(track, fragment);
+          if (inflight.has(fragment.seq)) {
+            urgent.add(fragment.seq);
+            held.get(fragment.seq)?.();
+            held.delete(fragment.seq);
+          }
+          waits.push(wait);
         }
       await Promise.all(waits);
     },
@@ -284,6 +327,7 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
       if (disposed) return;
       disposed = true;
       controller.abort();
+      release();
       unsubscribe();
       if (media.readyState === "open") {
         try {

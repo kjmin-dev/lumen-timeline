@@ -1,0 +1,160 @@
+// The recording's player over a fake element and Media Source: what is appended, and when,
+// while the element is seeking.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { TICKS_PER_SECOND as hz } from "@lumen-timeline/core";
+import { createRecordingIndex, createRecordingPlayer } from "@lumen-timeline/live";
+import type { FragmentEntry } from "@lumen-timeline/live";
+
+class FakeVideo extends EventTarget {
+  src = "";
+  seeking = false;
+  #at = 0;
+  get currentTime() {
+    return this.#at;
+  }
+  set currentTime(at: number) {
+    this.#at = at;
+    this.seeking = true;
+    this.dispatchEvent(new Event("seeking"));
+  }
+  land() {
+    this.seeking = false;
+    this.dispatchEvent(new Event("seeked"));
+  }
+  removeAttribute() {}
+  load() {}
+}
+
+/** Appends are recorded by the one byte each fake object holds. */
+const appended: number[] = [];
+
+class FakeBuffer extends EventTarget {
+  updating = false;
+  timestampOffset = 0;
+  appendBuffer(bytes: ArrayBuffer) {
+    const [first] = new Uint8Array(bytes);
+    if (first !== undefined) appended.push(first);
+    this.#update();
+  }
+  remove() {
+    this.#update();
+  }
+  #update() {
+    this.updating = true;
+    queueMicrotask(() => {
+      this.updating = false;
+      this.dispatchEvent(new Event("updateend"));
+    });
+  }
+}
+
+class FakeMediaSource extends EventTarget {
+  static isTypeSupported = () => true;
+  readyState = "open";
+  duration = 0;
+  constructor() {
+    super();
+    setImmediate(() => this.dispatchEvent(new Event("sourceopen")));
+  }
+  addSourceBuffer() {
+    return new FakeBuffer();
+  }
+  endOfStream() {}
+}
+
+const INIT = 255;
+const settle = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+/** A player over 30 one-second video fragments, each holding its own number. */
+async function open(t: test.TestContext) {
+  const real = Object.getOwnPropertyDescriptor(globalThis, "MediaSource");
+  Object.defineProperty(globalThis, "MediaSource", { value: FakeMediaSource, configurable: true });
+  t.mock.method(URL, "createObjectURL", () => "blob:fake");
+  t.mock.method(URL, "revokeObjectURL", () => {});
+  const index = createRecordingIndex({
+    version: 1,
+    broadcast: "test",
+    origin: 0,
+    started: 0,
+    tracks: { video: { kind: "video", codec: "avc1.42c00d", timescale: 1000, init: "255" } },
+  });
+  index.add(
+    Array.from({ length: 30 }, (_, at): FragmentEntry => ({
+      seq: at,
+      track: "video",
+      kind: "video",
+      group: at,
+      decodeTime: at * 1000,
+      timescale: 1000,
+      timestamp: at * 1_000_000,
+      duration: 1_000_000,
+      keyframe: true,
+      key: String(at),
+      size: 1,
+    })),
+  );
+  const video = new FakeVideo();
+  const player = createRecordingPlayer({
+    // @ts-expect-error -- The members of the element that the player uses.
+    video,
+    index,
+    url: (key) => new URL("http://fake/" + key),
+    fetch: async (url) =>
+      new Response(new Uint8Array([Number(new Request(url).url.split("/").at(-1))])),
+  });
+  t.after(() => {
+    player.dispose();
+    if (real) Object.defineProperty(globalThis, "MediaSource", real);
+    else Reflect.deleteProperty(globalThis, "MediaSource");
+  });
+  await player.ready;
+  await settle();
+  // Far ahead, so what surrounds a target near the start is no longer buffered.
+  await player.prepare(25 * hz);
+  video.currentTime = 25.5;
+  video.land();
+  await settle();
+  appended.length = 0;
+  return { player, video };
+}
+
+const sorted = (list: readonly number[]) => list.toSorted((a, b) => a - b);
+
+test("a seek back appends nothing behind its target until it lands", async (t) => {
+  const { player, video } = await open(t);
+  await player.prepare(5.5 * hz);
+  assert.deepEqual(sorted(appended), [5, 6], "the target and the second after it");
+  video.currentTime = 5.5;
+  await settle();
+  assert.ok(!appended.includes(INIT));
+  assert.deepEqual(
+    appended.filter((at) => at < 5),
+    [],
+    "nothing behind the target while seeking",
+  );
+  assert.ok(appended.includes(10), "what follows the target is not held");
+  video.land();
+  await settle();
+  assert.deepEqual(sorted(appended.filter((at) => at < 5)), [0, 1, 2, 3, 4]);
+});
+
+test("a newer seek does not wait for the one it replaces", async (t) => {
+  const { player, video } = await open(t);
+  await player.prepare(5.5 * hz);
+  video.currentTime = 5.5;
+  await settle();
+  // The element is still seeking to 5.5 s, with the fragments at 2.5 s fetched and held.
+  await player.prepare(2.5 * hz);
+  assert.deepEqual(sorted(appended.filter((at) => at < 5)), [2, 3]);
+  video.currentTime = 2.5;
+  await settle();
+  assert.ok(appended.includes(4), "now ahead of the target, so no longer held");
+  assert.ok(!appended.includes(0) && !appended.includes(1));
+  video.land();
+  await settle();
+  assert.deepEqual(sorted(appended.filter((at) => at < 5)), [0, 1, 2, 3, 4]);
+  assert.equal(new Set(appended).size, appended.length, "each fragment is appended once");
+});
