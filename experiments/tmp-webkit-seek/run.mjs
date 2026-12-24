@@ -164,14 +164,17 @@ const get=(u,o)=>fetch(u,o).then(async r=>{const b=await r.arrayBuffer();L("got 
  const tr=createVideoTransport({video,frameRate:30,context:new AudioContext(),editor,catalog:{version:1,streams:{}},resolveBuffer:()=>null} as any);const past=pastSource(tr as any,p);
  const c=document.createElement("canvas");c.width=640;c.height=128;const x=c.getContext("2d",{willReadFrequently:true});const read=()=>{x.drawImage(video,0,0,640,128);return readFrameNumber(x.getImageData(0,0,640,128).data,640,128)};
  let s=7;const rnd=()=>(s=s*48271%2147483647)/2147483647;const bad=[];
- for(let i=0;i<pairs*2;i++){const at=i%2?rnd()*3.5+.1:12+rnd()*1.8;log.length=0;const tick=Math.floor(at*282240000);const r=await past.seek(tick);
-  let media=null,n=0;const watch=(_,m)=>{n++;media=m.mediaTime;L("rvfc "+m.mediaTime.toFixed(3));id=video.requestVideoFrameCallback(watch)};let id=video.requestVideoFrameCallback(watch);
-  const s0=performance.now();while(!n&&performance.now()-s0<300)await new Promise(d=>setTimeout(d,4));
-  await new Promise(d=>requestAnimationFrame(()=>requestAnimationFrame(d)));const frame=read(),want=Math.floor(at*30+1e-9);
-  if(frame!==want){L("READ "+frame);const seen=[];let last=frame;const s1=performance.now();while(performance.now()-s1<700){await new Promise(d=>setTimeout(d,15));const f=read();if(f!==last){seen.push((performance.now()-s1|0)+":"+f);last=f}}
-   bad.push({i,back:i%2===1,r,at:+at.toFixed(4),want,frame,n,seen,final:last,log:log.slice()})}
-  video.cancelVideoFrameCallback(id)}
- return{bad,diag:p.diagnostics()}}`,
+ let shown=-1,through=0,stale=0,never=0;const lates=[];
+ for(let i=0;i<pairs*2;i++){const at=i%2?rnd()*3.5+.1:12+rnd()*1.8;log.length=0;const tick=Math.floor(at*282240000),want=Math.floor(at*30+1e-9);
+  const frames=[];const watch=(_,m)=>{frames.push(Math.abs(m.mediaTime-at)<.05?want:Math.floor(m.mediaTime*30+.01));L("rvfc "+m.mediaTime.toFixed(3));id=video.requestVideoFrameCallback(watch)};let id=video.requestVideoFrameCallback(watch);
+  await past.seek(tick);const s0=performance.now();L("arrived");
+  while(!frames.includes(want)&&performance.now()-s0<1500)await new Promise(d=>setTimeout(d,4));
+  const late=performance.now()-s0;if(!frames.includes(want))never++;lates.push(late);if(late>300)stale++;
+  await new Promise(d=>setTimeout(d,100));const frame=read();const odd=frames.filter(f=>f!==want&&Math.abs(f-shown)>1);
+  if(odd.length)through++;if(odd.length||frame!==want)bad.push({i,want,prev:shown,frame,odd,late:late|0,log:log.slice()});
+  shown=want;video.cancelVideoFrameCallback(id)}
+ lates.sort((a,b)=>a-b);
+ return{through,stale,never,wrong:bad.filter(x=>x.frame!==x.want).length,p50:lates[lates.length>>1]|0,max:lates.at(-1)|0,bad,diag:p.diagnostics()}}`,
 );
 await build({
   configFile: false,
@@ -222,22 +225,16 @@ try {
   await page.goto(`http://127.0.0.1:${srv.address().port}/`);
   await page.waitForFunction(() => window.go);
   const out = await page.evaluate((n) => window.go(n), +pairs);
+  const { bad, diag, ...sum } = out;
   console.log(
     engine,
     variant,
-    "seeks",
+    process.env.LOAD ? "load" : "idle",
     pairs * 2,
-    "wrong",
-    out.bad.length,
-    "never right",
-    out.bad.filter((x) => x.final !== x.want).length,
-    JSON.stringify(out.diag.appended),
-    "evicted",
-    out.diag.evicted,
-    "err",
-    out.diag.error,
+    JSON.stringify(sum),
+    diag.error,
   );
-  for (const x of out.bad.slice(0, 6)) console.log(JSON.stringify(x));
+  for (const x of bad.slice(0, 4)) console.log(JSON.stringify(x));
 } finally {
   await b.close();
   srv.close();

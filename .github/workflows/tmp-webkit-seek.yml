@@ -19,6 +19,8 @@ jobs:
       - run: npx playwright install webkit
       - run: brew install ffmpeg
       - run: |
-          for round in 1 2; do for v in before after painted nobehind nofeed; do
-            node experiments/tmp-webkit-seek/run.mjs webkit $v 100 || true
-          done; done
+          for v in before after painted; do node experiments/tmp-webkit-seek/run.mjs webkit $v 150 || true; done
+          for n in 1 2 3 4; do yes > /dev/null & done
+          export LOAD=1
+          for v in before after painted before after painted; do node experiments/tmp-webkit-seek/run.mjs webkit $v 100 || true; done
+          kill $(jobs -p)
