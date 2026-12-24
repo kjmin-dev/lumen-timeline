@@ -9,7 +9,10 @@ export interface RecordingPlayerOptions {
     readonly url: (key: string) => URL;
     /** Seconds of media kept appended ahead of the playhead. Defaults to 8. */
     readonly ahead?: number | undefined;
-    /** Seconds kept behind it, which a short scrub back finds without a fetch. Defaults to 8. */
+    /**
+     * Seconds of what it passed kept behind it, which a short scrub back finds without a fetch.
+     * Defaults to 8.
+     */
     readonly behind?: number | undefined;
     readonly fetch?: typeof fetch | undefined;
 }
@@ -45,7 +48,7 @@ export interface RecordingPlayer {
 }
 /**
  * Plays the recording in a media element through Media Source Extensions,
- * appending each track's fragments around the playhead as it moves and as the
+ * appending each track's fragments ahead of the playhead as it moves and as the
  * recording grows. The element's time is the recording's ticks in seconds, so
  * `createVideoTransport` over it presents the frame of the tick it is asked
  * for. Playback that reaches a gap in the recording jumps to its end.

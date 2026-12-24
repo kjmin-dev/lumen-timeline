@@ -11,7 +11,10 @@ export interface RecordingPlayerOptions {
   readonly url: (key: string) => URL;
   /** Seconds of media kept appended ahead of the playhead. Defaults to 8. */
   readonly ahead?: number | undefined;
-  /** Seconds kept behind it, which a short scrub back finds without a fetch. Defaults to 8. */
+  /**
+   * Seconds of what it passed kept behind it, which a short scrub back finds without a fetch.
+   * Defaults to 8.
+   */
   readonly behind?: number | undefined;
   readonly fetch?: typeof fetch | undefined;
 }
@@ -48,7 +51,7 @@ const seconds = (tick: Tick): number => tick / TICKS_PER_SECOND;
 
 /**
  * Plays the recording in a media element through Media Source Extensions,
- * appending each track's fragments around the playhead as it moves and as the
+ * appending each track's fragments ahead of the playhead as it moves and as the
  * recording grows. The element's time is the recording's ticks in seconds, so
  * `createVideoTransport` over it presents the frame of the tick it is asked
  * for. Playback that reaches a gap in the recording jumps to its end.
@@ -176,7 +179,11 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
     };
   }
 
-  /** Fetches and appends the fragments of the window around the playhead that are missing. */
+  /**
+   * Fetches and appends the fragments missing from the playhead to the window's end, and lets
+   * go of those behind the window. A missing fragment behind the playhead stays missing until
+   * a seek asks for it: WebKit can paint frames of one appended just after a seek landed past it.
+   */
   function feed(): void {
     if (disposed || !opened) return;
     const at = video.currentTime;
@@ -195,7 +202,7 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
           }
           continue;
         }
-        if (!have.has(fragment.seq)) missing.push(fragment);
+        if (seconds(span.end) > at && !have.has(fragment.seq)) missing.push(fragment);
       }
       // Nearest the playhead first, so a seek lands before the window fills.
       missing.sort(
