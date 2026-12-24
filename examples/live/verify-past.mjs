@@ -30,11 +30,11 @@ try {
     return frameOnCanvas() - Math.round((transport.snapshot().presentedTick * 30) / 282_240_000);
   });
 
-  // Seeks to each tick in turn and reads the frame the element shows once it has painted. With
-  // `hold`, it then watches the picture for that many milliseconds: what the player appends
-  // after a seek must not change it. A wrong picture is watched for two seconds, to tell one
-  // that came late from one that stayed.
-  const present = (ticks, hold = 0) =>
+  // Seeks to each tick in turn and reads every picture the element shows from the moment the seek
+  // lands until its frame has shown for `hold` milliseconds, or two seconds have passed. An engine
+  // can paint the frame it sought after `seeked`, as WebKit does, so the picture from before the
+  // seek may stand for up to 300 ms. Any other picture is wrong, however briefly it shows.
+  const present = (ticks, hold = 50) =>
     l(
       async ({ ticks, hold, n0 }) => {
         const { transport, frameOnVideo, player } = window.lumenLive;
@@ -51,27 +51,21 @@ try {
             result = "failed: " + error.message;
           }
           const landed = performance.now();
-          // The element paints the frame it sought once; WebKit can paint it after `seeked`.
-          await new Promise((resolve) => {
-            if (!element.requestVideoFrameCallback) return resolve();
-            const timeout = setTimeout(resolve, 300);
-            element.requestVideoFrameCallback(() => {
-              clearTimeout(timeout);
-              resolve();
-            });
-          });
-          await painted();
-          await painted();
-          const frame = frameOnVideo();
-          // Each picture shown from here on, with the milliseconds since the seek landed.
-          const shown = [[frame, Math.round(performance.now() - landed)]];
-          const until = performance.now() + (frame === expected ? hold : 2000);
-          while (performance.now() < until) {
+          // Each picture shown, with the milliseconds since the seek landed.
+          const shown = [];
+          let rightSince;
+          for (;;) {
             await painted();
-            const now = frameOnVideo();
-            if (now !== shown.at(-1)[0]) shown.push([now, Math.round(performance.now() - landed)]);
+            const ms = Math.round(performance.now() - landed);
+            const frame = frameOnVideo();
+            if (frame !== shown.at(-1)?.[0]) shown.push([frame, ms]);
+            if (frame !== expected) rightSince = undefined;
+            else rightSince ??= ms;
+            if ((rightSince !== undefined && ms - rightSince >= hold) || ms >= 2000) break;
           }
-          const right = result === "past" && shown.every(([number]) => number === expected);
+          const late = shown.length > 1 && shown[0][0] === before && shown[1][1] <= 300 ? 1 : 0;
+          const right =
+            result === "past" && shown.slice(late).every(([frame]) => frame === expected);
           out.push({
             tick,
             right,
