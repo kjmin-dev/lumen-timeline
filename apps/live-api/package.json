@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "The live timeline's HTTP side: the recording's index, media and peaks, and clips cut at keyframes",
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": {
@@ -22,6 +23,6 @@
     }
   },
   "dependencies": {
-    "@lumen-timeline/live": "0.0.0"
+    "@lumen-timeline/live": "0.1.0"
   }
 }

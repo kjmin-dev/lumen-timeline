@@ -1,7 +1,28 @@
 {
   "name": "@lumen-timeline/media",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Video and Web Audio transports, long-media readers and waveform tiles for Lumen Timeline",
+  "keywords": [
+    "audio-editor",
+    "playback",
+    "timeline",
+    "video-editor",
+    "waveform",
+    "web-audio",
+    "webcodecs"
+  ],
+  "homepage": "https://lumen-timeline.studiocyf.app",
+  "bugs": "https://github.com/kjmin-dev/lumen-timeline/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kjmin-dev/lumen-timeline.git",
+    "directory": "packages/media"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
   "type": "module",
   "exports": {
     ".": {
@@ -20,8 +41,11 @@
       "default": "./dist/signalsmith.js"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
-    "@lumen-timeline/core": "0.0.0"
+    "@lumen-timeline/core": "0.1.0"
   },
   "peerDependencies": {
     "signalsmith-stretch": "^1.3.2"

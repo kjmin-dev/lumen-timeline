@@ -1,7 +1,26 @@
 {
   "name": "@lumen-timeline/sync",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Optional session sync for Lumen Timeline projects, over any message channel and with no server required",
+  "keywords": [
+    "audio-editor",
+    "collaboration",
+    "sync",
+    "timeline",
+    "video-editor"
+  ],
+  "homepage": "https://lumen-timeline.studiocyf.app",
+  "bugs": "https://github.com/kjmin-dev/lumen-timeline/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kjmin-dev/lumen-timeline.git",
+    "directory": "packages/sync"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
   "type": "module",
   "exports": {
     ".": {
@@ -15,7 +34,10 @@
       "default": "./dist/internal.js"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
-    "@lumen-timeline/core": "0.0.0"
+    "@lumen-timeline/core": "0.1.0"
   }
 }

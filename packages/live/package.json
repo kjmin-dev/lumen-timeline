@@ -1,7 +1,28 @@
 {
   "name": "@lumen-timeline/live",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "A timeline on a live broadcast: follow the edge, scrub the recording and cut clips",
+  "keywords": [
+    "audio-editor",
+    "live",
+    "media-over-quic",
+    "media-source-extensions",
+    "moq",
+    "timeline",
+    "video-editor"
+  ],
+  "homepage": "https://lumen-timeline.studiocyf.app",
+  "bugs": "https://github.com/kjmin-dev/lumen-timeline/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kjmin-dev/lumen-timeline.git",
+    "directory": "packages/live"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
   "type": "module",
   "exports": {
     ".": {
@@ -15,9 +36,12 @@
       "default": "./dist/moq.js"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
-    "@lumen-timeline/core": "0.0.0",
-    "@lumen-timeline/media": "0.0.0"
+    "@lumen-timeline/core": "0.1.0",
+    "@lumen-timeline/media": "0.1.0"
   },
   "peerDependencies": {
     "@moq/net": "0.4.8",

@@ -1,7 +1,29 @@
 {
   "name": "@lumen-timeline/timeline",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Accessible timeline view for the browser, drawn with WebGL2, WebGPU or Canvas 2D",
+  "keywords": [
+    "audio-editor",
+    "canvas",
+    "timeline",
+    "video-editor",
+    "waveform",
+    "webgl2",
+    "webgpu"
+  ],
+  "homepage": "https://lumen-timeline.studiocyf.app",
+  "bugs": "https://github.com/kjmin-dev/lumen-timeline/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kjmin-dev/lumen-timeline.git",
+    "directory": "packages/timeline"
+  },
+  "files": [
+    "dist",
+    "src",
+    "style.css"
+  ],
   "type": "module",
   "exports": {
     ".": {
@@ -16,7 +38,10 @@
     },
     "./style.css": "./style.css"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
-    "@lumen-timeline/core": "0.0.0"
+    "@lumen-timeline/core": "0.1.0"
   }
 }

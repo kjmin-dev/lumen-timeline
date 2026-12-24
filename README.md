@@ -39,3 +39,13 @@ Run `npm run check` before committing. It runs:
 - a link check, in which every relative Markdown link and heading anchor must resolve.
 
 Every package's tests in `packages/*/test` are type-checked TypeScript. `npm run fix` applies safe lint fixes and formatting. `npm install` also sets up a [lefthook](https://lefthook.dev) pre-commit hook that checks staged files, type-checks and runs the unit tests. CI repeats every check, and runs the browser traces in `scripts/traces.mjs` in Chromium, Firefox and WebKit. A pull request runs the jobs its changed files can affect (`scripts/ci-plan.mjs`), and in Firefox and WebKit only the traces whose behavior depends on the engine; main runs every trace in every engine, and every seed of the longer simulations (`LUMEN_FULL=1`). `node scripts/traces.mjs <suite> [--engine firefox] [--full]` runs a suite locally. To skip formatting-only commits in local blame, run `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
+
+## Releasing
+
+The nine packages in `packages` are released together, at one version, and depend on one another at exactly that version. They are at 0.1.0 and not on npm yet; the recorder, the live API and the documentation site stay private.
+
+`npm run pack:check` is the gate, and CI runs it: it packs every package, installs the tarballs in projects outside the repository, imports every entry in Node, type-checks the declarations and bundles them with Vite. To release, set the version in every package and in the dependencies between them, then run `npm ci`, `npm run check` and `npm run pack:check`, and publish from an account that can write to the `@lumen-timeline` scope. `npm publish --workspaces` passes over the private packages.
+
+## License
+
+[MIT](LICENSE)
