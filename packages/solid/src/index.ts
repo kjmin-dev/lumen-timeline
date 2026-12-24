@@ -17,18 +17,20 @@ interface Fixed {
   readonly editor: Editor;
   readonly transport: TimelineTransport;
   readonly renderer: TimelineOptions["renderer"];
+  readonly streams: TimelineOptions["streams"];
 }
 const sameFixed = (a: Fixed, b: Fixed): boolean =>
   a.element === b.element &&
   a.editor === b.editor &&
   a.transport === b.transport &&
-  a.renderer === b.renderer;
+  a.renderer === b.renderer &&
+  a.streams === b.streams;
 
 /**
  * Mounts the timeline view in `element` once it exists and the render has
  * settled, and disposes it with the owner. Give the element as a signal, such
  * as `const [element, setElement] = createSignal()` with `ref={setElement}`. A
- * different element, `editor`, `transport` or `renderer` mounts a new view;
+ * different element, `editor`, `transport`, `renderer` or `streams` mounts a new view;
  * every other option reaches the mounted view through `view.update`, which
  * ignores equal values. Returns the mounted view, `undefined` before it mounts.
  * Effects do not run on the server, so nothing is mounted there.
@@ -40,14 +42,14 @@ export function createTimeline(
   const [view, setView] = createSignal<TimelineView>();
   const fixed = createMemo(
     (): Fixed => {
-      const { editor, transport, renderer } = options();
-      return { element: element(), editor, transport, renderer };
+      const { editor, transport, renderer, streams } = options();
+      return { element: element(), editor, transport, renderer, streams };
     },
     { equals: sameFixed },
   );
-  createEffect(fixed, ({ element: container, editor, transport, renderer }) => {
+  createEffect(fixed, ({ element: container, ...own }) => {
     if (!container) return;
-    const mounted = mountTimeline(container, { ...untrack(options), editor, transport, renderer });
+    const mounted = mountTimeline(container, { ...untrack(options), ...own });
     setView(mounted);
     return () => {
       setView(undefined);

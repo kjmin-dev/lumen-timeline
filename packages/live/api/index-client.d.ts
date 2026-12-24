@@ -1,4 +1,5 @@
 import { type StreamCatalog, type Tick, type TickRange } from "@lumen-timeline/core";
+import type { RecordingAccess } from "./access.ts";
 import { type FragmentEntry, type GapEntry, type IndexEntry, type RecordingManifest } from "./recording.ts";
 import type { RecordedRange } from "./types.ts";
 /**
@@ -52,19 +53,29 @@ export interface FollowOptions {
     readonly base: URL;
     /** How long one index request may wait for new entries, in milliseconds. Defaults to 10 s. */
     readonly wait?: number | undefined;
+    /**
+     * How long to leave between requests, in milliseconds, when the server answers without waiting
+     * for a new entry, as a Worker does. Defaults to 2 s.
+     */
+    readonly poll?: number | undefined;
+    /**
+     * Gives access to a recording whose URLs are signed, such as `() => requestAccess(base)`. It is
+     * asked again before the last access expires.
+     */
+    readonly access?: (() => Promise<RecordingAccess>) | undefined;
     readonly fetch?: typeof fetch | undefined;
 }
 export interface FollowedRecording {
     readonly index: RecordingIndex;
     /** Fetches any entries newer than the index holds, as after a missed push. */
     refresh(): Promise<void>;
-    /** The URL of an object of the recording. */
+    /** The URL of an object of the recording, signed for as long as the access it was made with. */
     url(key: string): URL;
     stop(): void;
 }
 /**
  * Opens a recording over HTTP: waits for its manifest to name tick zero, reads
  * its whole index, then keeps asking for newer entries, each request waiting
- * up to `wait` for one to exist.
+ * up to `wait` for one to exist, or `poll` apart where the server does not wait.
  */
 export declare function followRecording(options: FollowOptions): Promise<FollowedRecording>;

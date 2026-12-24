@@ -4,7 +4,7 @@
 // minutes; the gate is an hour, CI joins at five minutes.
 // Usage: node examples/live/verify-join.mjs [chromium|firefox|webkit] [--minutes 60] [--no-build]
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { buildPages } from "./build.mjs";
@@ -23,9 +23,12 @@ try {
       const manifest = JSON.parse(
         readFileSync(join(stack.directory, "fixture/manifest.json"), "utf8"),
       );
-      const lines = readFileSync(join(stack.directory, "fixture/index.jsonl"), "utf8")
-        .trim()
-        .split("\n");
+      const pages = join(stack.directory, "fixture/index");
+      const newest = readdirSync(pages)
+        .filter((name) => name.endsWith(".jsonl"))
+        .sort()
+        .at(-1);
+      const lines = readFileSync(join(pages, newest), "utf8").trim().split("\n");
       for (let i = lines.length - 1; i >= 0; i--) {
         const entry = JSON.parse(lines[i]);
         if (entry.kind === "video")

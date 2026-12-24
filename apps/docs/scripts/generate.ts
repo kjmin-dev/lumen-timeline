@@ -80,10 +80,12 @@ const DOC_ROUTES = new Map<string, string>([
   ["docs/plugins-and-persistence.md", "/guides/plugins-and-persistence/"],
   ["docs/external-players.md", "/guides/external-players/"],
   ["docs/live-timeline.md", "/guides/live-timeline/"],
+  ["docs/live-demo.md", "/guides/live-demo/"],
   ["docs/frameworks.md", "/frameworks/overview/"],
   ["docs/clock-and-wasm.md", "/benchmarks/clock-and-wasm/"],
   ["apps/docs/src/content/docs/getting-started.mdx", "/getting-started/"],
   ["apps/docs/src/content/docs/examples.mdx", "/examples/"],
+  ["apps/docs/src/content/docs/live.mdx", "/live/"],
 ]);
 
 /** Resolves a path relative to a source directory (e.g. `docs/`) into a repo-relative POSIX path. */
@@ -1072,6 +1074,12 @@ export async function generateAll(): Promise<void> {
     description:
       "Follow a Media over QUIC broadcast at its edge, record it, scrub back through the recording and cut clips at keyframes while it runs.",
     order: 12,
+  });
+  await copyDoc("docs/live-demo.md", "guides/live-demo.md", {
+    title: "Running the live demo",
+    description:
+      "Put up the live page's relay, broadcaster, bucket and API on Cloudflare, or check them together on one machine.",
+    order: 13,
   });
 
   // Frameworks, packages & benchmarks

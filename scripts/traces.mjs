@@ -14,6 +14,8 @@ import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const gpu = { LUMEN_SOFTWARE_GPU: "1" };
+// Cloudflare's relay speaks this draft of the IETF's transport and not moq.dev's own protocol.
+const draft18 = { MOQ_LISTEN_VERSION: "moq-transport-18" };
 // `options.args` follow the engine; the other options are the trace's own.
 const vanilla = (name, file, { args = [], ...options } = {}) => ({
   ...options,
@@ -127,6 +129,8 @@ export const suites = {
   // Chromium.
   "live-edge": [
     live("edge", "verify-edge"),
+    live("latency", "verify-latency", { args: ["--seconds", "20"] }),
+    live("latency draft 18", "verify-latency", { args: ["--seconds", "20"], env: draft18 }),
     live("recovery", "verify-recovery", { args: ["--down", "5"] }),
     live("join", "verify-join", { args: ["--minutes", "5"], chromium: true, minutes: 10 }),
   ],
@@ -134,6 +138,9 @@ export const suites = {
     live("growth", "verify-growth", { chromium: true }),
     live("past", "verify-past", { chromium: true }),
     live("clips", "verify-clips", { chromium: true }),
+    live("demo", "verify-demo", { chromium: true }),
+    // The recorder and its index track over the draft too.
+    live("clips draft 18", "verify-clips", { chromium: true, env: draft18 }),
   ],
 };
 

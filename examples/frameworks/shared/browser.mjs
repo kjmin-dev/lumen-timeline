@@ -69,6 +69,11 @@ export function createHost(name) {
     pairs: { a: pair("a"), b: pair("b") },
     tiles: countedSource(tiles, counter, "waveforms"),
     rawTiles: tiles,
+    streams: countedSource(
+      { end: () => undefined, subscribe: () => () => true },
+      counter,
+      "streams",
+    ),
     controls: createControls(
       initialControls({
         timeline: params.get("mount") !== "0",

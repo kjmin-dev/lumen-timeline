@@ -53,7 +53,7 @@ export default defineConfig({
         {
           label: "Start",
           translations: { ko: "시작하기" },
-          items: [{ slug: "getting-started" }, { slug: "examples" }],
+          items: [{ slug: "getting-started" }, { slug: "examples" }, { slug: "live" }],
         },
         {
           label: "Architecture",
@@ -95,6 +95,7 @@ export default defineConfig({
       // Keep workspace packages un-prebundled so module worker URLs resolve directly.
       exclude: [
         "@lumen-timeline/core",
+        "@lumen-timeline/live",
         "@lumen-timeline/media",
         "@lumen-timeline/timeline",
         "@lumen-timeline/sync",

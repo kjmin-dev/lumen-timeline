@@ -28,6 +28,17 @@ export interface MoqEdge {
     status(): string;
     /** The wire transport of the current session, such as `"webtransport"` or `"websocket"`. */
     transport(): string | undefined;
+    /**
+     * When the frame on screen was published, in milliseconds since the epoch: its timestamp on
+     * the clock the publisher put in the catalog. `undefined` before the first frame, or for a
+     * broadcast whose catalog has no clock.
+     */
+    publishedAt(): number | undefined;
+    /**
+     * Uses another URL from the next connection on, as when the token in this one is about to
+     * expire. A connection that is up stays up.
+     */
+    setUrl(url: URL): void;
     /** Calls the listener when the connection's state changes. */
     subscribeStatus(listener: (status: string) => void): () => void;
     close(): void;

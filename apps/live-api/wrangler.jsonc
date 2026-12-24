@@ -1,0 +1,15 @@
+// The live API on Cloudflare Workers, over the bucket the demo's recorder writes to. How the demo is
+// put together, and the secrets it needs: docs/live-demo.md.
+{
+  "name": "lumen-timeline-live",
+  "main": "./src/worker.ts",
+  "compatibility_date": "2026-10-01",
+  "r2_buckets": [{ "binding": "RECORDINGS", "bucket_name": "lumen-live-recordings" }],
+  // As for the documentation site: the hostname is the only address, and nothing here names the
+  // Cloudflare account. In a fork, put a hostname of your own here.
+  "routes": [{ "pattern": "lumen-live.studiocyf.app", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  // Secrets, set with `wrangler secret put`: LIVE_SIGNING_KEY, LIVE_RELAY_URL, LIVE_DEMO_URL and
+  // LIVE_DEMO_TOKEN.
+}

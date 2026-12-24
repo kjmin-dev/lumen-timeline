@@ -1,7 +1,7 @@
 // Step L1 of docs/plans/live-timeline.md: a timeline whose playhead follows a
 // `@moq/watch` player at the live edge. `verify-edge.mjs` drives this page.
 import { createEditor, TICKS_PER_SECOND as hz } from "@lumen-timeline/core";
-import { createLiveTransport } from "@lumen-timeline/live";
+import { createLatencyMeter, createLiveTransport } from "@lumen-timeline/live";
 import { createMoqEdge } from "@lumen-timeline/live/moq";
 import { mountTimeline } from "@lumen-timeline/timeline";
 import { FRAME_RATE, readFrameNumber } from "./fixture-pixels.mjs";
@@ -30,6 +30,10 @@ const [origin, originFrame] = await new Promise((resolve) => {
     stop();
     resolve([micros, frameOnCanvas()]);
   });
+});
+const latency = createLatencyMeter({
+  subscribe: (listener) => edge.source.subscribe(listener),
+  publishedAt: () => edge.publishedAt(),
 });
 const transport = createLiveTransport({ edge: edge.source, origin });
 const editor = createEditor({
@@ -83,4 +87,14 @@ function sample() {
   };
 }
 
-window.lumenLive = { edge, transport, view, editor, origin, originFrame, frameOnCanvas, sample };
+window.lumenLive = {
+  latency,
+  edge,
+  transport,
+  view,
+  editor,
+  origin,
+  originFrame,
+  frameOnCanvas,
+  sample,
+};

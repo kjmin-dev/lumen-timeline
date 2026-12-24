@@ -37,9 +37,10 @@ import {
   createStudioProject,
   createSyncProject,
 } from "./fixtures.ts";
+import { LIVE_API } from "./live-api.ts";
 import { DEMO_FONTS, useSiteScheme } from "./scheme.ts";
 
-export const DEMO_NAMES = ["studio", "sync", "dubbing", "podcast", "session"] as const;
+export const DEMO_NAMES = ["studio", "sync", "dubbing", "podcast", "session", "live"] as const;
 export type DemoName = (typeof DEMO_NAMES)[number];
 
 type RendererChoice = NonNullable<TimelineOptions["renderer"]>;
@@ -488,10 +489,13 @@ function SyncDemo(): ReactElement {
 const DubbingStudio = lazy(() => import("./examples/DubbingStudio.tsx"));
 const PodcastEditor = lazy(() => import("./examples/PodcastEditor.tsx"));
 const MusicSession = lazy(() => import("./examples/MusicSession.tsx"));
+const LiveDemo = lazy(async () => ({ default: (await import("./LiveDemo.tsx")).LiveDemo }));
 
 export function Demo({ name }: { readonly name: DemoName }): ReactElement {
   if (name === "studio") return <StudioDemo />;
   if (name === "sync") return <SyncDemo />;
+  if (name === "live")
+    return <Suspense fallback={null}>{LIVE_API ? <LiveDemo api={LIVE_API} /> : null}</Suspense>;
   return (
     <Suspense fallback={null}>
       {name === "dubbing" ? (

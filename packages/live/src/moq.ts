@@ -2,6 +2,9 @@ import * as Watch from "@moq/watch";
 import { parseEntry, type IndexEntry } from "./recording.ts";
 import type { EdgeSource } from "./types.ts";
 
+/** The catalog clock counts from here: 2020-01-01T00:00:00Z. */
+const MOQ_EPOCH = Date.UTC(2020, 0, 1);
+
 export interface MoqEdgeOptions {
   /**
    * The relay. An `http://` URL fetches the relay's self-signed certificate
@@ -30,6 +33,17 @@ export interface MoqEdge {
   status(): string;
   /** The wire transport of the current session, such as `"webtransport"` or `"websocket"`. */
   transport(): string | undefined;
+  /**
+   * When the frame on screen was published, in milliseconds since the epoch: its timestamp on
+   * the clock the publisher put in the catalog. `undefined` before the first frame, or for a
+   * broadcast whose catalog has no clock.
+   */
+  publishedAt(): number | undefined;
+  /**
+   * Uses another URL from the next connection on, as when the token in this one is about to
+   * expire. A connection that is up stays up.
+   */
+  setUrl(url: URL): void;
   /** Calls the listener when the connection's state changes. */
   subscribeStatus(listener: (status: string) => void): () => void;
   close(): void;
@@ -44,7 +58,8 @@ export function createMoqEdge(options: MoqEdgeOptions): MoqEdge {
   const { Signals, Net } = Watch;
   const paused = new Signals.Signal(false);
   const muted = new Signals.Signal(false);
-  const connection = new Net.Connection({ url: options.url, enabled: true });
+  const address = new Signals.Signal<URL | undefined>(options.url);
+  const connection = new Net.Connection({ url: address, enabled: true });
   const player = new Watch.Player({
     origin: connection.origin,
     probe: connection.probe,
@@ -80,6 +95,15 @@ export function createMoqEdge(options: MoqEdgeOptions): MoqEdge {
     },
   };
 
+  let next: URL | undefined;
+  const takeUrl = (status: unknown): void => {
+    if (!next || status === "connected") return;
+    const url = next;
+    next = undefined;
+    address.set(url);
+  };
+  const stopUrl = connection.status.subscribe(takeUrl);
+
   return {
     connection,
     source,
@@ -89,9 +113,20 @@ export function createMoqEdge(options: MoqEdgeOptions): MoqEdge {
       const kind = connection.transport.peek();
       return kind === undefined ? undefined : String(kind);
     },
+    publishedAt() {
+      const milliseconds = timestamp.peek();
+      const clock = player.broadcast.out.catalog.peek()?.clock;
+      if (milliseconds === undefined || !clock) return undefined;
+      return MOQ_EPOCH + (clock.wall * 1000) / clock.timescale + milliseconds;
+    },
+    setUrl(url) {
+      next = url;
+      takeUrl(connection.status.peek());
+    },
     subscribeStatus: (listener) =>
       connection.status.subscribe((status) => listener(String(status))),
     close() {
+      stopUrl();
       player.close();
       connection.close();
     },

@@ -12,8 +12,8 @@ export interface TimelineAttachmentOptions extends TimelineOptions {
  * An attachment that mounts the timeline view in its element and disposes it
  * when the element goes. Pass a function that returns the options, as in
  * `{@attach timeline(() => ({ editor, transport, snap }))}`, so reading them
- * stays inside the attachment: a different `editor`, `transport` or
- * `renderer` mounts a new view, and every other option reaches the mounted view
+ * stays inside the attachment: a different `editor`, `transport`,
+ * `renderer` or `streams` mounts a new view, and every other option reaches the mounted view
  * through `view.update`, which ignores equal values. Attachments do not run on
  * the server.
  */
@@ -21,12 +21,13 @@ export function timeline(options: () => TimelineAttachmentOptions): Attachment<H
   return (element) => {
     let view: TimelineView | null = null;
     // Derived values notify only when they change, so the mount effect runs
-    // again for these three alone.
+    // again for these four alone.
     const editor = $derived(options().editor);
     const transport = $derived(options().transport);
     const renderer = $derived(options().renderer ?? "auto");
+    const streams = $derived(options().streams);
     $effect(() => {
-      const fixed = { editor, transport, renderer };
+      const fixed = { editor, transport, renderer, streams };
       const mounted = untrack(() => mountTimeline(element, { ...options(), ...fixed }));
       view = mounted;
       untrack(() => options().onview?.(mounted));

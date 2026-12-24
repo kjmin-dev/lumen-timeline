@@ -14,7 +14,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createLiveApi } from "@lumen-timeline/live-api";
 import { directoryStore, nodeHandler } from "@lumen-timeline/live-api/node";
-import { startPublisher, startRelay } from "./fixture.mjs";
+import { broadcastName, openRelay, startPublisher } from "./fixture.mjs";
 import { serve } from "./server.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -75,7 +75,7 @@ export function startRecorder({ relay, broadcast, out, retain, log }) {
  */
 export async function startStack({
   port = 4470,
-  broadcast = "demo/fixture.hang",
+  broadcast: asked = "demo/fixture.hang",
   name = "fixture",
   recordings,
   retain,
@@ -83,7 +83,8 @@ export async function startStack({
   log,
 } = {}) {
   const directory = recordings ?? mkdtempSync(join(tmpdir(), "lumen-live-"));
-  const relay = await startRelay({ port, log });
+  const relay = await openRelay({ port, log });
+  const broadcast = broadcastName(relay, asked);
   const publisher = await startPublisher({ relay, broadcast, rate, log });
   const recorder = startRecorder({
     relay,
@@ -97,7 +98,7 @@ export async function startStack({
   const index = broadcast.replace(/\.hang$/, "") + ".index";
   const page = (path = "live.html", extra = {}) => {
     const params = new URLSearchParams({
-      relay: relay.url.href,
+      relay: relay.watch.href,
       broadcast,
       index,
       recording: name,

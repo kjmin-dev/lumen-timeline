@@ -2,14 +2,15 @@
 
 A broadcast carried over [Media over QUIC](https://moq.dev) plays at its live edge in `@moq/watch`'s player. Lumen Timeline puts a timeline under it whose playhead follows the frame the player draws, records the broadcast as it airs, scrubs back through the recording, and cuts a marked range into a clip at keyframes while the broadcast goes on. The ruler grows with the broadcast, and a clip that follows it grows with it, with no project revision.
 
-[Plan](plans/live-timeline.md) · [Attach to an existing player](external-players.md) · [Long media](long-media.md)
+[Plan](plans/live-timeline.md) · [Running the live demo](live-demo.md) · [Attach to an existing player](external-players.md) · [Long media](long-media.md)
 
 | Piece                                        | What it does                                                                                                                                                                                                                                    |
 | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@lumen-timeline/live` (`packages/live`)     | The live transport over two sources; the recording's index, files and HTTP follower; the player that plays the recording through Media Source Extensions; the recorded audio's reader and peaks.                                                |
 | `@lumen-timeline/live/moq`                   | `createMoqEdge`, which plays the broadcast with `@moq/watch` and reports the frame on screen, and `followIndexTrack`, which follows the recorder's index over the same relay connection. Its peers are `@moq/watch` 0.6.6 and `@moq/net` 0.4.8. |
-| `apps/recorder`                              | Rust, on `moq-net` 0.3.24 and `moq-tokio` 0.19.38. Subscribes to a broadcast and writes each group as a CMAF fragment, an index and waveform peaks to a directory.                                                                              |
-| `apps/live-api` (`@lumen-timeline/live-api`) | A fetch handler that runs in Node and in a Worker: the manifest, the index, media and peaks by byte range, and clips cut at keyframes.                                                                                                          |
+| `apps/recorder`                              | Rust, on `moq-net` 0.3.24 and `moq-tokio` 0.19.38. Subscribes to a broadcast and writes each group as a CMAF fragment, an index and waveform peaks to a directory or an S3-compatible bucket.                                                   |
+| `apps/live-api` (`@lumen-timeline/live-api`) | A fetch handler that runs in Node and in a Worker: the manifest, the index, media and peaks by byte range, signed access, and clips cut at keyframes.                                                                                           |
+| `apps/live-demo`                             | The broadcaster behind the documentation site's live page: it publishes the fixture and records it only while someone watches.                                                                                                                  |
 | `examples/live`                              | The relay, the fixture and the recorder in one command, the pages, and the traces that verify them.                                                                                                                                             |
 
 ## Run it
@@ -45,26 +46,47 @@ mountTimeline(element, { editor, transport });
 
 ## The recording
 
-The recorder subscribes to every CMAF track of the broadcast's catalog and writes, under its `--out` directory:
+The recorder subscribes to every CMAF track of the broadcast's catalog and writes, under `--out`, a directory or `s3://<bucket>/<prefix>`:
 
-| File                        | Contents                                                                                                                                                                                                               |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `manifest.json`             | Each track's kind, codec, timescale and initialization segment, and `origin`, the timestamp of the first recorded video group, which is tick zero. `peaks` names the audio track the peaks summarise and their layout. |
-| `media/<track>/<group>.m4s` | One group's frames, which are CMAF fragments, written as one fragment file. With the initialization segment it is a playable fragmented MP4.                                                                           |
-| `peaks/<track>/<page>.f32`  | Min/max pairs of 1,024 samples of the decoded audio from tick zero, 8,192 to a page, as `buildPeakOverview` lays them out. A pair with no sample holds +∞ and −∞.                                                      |
-| `index.jsonl`               | One JSON entry per line, numbered by `seq`: each fragment with its group, decode time, timestamp, duration and whether it begins with a keyframe; each gap; and each retention prune.                                  |
+| File                        | Contents                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `manifest.json`             | Each track's kind, codec, timescale and initialization segment, and `origin`, the timestamp of the first recorded video group, which is tick zero. `peaks` names the audio track the peaks summarise and their layout, and `index` how many entries an index page holds and the first page kept.                                                                                           |
+| `media/<track>/<group>.m4s` | One group's frames, which are CMAF fragments, written as one fragment file. With the initialization segment it is a playable fragmented MP4.                                                                                                                                                                                                                                               |
+| `peaks/<track>/<page>.f32`  | Min/max pairs of 1,024 samples of the decoded audio from tick zero, 8,192 to a page, as `buildPeakOverview` lays them out. A pair with no sample holds +∞ and −∞.                                                                                                                                                                                                                          |
+| `index/<page>.jsonl`        | One JSON entry per line, numbered by `seq`: each fragment with its group, decode time, timestamp, duration and whether it begins with a keyframe; each gap; and each retention prune. A page holds 256 entries: entry `seq` is in page `seq / 256`, rounded down. A full page never changes, and the last is written again as it fills, since an object in a bucket cannot be appended to. |
 
 ```sh
 lumen-recorder --connect https://relay.example.com/anon --broadcast studio/show.hang --out recordings/show \
   [--index studio/show.index] [--retain 7200]
 ```
 
+- **A bucket.** `s3://` takes its credentials and endpoint from `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_ENDPOINT_URL`, so it writes to R2 as to S3. An entry is written, and published on the index track, only once its fragment is stored. Writes that fail are tried again until they succeed and are held in memory meanwhile, so a long outage of the bucket costs memory.
+- **Restarting.** A recorder started again on the same `--out` continues the recording's index. Peak pages it had begun are written again from where it resumed.
 - **The index track.** Each entry is also published as a group of the track `index.jsonl` of the broadcast `--index`, by default the broadcast's name with `.index` for `.hang`, so a viewer learns of a new fragment over the connection it already has. `followIndexTrack` reads it; a hole in the sequence it receives sends the page back to the HTTP index.
 - **Gaps.** A hole between a track's fragments becomes a `gap` entry once nothing can fill it: no group older than the recorder's 30-second subscription age can still arrive. A group that arrives late, as one the publisher held while the relay was away, fills its hole before it is reported.
 - **Reconnection.** After a relay drops its connections, the recorder reconnects and subscribes from the group after the newest it recorded, which the relay still holds if it was published while the recorder was away. A connection that gives up is replaced.
-- **Retention.** `--retain <seconds>` deletes fragments and peak pages that ended longer ago than that and records a `prune` entry.
+- **Retention.** `--retain <seconds>` deletes fragments and peak pages that ended longer ago than that and records a `prune` entry. Index pages whose entries are all older go with them.
 
-The live API serves a directory of recordings under `/api/recordings/<name>/`: `manifest.json`; `index?after=<seq>&wait=<ms>`, which answers with the entries after `seq` and, in Node, holds the request until one exists; `media/…`, `peaks/…` and `clips/…` with byte ranges; and `POST clips`. `createLiveApi({ store })` takes any object store with `get(key, range)` and `put(key, bytes)`: `directoryStore` in Node, `bucketStore` over an R2 binding in the Worker.
+The live API serves a directory of recordings under `/api/recordings/<name>/`: `manifest.json`; `index?after=<seq>&wait=<ms>`, which answers with the entries after `seq` and, in Node, holds the request until one exists; `media/…`, `peaks/…` and `clips/…` with byte ranges; and `POST clips`. `createLiveApi({ store })` takes any object store with `get(key, range)` and `put(key, bytes)`: `directoryStore` in Node, `bucketStore` over an R2 binding in the Worker. `GET /api/time` answers `{ now }`, the server's clock, and `maxClip` limits a clip's length.
+
+A Worker answers an index request at once rather than hold it, so `followRecording` leaves `poll` milliseconds between requests that bring nothing, two seconds by default. New entries still arrive over the index track as they are written.
+
+### Signed access
+
+With `access: { key }`, the live API refuses a recording's objects with 403 unless the URL carries a signature. `GET /api/recordings/<name>/access` answers `{ query, expires, relay }`: a query for the end of each of that recording's URLs, good for ten minutes by default, and the relay to watch at when `access.relay` names one. `access.authorize(request, recording)` decides who is given it; without it, everyone is.
+
+```js
+const recording = await followRecording({
+  base,
+  access: async () => {
+    const access = await requestAccess(base);
+    if (access.relay) edge.setUrl(access.relay); // Used from the next connection on.
+    return access;
+  },
+});
+```
+
+The follower asks again two thirds into what it was given, and when a request is refused. `recording.url(key)` signs with the newest. The signature covers one recording and its expiry, not one object.
 
 ```js
 import {
@@ -123,6 +145,25 @@ The example marks a range at the playhead and shows it as a region marker. The t
 
 The answer names the clip's object, its start and end, the fragments it holds and the audio's offset. The example adds the clip to its clip track where it was cut.
 
+## Latency
+
+`createLatencyMeter({ subscribe, publishedAt })` measures how long after its publication each frame is drawn, and reports the median and the 95th percentile of the newest 1,800 frames. `edge.publishedAt()` is when the frame on screen was published, from the clock the publisher puts in the broadcast's catalog. The publisher's clock and the viewer's differ, so `estimateClockOffset(new URL("/api/time", api))` compares the viewer's with the server's, to within half the quickest round trip; what is left is how far the server's clock is from the publisher's.
+
+`npm run verify:live-latency` measures it over a local relay, where both clocks are one machine's, and holds the catalog's clock against the moment each frame was really handed to the publisher. They agree within 6 ms.
+
+| Relay                      | Engine   | Wire         | Protocol         | Frames | Median | p95    |
+| -------------------------- | -------- | ------------ | ---------------- | ------ | ------ | ------ |
+| `moq-relay` 0.17.18, local | Chromium | WebTransport | moq-lite         | 1,201  | 48 ms  | 60 ms  |
+| `moq-relay` 0.17.18, local | Chromium | WebTransport | moq-transport-18 | 1,201  | 127 ms | 142 ms |
+
+From the hand-over to the publisher until the animation frame that drew the frame, on a four-core Linux container with headless Chromium. Encoding before it and the display after it are not included. Cloudflare's relay is not measured yet, and Safari is not either.
+
+The 80 ms between the rows is the player's own buffer. With the round trip the relay reports over moq-lite, `@moq/watch` holds back 1.25 times it, and at least 20 ms; moq-transport reports none, and it holds back 100 ms. `createMoqEdge({ delay })` sets another in milliseconds.
+
+## Over draft 18 of the IETF's transport
+
+Cloudflare's relay speaks moq-transport, not moq.dev's moq-lite. The same clients speak both: `MOQ_LISTEN_VERSION=moq-transport-18` holds the local relay to that draft, and the publisher, the recorder and the page then negotiate it. The edge, seeks into the recording, clips and the index track pass their traces over it. One thing is weaker: `moq-net` cannot ask a relay for groups already published before draft 20, so what airs while the recorder is reconnecting is lost, and stays a gap. A relay down 3 s cost 5.9 s of the recording.
+
 ## Verify it
 
 Each trace starts its own relay, fixture, recorder and server, and takes an engine: `chromium`, `firefox` or `webkit`. CI runs every trace in every engine on main. On a pull request it runs them all in Chromium, and in Firefox and WebKit the two that go through the engine's media and transport: following the edge and recovering from a dropped relay.
@@ -134,13 +175,15 @@ Each trace starts its own relay, fixture, recorder and server, and takes an engi
 | `npm run verify:live-past`     | 100 seeded seeks into the recording, and 40 back to media the player had let go of, present the frame of their tick and no other but the one before the seek; 40 bursts of five seeks end on the frame of the last; 100 seeded changes of source mixed with seeks and with fragment requests stalled at random never leave both sources audible, and leave exactly one audible, the one presented, while playing. |
 | `npm run verify:live-recovery` | The relay drops every connection and comes back, once while the view follows and once after a pan: the selection and position are kept, playback resumes at the edge, and every hole in the recording is a gap in the index, and every gap a hole.                                                                                                                                                                |
 | `npm run verify:live-clips`    | Three ranges marked on the timeline: the cut drawn at the keyframe, the clip's first frame that keyframe's, its length the sum of its fragments, its audio within one AAC frame of its picture, and the clip on the timeline.                                                                                                                                                                                     |
+| `npm run verify:live-latency`  | The delay from publication to display, by the broadcast's clock, and that clock against when each frame was handed to the publisher. CI also runs it over moq-transport-18.                                                                                                                                                                                                                                       |
+| `npm run verify:live-demo`     | The documentation site's demo over its whole stack: nothing on the air before a reader starts, unsigned URLs refused, the edge, the recording and a clip, and the broadcast ending when nobody watches. In Chromium.                                                                                                                                                                                              |
 | `npm run verify:live-join`     | A viewer who joins once an hour is recorded, at 20 times real time, draws the hour's waveform from recorded peaks with no packet decoded and no sample read. CI joins at five minutes.                                                                                                                                                                                                                            |
 
 `npm test` covers the live transport's changes of source on a fake clock (`packages/live/test/transport.test.ts`), the index, its files and its follower, the live API's routes and clips cut from a recorded fixture (`apps/live-api/test`), the recorder's fragment parser (`cargo test`), open clips in the core and growing streams in the waveform tiles and the media cache.
 
 ## Limits
 
-- **One relay, locally.** The traces run a local relay. Cloudflare's relay, signed media URLs, relay tokens and the public demo are step L5 of the plan.
-- **The index in a bucket.** The live API reads `index.jsonl` by appending byte ranges. A bucket cannot append, so a recorder writing to R2 or S3 needs an index in pages, also L5.
+- **One relay, locally.** The traces run a local relay, also held to the draft Cloudflare's relay speaks. Cloudflare's own is untested; [Running the live demo](live-demo.md#check-a-relay) shows how to run them over it.
+- **Recordings of the first format.** The index in pages is version 2 of the recording. The recorder and the readers refuse version 1.
 - **Audibility** in the traces is each source's mute and pause state, not captured output.
 - **Codecs.** The recording plays where Media Source Extensions take its codecs; a browser that cannot fails the read rather than playing something else.

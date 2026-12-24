@@ -10,8 +10,8 @@ export interface TimelineProps extends TimelineOptions {
 }
 /**
  * Mounts the timeline view in a `div` once React has attached it, and disposes
- * it on unmount. A different `editor`, `transport` or `renderer` mounts a new
- * view; every other option reaches the mounted view through `view.update`,
+ * it on unmount. A different `editor`, `transport`, `renderer` or `streams`
+ * mounts a new view, so keep `streams` across renders; every other option reaches the mounted view through `view.update`,
  * which ignores equal values. Nothing is mounted on the server. The host owns
  * the editor and transport.
  */

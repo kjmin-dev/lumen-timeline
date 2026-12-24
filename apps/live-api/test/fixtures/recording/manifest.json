@@ -1,5 +1,9 @@
 {
   "broadcast": "test/fixture.hang",
+  "index": {
+    "first": 0,
+    "pageEntries": 256
+  },
   "origin": 10112630,
   "peaks": {
     "pagePairs": 8192,
@@ -28,5 +32,5 @@
       "timescale": 48000
     }
   },
-  "version": 1
+  "version": 2
 }

@@ -8,8 +8,8 @@ export interface TimelineAttachmentOptions extends TimelineOptions {
  * An attachment that mounts the timeline view in its element and disposes it
  * when the element goes. Pass a function that returns the options, as in
  * `{@attach timeline(() => ({ editor, transport, snap }))}`, so reading them
- * stays inside the attachment: a different `editor`, `transport` or
- * `renderer` mounts a new view, and every other option reaches the mounted view
+ * stays inside the attachment: a different `editor`, `transport`,
+ * `renderer` or `streams` mounts a new view, and every other option reaches the mounted view
  * through `view.update`, which ignores equal values. Attachments do not run on
  * the server.
  */

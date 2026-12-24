@@ -45,6 +45,8 @@ describe("built documentation site", () => {
       "benchmarks/measurements/index.html",
       "examples/index.html",
       "ko/examples/index.html",
+      "live/index.html",
+      "ko/live/index.html",
       "demo/studio/index.html",
       "demo/sync/index.html",
       "demo/dubbing/index.html",
@@ -134,6 +136,16 @@ describe("built documentation site", () => {
       for (const name of ["dubbing", "podcast", "session"]) {
         assert.ok(html.includes(`<iframe data-demo="${name}" srcdoc="`), `${page}: ${name}`);
       }
+    }
+  });
+
+  it("shows the live demo only when the build knows a live API", async () => {
+    const configured = existsSync(join(dist, "demo/live/index.html"));
+    assert.equal(configured, Boolean(process.env.PUBLIC_LIVE_API));
+    for (const page of ["live/index.html", "ko/live/index.html"]) {
+      const html = await readFile(join(dist, page), "utf8");
+      assert.equal(html.includes('<iframe data-demo="live"'), configured, page);
+      assert.equal(html.includes("npm run live"), !configured, page);
     }
   });
 

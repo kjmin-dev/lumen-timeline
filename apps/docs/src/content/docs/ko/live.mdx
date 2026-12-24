@@ -1,0 +1,29 @@
+---
+title: 라이브 방송
+description: Media over QUIC으로 전달되는 방송 위에 놓인 타임라인입니다. 라이브 지점을 따라가고, 녹화된 구간으로 되돌아가고, 방송이 이어지는 동안 클립을 자릅니다. 지연 시간도 화면에서 바로 측정합니다.
+template: splash
+---
+
+import LiveDemo from "../../../components/LiveDemo.astro";
+
+방송은 Media over QUIC으로 전달되어 [`@moq/watch`](https://doc.moq.dev/lib/js/watch.html) 플레이어의 라이브 지점에서 재생됩니다. 아래 타임라인은 플레이어가 그린 프레임을 따라가고, 녹화가 쌓이는 만큼 길어집니다.
+
+<LiveDemo />
+
+- **라이브 지점 따라가기.** 재생 헤드는 화면에 보이는 프레임에 있고, 눈금자와 방송 클립은 방송과 함께 길어집니다. 배지 옆의 지연 시간은 프레임이 송출된 뒤 화면에 그려지기까지 걸린 시간입니다.
+- **되돌아가기.** 눈금자를 클릭하면 그 프레임부터 녹화본이 재생됩니다. 두 소스가 동시에 들리는 일은 없습니다. **Go live**를 누르면 라이브 지점으로 돌아갑니다.
+- **클립 자르기.** 구간을 표시하고 자르세요. 클립은 시작 표시 이전의 가장 가까운 키프레임에서 시작하므로 디코딩이나 재인코딩이 없고, 방송이 이어지는 동안 타임라인에 놓입니다.
+
+방송 내용은 테스트 패턴입니다. 초당 30프레임에 번호가 매겨져 있고, 화면 아래쪽에 그 번호가 이진수로 그려집니다. 매초 시작마다 화면이 번쩍이고 신호음이 납니다. 누군가 시청을 시작하면 방송이 켜지고, 마지막 시청자가 떠난 뒤 1분쯤 지나면 꺼집니다.
+
+## 구성
+
+| 부분       | 역할                                                                                                                                                                        |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 송출기     | 시청자가 있는 동안에만 패턴을 릴레이로 송출하고 녹화기를 실행합니다. [`apps/live-demo`](https://github.com/kjmin-dev/lumen-timeline/tree/main/apps/live-demo)               |
+| 릴레이     | Media over QUIC으로 모든 시청자에게 방송을 전달합니다.                                                                                                                      |
+| 녹화기     | 1초마다 MP4 조각 하나를 색인, 파형 피크와 함께 버킷에 씁니다. [`apps/recorder`](https://github.com/kjmin-dev/lumen-timeline/tree/main/apps/recorder)                        |
+| 라이브 API | 녹화본의 URL에 서명하고, 바이트 범위로 제공하고, 클립을 자릅니다. [`apps/live-api`](https://github.com/kjmin-dev/lumen-timeline/tree/main/apps/live-api)                    |
+| 이 페이지  | React 래퍼 아래의 [`@lumen-timeline/live`](/guides/live-timeline/)입니다. [소스](https://github.com/kjmin-dev/lumen-timeline/blob/main/apps/docs/src/demos/live-session.ts) |
+
+각 부분은 [A timeline on a live broadcast](/guides/live-timeline/)에서 설명하며, 지금까지 측정한 지연 시간은 [Latency 절](/guides/live-timeline/#latency)에 있습니다.

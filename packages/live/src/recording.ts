@@ -30,16 +30,30 @@ export interface RecordingPeaks {
   readonly pagePairs: number;
 }
 
+/**
+ * How the index is stored: `pageEntries` entries to a page, by their `seq`, under
+ * `indexPageKey`. Retention deletes whole pages; `first` is the first one left.
+ */
+export interface RecordingIndexLayout {
+  readonly pageEntries: number;
+  readonly first: number;
+}
+
 export interface RecordingManifest {
-  readonly version: 1;
+  readonly version: 2;
   readonly broadcast: string;
   /** The timestamp of tick zero, or `null` before the first video group is recorded. */
   readonly origin: number | null;
   /** When recording started, in milliseconds since the epoch. */
   readonly started: number;
   readonly tracks: { readonly [name: string]: RecordingTrack };
+  readonly index: RecordingIndexLayout;
   readonly peaks?: RecordingPeaks | undefined;
 }
+
+/** The object key of a page of the index. */
+export const indexPageKey = (page: number): string =>
+  "index/" + String(page).padStart(6, "0") + ".jsonl";
 
 /** One recorded group: a CMAF fragment file. */
 export interface FragmentEntry {
@@ -114,8 +128,8 @@ function parseTrack(value: unknown): RecordingTrack {
 
 /** Checks a manifest read as JSON. Throws a `TypeError` for one that is not. */
 export function parseManifest(value: unknown): RecordingManifest {
-  if (!isFields(value) || value["version"] !== 1 || !text(value["broadcast"]))
-    throw new TypeError("Expected a version 1 recording manifest");
+  if (!isFields(value) || value["version"] !== 2 || !text(value["broadcast"]))
+    throw new TypeError("Expected a version 2 recording manifest");
   const origin = value["origin"];
   if (origin !== null && !integer(origin)) throw new TypeError("Expected an integer origin");
   if (!integer(value["started"])) throw new TypeError("Expected a start time");
@@ -124,6 +138,14 @@ export function parseManifest(value: unknown): RecordingManifest {
   const tracks = Object.freeze(
     Object.fromEntries(Object.entries(rawTracks).map(([name, track]) => [name, parseTrack(track)])),
   );
+  const rawIndex = value["index"];
+  if (
+    !isFields(rawIndex) ||
+    !positive(rawIndex["pageEntries"]) ||
+    !integer(rawIndex["first"]) ||
+    rawIndex["first"] < 0
+  )
+    throw new TypeError("Expected the index's layout");
   const rawPeaks = value["peaks"];
   let peaks: RecordingPeaks | undefined;
   if (rawPeaks !== undefined) {
@@ -143,11 +165,12 @@ export function parseManifest(value: unknown): RecordingManifest {
     });
   }
   return Object.freeze({
-    version: 1,
+    version: 2,
     broadcast: value["broadcast"],
     origin,
     started: value["started"],
     tracks,
+    index: Object.freeze({ pageEntries: rawIndex["pageEntries"], first: rawIndex["first"] }),
     ...(peaks ? { peaks } : {}),
   });
 }
@@ -204,7 +227,7 @@ export function parseEntry(value: unknown): IndexEntry | null {
   });
 }
 
-/** Parses the lines of `index.jsonl`, skipping blank ones and entries of unknown kinds. */
+/** Parses the lines of an index page, skipping blank ones and entries of unknown kinds. */
 export function parseIndexLines(lines: string): IndexEntry[] {
   const entries: IndexEntry[] = [];
   for (const line of lines.split("\n")) {
