@@ -1,0 +1,335 @@
+import { TICKS_PER_SECOND, type Tick, type TickRange } from "@lumen-timeline/core";
+import type { RecordingIndex } from "./index-client.ts";
+import type { FragmentEntry } from "./recording.ts";
+import type { PastSource, PastTransportState } from "./types.ts";
+
+export interface RecordingPlayerOptions {
+  /** The element the recording plays in. The player gives it a `MediaSource`. */
+  readonly video: HTMLVideoElement;
+  readonly index: RecordingIndex;
+  /** The URL of an object of the recording, as `followRecording` gives it. */
+  readonly url: (key: string) => URL;
+  /** Seconds of media kept appended ahead of the playhead. Defaults to 8. */
+  readonly ahead?: number | undefined;
+  /** Seconds kept behind it, which a short scrub back finds without a fetch. Defaults to 8. */
+  readonly behind?: number | undefined;
+  readonly fetch?: typeof fetch | undefined;
+}
+
+export interface RecordingPlayerDiagnostics {
+  /** Fragments fetched and appended since the player opened, per track. */
+  readonly appended: { readonly [track: string]: number };
+  /** Fragments removed from the buffers to keep within `behind`. */
+  readonly evicted: number;
+  /** Gaps in the recording that playback jumped over. */
+  readonly jumps: number;
+  readonly error: string | null;
+  /** Each track's buffered ranges, in seconds of the element's time. */
+  readonly buffered: { readonly [track: string]: readonly (readonly [number, number])[] };
+}
+
+export interface RecordingPlayer {
+  /** The element the recording plays in. */
+  readonly video: HTMLVideoElement;
+  /** Resolves once the element holds the initialization segments and can seek. */
+  readonly ready: Promise<void>;
+  /**
+   * Appends every track's fragment at `tick` and the second after it, and
+   * resolves once they are buffered. The element can only seek to what it
+   * holds: a live source's seekable range is what is buffered, and a seek
+   * past it lands at its end.
+   */
+  prepare(tick: Tick): Promise<void>;
+  diagnostics(): RecordingPlayerDiagnostics;
+  dispose(): void;
+}
+
+const seconds = (tick: Tick): number => tick / TICKS_PER_SECOND;
+
+/**
+ * Plays the recording in a media element through Media Source Extensions,
+ * appending each track's fragments around the playhead as it moves and as the
+ * recording grows. The element's time is the recording's ticks in seconds, so
+ * `createVideoTransport` over it presents the frame of the tick it is asked
+ * for. Playback that reaches a gap in the recording jumps to its end.
+ */
+export function createRecordingPlayer(options: RecordingPlayerOptions): RecordingPlayer {
+  const { video, index } = options;
+  const get = options.fetch ?? fetch;
+  const ahead = options.ahead ?? 8;
+  const behind = options.behind ?? 8;
+  const tracks = [index.videoTrack, index.audioTrack].filter((name) => name !== undefined);
+  const media = new MediaSource();
+  const appended = new Map<string, Set<number>>(tracks.map((name) => [name, new Set()]));
+  const counts: Record<string, number> = Object.fromEntries(tracks.map((name) => [name, 0]));
+  const buffers = new Map<string, SourceBuffer>();
+  const queues = new Map<string, Promise<void>>();
+  const controller = new AbortController();
+  let evicted = 0;
+  let jumps = 0;
+  let error: string | null = null;
+  let disposed = false;
+  // Fragments wait until every buffer holds its initialization segment.
+  let opened = false;
+  const objectUrl = URL.createObjectURL(media);
+  video.src = objectUrl;
+
+  const ready = new Promise<void>((resolve, reject) => {
+    media.addEventListener(
+      "sourceopen",
+      () => {
+        void (async () => {
+          try {
+            media.duration = Infinity;
+            // Every buffer is added before any is appended to: once each holds an
+            // initialization segment, the element takes its tracks as complete.
+            const inits: [string, string][] = [];
+            for (const name of tracks) {
+              const track = index.manifest.tracks[name];
+              if (!track) continue;
+              const type = `${track.kind}/mp4; codecs="${track.codec}"`;
+              if (!MediaSource.isTypeSupported(type))
+                throw new Error("This browser cannot play " + type);
+              const buffer = media.addSourceBuffer(type);
+              buffer.addEventListener(
+                "error",
+                () => (error = name + ": the buffer rejected an append"),
+              );
+              // The element's zero is tick zero. The origin is a timestamp rounded to the
+              // microsecond, up to half of one past the first frame's own time, so the offset
+              // stops a microsecond short: a first frame at a negative time would be dropped,
+              // and every frame of its group with it.
+              buffer.timestampOffset = -(index.origin - 1) / 1_000_000;
+              buffers.set(name, buffer);
+              inits.push([name, track.init]);
+            }
+            const loaded = await Promise.all(inits.map(([, key]) => load(key)));
+            await Promise.all(
+              inits.map(([name], at) => append(name, loaded[at] ?? new ArrayBuffer(0))),
+            );
+            opened = true;
+            resolve();
+            feed();
+          } catch (failure) {
+            error = String(failure);
+            reject(failure);
+          }
+        })();
+      },
+      { once: true },
+    );
+  });
+
+  async function load(key: string): Promise<ArrayBuffer> {
+    const response = await get(options.url(key), { signal: controller.signal });
+    if (!response.ok) throw new Error(key + " answered " + response.status);
+    return response.arrayBuffer();
+  }
+
+  function settled(buffer: SourceBuffer): Promise<void> {
+    if (!buffer.updating) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      buffer.addEventListener("updateend", () => resolve(), { once: true });
+      buffer.addEventListener("error", () => reject(new Error("A source buffer failed")), {
+        once: true,
+      });
+    });
+  }
+
+  /** Appends to one track's buffer after whatever that track has queued. */
+  function append(track: string, bytes: ArrayBuffer): Promise<void> {
+    const buffer = buffers.get(track);
+    if (!buffer) return Promise.resolve();
+    const run = (queues.get(track) ?? Promise.resolve()).then(async () => {
+      if (disposed) return;
+      await settled(buffer);
+      buffer.appendBuffer(bytes);
+      await settled(buffer);
+    });
+    queues.set(
+      track,
+      run.catch(() => {}),
+    );
+    return run;
+  }
+
+  function remove(track: string, start: number, end: number): void {
+    const buffer = buffers.get(track);
+    if (!buffer || end <= start) return;
+    const run = (queues.get(track) ?? Promise.resolve()).then(async () => {
+      if (disposed) return;
+      await settled(buffer);
+      buffer.remove(start, end);
+      await settled(buffer);
+    });
+    queues.set(
+      track,
+      run.catch(() => {}),
+    );
+  }
+
+  /** The ticks the buffers should hold around a position. */
+  function window(at: number): TickRange {
+    return {
+      start: Math.round((at - behind) * TICKS_PER_SECOND),
+      end: Math.round((at + ahead) * TICKS_PER_SECOND),
+    };
+  }
+
+  /** Fetches and appends the fragments of the window around the playhead that are missing. */
+  function feed(): void {
+    if (disposed || !opened) return;
+    const at = video.currentTime;
+    const wanted = window(at);
+    for (const track of tracks) {
+      const have = appended.get(track);
+      if (!have) continue;
+      const missing: FragmentEntry[] = [];
+      for (const fragment of index.fragments(track)) {
+        const span = index.ticksOf(fragment);
+        if (span.end <= wanted.start || span.start >= wanted.end) {
+          if (have.has(fragment.seq) && span.end < wanted.start - TICKS_PER_SECOND) {
+            have.delete(fragment.seq);
+            remove(track, seconds(span.start), seconds(span.end));
+            evicted++;
+          }
+          continue;
+        }
+        if (!have.has(fragment.seq)) missing.push(fragment);
+      }
+      // Nearest the playhead first, so a seek lands before the window fills.
+      missing.sort(
+        (a, b) =>
+          Math.abs(seconds(index.ticksOf(a).start) - at) -
+          Math.abs(seconds(index.ticksOf(b).start) - at),
+      );
+      for (const fragment of missing) void ensure(track, fragment);
+    }
+  }
+
+  // Appends in flight, by fragment, so a seek can wait for the ones it lands in.
+  const inflight = new Map<number, Promise<void>>();
+  /** Fetches and appends one fragment unless it is appended or on its way. */
+  function ensure(track: string, fragment: FragmentEntry): Promise<void> {
+    const have = appended.get(track);
+    const pending = inflight.get(fragment.seq);
+    if (pending) return pending;
+    if (!have || have.has(fragment.seq)) return Promise.resolve();
+    have.add(fragment.seq);
+    const run = load(fragment.key)
+      .then((bytes) => append(track, bytes))
+      .then(() => {
+        counts[track] = (counts[track] ?? 0) + 1;
+      })
+      .catch((failure: unknown) => {
+        have.delete(fragment.seq);
+        if (!disposed) error = String(failure);
+      })
+      .finally(() => inflight.delete(fragment.seq));
+    inflight.set(fragment.seq, run);
+    return run;
+  }
+
+  /**
+   * Jumps a playhead stuck in a hole of the recording to the next fragment.
+   * Holes are read from the fragments themselves, so one the recorder has not
+   * indexed as a gap yet is jumped too.
+   */
+  function overGap(): void {
+    if (disposed || video.seeking || !index.videoTrack) return;
+    const tick = Math.round(video.currentTime * TICKS_PER_SECOND);
+    if (index.fragmentAt(index.videoTrack, tick)) return;
+    const next = index
+      .fragments(index.videoTrack)
+      .find((fragment) => index.ticksOf(fragment).start > tick);
+    if (!next) return;
+    jumps++;
+    video.currentTime = seconds(index.ticksOf(next).start) + 0.001;
+  }
+
+  const { signal } = controller;
+  video.addEventListener("seeking", feed, { signal });
+  video.addEventListener("timeupdate", feed, { signal });
+  video.addEventListener("waiting", overGap, { signal });
+  const unsubscribe = index.subscribe(feed);
+
+  return {
+    video,
+    ready,
+    async prepare(tick) {
+      await ready;
+      if (disposed) return;
+      const until = tick + TICKS_PER_SECOND;
+      const waits: Promise<void>[] = [];
+      for (const track of tracks)
+        for (const fragment of index.fragments(track)) {
+          const span = index.ticksOf(fragment);
+          if (span.end > tick && span.start < until) waits.push(ensure(track, fragment));
+        }
+      await Promise.all(waits);
+    },
+    diagnostics() {
+      const buffered: { [track: string]: [number, number][] } = {};
+      for (const [track, buffer] of buffers) {
+        const ranges: [number, number][] = [];
+        try {
+          for (let i = 0; i < buffer.buffered.length; i++)
+            ranges.push([buffer.buffered.start(i), buffer.buffered.end(i)]);
+        } catch {}
+        buffered[track] = ranges;
+      }
+      return { appended: { ...counts }, evicted, jumps, error, buffered };
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      controller.abort();
+      unsubscribe();
+      if (media.readyState === "open") {
+        try {
+          media.endOfStream();
+        } catch {}
+      }
+      video.removeAttribute("src");
+      video.load();
+      URL.revokeObjectURL(objectUrl);
+    },
+  };
+}
+
+/** The members of a transport over the recording's element that the live transport uses. */
+export interface PastTransport {
+  snapshot(): PastTransportState;
+  subscribe(listener: (state: PastTransportState) => void): () => unknown;
+  play(): unknown;
+  pause(): void;
+  seek(tick: Tick): Promise<unknown>;
+}
+
+/**
+ * The recording as a live transport's past: the transport over the player's
+ * element, as `createVideoTransport` gives it, and the element's sound. A
+ * seek waits for the player to buffer its target before the element moves.
+ */
+export function pastSource(
+  transport: PastTransport,
+  player: Pick<RecordingPlayer, "video" | "prepare">,
+): PastSource {
+  // A seek still buffering when a newer one arrives never moves the element.
+  let latest = 0;
+  return {
+    snapshot: () => transport.snapshot(),
+    subscribe: (listener) => transport.subscribe(listener),
+    play: () => transport.play(),
+    pause: () => transport.pause(),
+    async seek(tick) {
+      const mine = ++latest;
+      await player.prepare(tick);
+      if (mine !== latest) return "superseded";
+      return transport.seek(tick);
+    },
+    setMuted(muted) {
+      player.video.muted = muted;
+    },
+  };
+}
