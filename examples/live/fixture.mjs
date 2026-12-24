@@ -7,6 +7,7 @@
 //
 // Run `node scripts/moq-tools.mjs` once first, or let `startRelay` install the tools.
 import { spawn } from "node:child_process";
+import { networkInterfaces } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { install } from "../../scripts/moq-tools.mjs";
@@ -28,6 +29,14 @@ const bits = Array.from(
 );
 const video = [`color=c=black:s=${WIDTH}x${HEIGHT}:r=${FRAME_RATE}`, flash, ...bits].join(",");
 const audio = "aevalsrc='if(lt(mod(t,1),0.1),0.5*sin(2*PI*1000*t),0)':s=48000:c=mono";
+
+// Every interface: both families, or IPv4 alone where the machine has no IPv6, as in some
+// containers. There the tools' own connections need telling too.
+const dualStack = Object.values(networkInterfaces()).some((list) =>
+  list?.some(({ family }) => family === "IPv6"),
+);
+const anyAddress = dualStack ? "[::]" : "0.0.0.0";
+if (!dualStack) process.env.MOQ_CONNECT_BIND ??= "0.0.0.0:0";
 
 async function waitFor(check, what, timeout = 15_000) {
   const until = Date.now() + timeout;
@@ -67,11 +76,11 @@ export async function startRelay({ port = 4443, log } = {}) {
       tools.relay,
       [
         "--listen",
-        `[::]:${port}`,
+        `${anyAddress}:${port}`,
         "--listen-tls-generate",
         "localhost",
         "--web-http-listen",
-        `[::]:${port}`,
+        `${anyAddress}:${port}`,
         "--auth-public",
         "**",
       ],

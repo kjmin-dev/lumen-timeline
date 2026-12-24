@@ -56,6 +56,66 @@ test("public video transport accepts ticks and releases borrowed resources witho
   editor.dispose();
 });
 
+test("the video plays without an audio context that never starts, and voices join a late one", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const editor = createEditor({
+    project: {
+      schemaVersion: 1,
+      tracks: [{ id: "music", name: "Music" }],
+      clips: [
+        {
+          id: "theme",
+          trackId: "music",
+          kind: "music",
+          start: 0,
+          duration: 60 * hz,
+          contentIn: 0,
+          source: { assetId: "theme", streamId: "audio" },
+        },
+      ],
+    },
+  });
+  const context = new FakeContext(48000, "suspended");
+  // Firefox without an output device: the promise neither resolves nor rejects.
+  context.resume = () => new Promise(() => {});
+  const video = new FakeVideo();
+  const player = createVideoTransport({
+    editor,
+    context,
+    video,
+    catalog: {
+      version: 1,
+      streams: {
+        theme: {
+          audio: { assetVersion: 1, sampleRate: 48000, availableStart: 0, availableEnd: 2_880_000 },
+        },
+      },
+    },
+    resolveBuffer: () => ({ sampleRate: 48000, length: 2_880_000 }),
+  });
+  t.after(() => {
+    player.dispose();
+    editor.dispose();
+  });
+  let started = false;
+  const play = player.play().then(() => (started = true));
+  t.mock.timers.tick(999);
+  await Promise.resolve();
+  assert.equal(video.starts, 0, "a context that is only slow is waited for");
+  t.mock.timers.tick(1);
+  await play;
+  assert.ok(started);
+  assert.equal(video.starts, 1);
+  video.paused = false;
+  video.dispatchEvent(new Event("playing"));
+  video.present(1);
+  assert.equal(player.snapshot().presentedTick, hz, "the playhead follows the video");
+  assert.equal(context.nodes.length, 0, "nothing is booked on a clock that stands");
+  context.setState("running");
+  video.present(1.04);
+  assert.equal(context.nodes.length, 1, "the music joins once the context runs");
+});
+
 function videoFixture(editor: Editor): { video: FakeVideo; player: VideoTransport } {
   const context = new FakeContext(48000);
   context.getOutputTimestamp = () => ({ contextTime: 1, performanceTime: 1 });
