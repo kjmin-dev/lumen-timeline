@@ -211,20 +211,25 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
   const inflight = new Map<number, Promise<void>>();
   // Fragments the next seek waits for, which are never held.
   const urgent = new Set<number>();
-  // Fetched fragments held until the element's seek lands, by what lets each one go.
+  // Fetched fragments held until the element shows its seek's frame, by what lets each one go.
   const held = new Map<number, () => void>();
+  // From the start of a seek until its frame is presented.
+  let settling = false;
+  let shown = false;
+  let seeks = 0;
+  let late: ReturnType<typeof setTimeout> | undefined;
 
   /**
-   * Waits, while the element is seeking, before a fragment behind its target is
-   * appended. WebKit can present frames of a fragment appended behind the target
-   * of a seek still under way, and stay on one of them. The fragments at the
-   * target and after it are not held: the seek may need them to land.
+   * Waits, until a seek's frame is presented, before a fragment behind its
+   * target is appended. WebKit runs through the frames of a fragment appended
+   * there on its way to the target, and shows them. The fragments at the target
+   * and after it are not held: the seek may need them to land.
    */
   async function clearOfSeek(fragment: FragmentEntry): Promise<void> {
     while (
       !disposed &&
       !urgent.has(fragment.seq) &&
-      video.seeking &&
+      settling &&
       seconds(index.ticksOf(fragment).end) <= video.currentTime
     )
       await new Promise<void>((resolve) => held.set(fragment.seq, resolve));
@@ -234,6 +239,40 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
     const waiting = [...held.values()];
     held.clear();
     for (const go of waiting) go();
+  }
+
+  function settle(): void {
+    clearTimeout(late);
+    settling = false;
+    release();
+  }
+
+  function onSeeking(): void {
+    clearTimeout(late);
+    const seek = ++seeks;
+    settling = true;
+    shown = false;
+    const look: VideoFrameRequestCallback = (_now, frame) => {
+      if (disposed || seek !== seeks || !settling) return;
+      shown = Math.abs(frame.mediaTime - video.currentTime) < 0.1;
+      if (!shown) video.requestVideoFrameCallback(look);
+      else if (!video.seeking) settle();
+    };
+    if ("requestVideoFrameCallback" in video) video.requestVideoFrameCallback(look);
+    else shown = true;
+    feed();
+    // The target may have moved ahead of what an earlier seek held, so each is checked again.
+    release();
+  }
+
+  function onSeeked(): void {
+    if (video.seeking) return;
+    if (shown) settle();
+    else {
+      // No frame is presented in a hidden page, or when the seek lands on the one shown.
+      clearTimeout(late);
+      late = setTimeout(settle, 500);
+    }
   }
 
   /** Fetches and appends one fragment unless it is appended or on its way. */
@@ -281,10 +320,8 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
   }
 
   const { signal } = controller;
-  video.addEventListener("seeking", feed, { signal });
-  // A newer seek may have moved the target, so each held fragment is checked again.
-  video.addEventListener("seeking", release, { signal });
-  video.addEventListener("seeked", release, { signal });
+  video.addEventListener("seeking", onSeeking, { signal });
+  video.addEventListener("seeked", onSeeked, { signal });
   video.addEventListener("timeupdate", feed, { signal });
   video.addEventListener("waiting", overGap, { signal });
   const unsubscribe = index.subscribe(feed);
@@ -327,6 +364,7 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
       if (disposed) return;
       disposed = true;
       controller.abort();
+      clearTimeout(late);
       release();
       unsubscribe();
       if (media.readyState === "open") {

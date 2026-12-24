@@ -54,8 +54,21 @@ try {
         events.push(type + "@" + element.currentTime.toFixed(4) + " rs" + element.readyState);
         if (events.length > 30) events.shift();
       });
+    // Every frame the element presents. An engine can report the frame's own time or the time
+    // sought, so a seek's frame is one within a frame of its tick.
+    const near = (a, b) => Math.abs(a - b) < 0.05;
+    const reports = "requestVideoFrameCallback" in element;
+    let presents = [];
+    const watch = (_now, { mediaTime }) => {
+      presents.push(mediaTime);
+      element.requestVideoFrameCallback(watch);
+    };
+    if (reports) element.requestVideoFrameCallback(watch);
+    let before = element.currentTime;
     for (const tick of ticks) {
       let result;
+      const target = tick / 282_240_000;
+      presents = [];
       try {
         result = await transport.seek(tick);
       } catch (error) {
@@ -73,28 +86,28 @@ try {
         });
         continue;
       }
-      // The element paints the frame it sought once; WebKit can paint it after `seeked`.
-      await new Promise((resolve) => {
-        if (!element.requestVideoFrameCallback) return resolve();
-        const timeout = setTimeout(resolve, 300);
-        element.requestVideoFrameCallback(() => {
-          clearTimeout(timeout);
-          resolve();
-        });
-      });
+      // The element can paint the frame it sought after `seeked`: WebKit does, later on a loaded
+      // machine. Until then it shows the frame before the seek, and never another.
+      const until = performance.now() + (reports ? 2000 : 300);
+      while (performance.now() < until && !presents.some((at) => near(at, target)))
+        await new Promise((resolve) => setTimeout(resolve, 4));
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       out.push({
         tick,
         result,
         frame: frameOnVideo(),
+        passed: presents.filter((at) => !near(at, target) && !near(at, before)),
         presented: transport.snapshot().presentedTick,
       });
+      before = target;
     }
     return out;
   };
   const expected = (seek) => n0 + Math.floor((seek.tick * 30) / hz + 1e-9);
   const check = (seeks, what) => {
-    const wrong = seeks.filter((seek) => seek.result !== "past" || seek.frame !== expected(seek));
+    const wrong = seeks.filter(
+      (seek) => seek.result !== "past" || seek.frame !== expected(seek) || seek.passed.length > 0,
+    );
     console.log(
       `${engine}: ${seeks.length} ${what}, ` +
         `${seeks.length - wrong.length} presented the frame of their tick`,
@@ -104,7 +117,8 @@ try {
     for (const seek of wrong.slice(0, 5))
       console.log(
         `  tick ${(seek.tick / hz).toFixed(4)} s: ${seek.result}, frame ${seek.frame}, ` +
-          `expected ${expected(seek)}`,
+          `expected ${expected(seek)}` +
+          (seek.passed?.length ? `, after frames at ${seek.passed.join(", ")} s` : ""),
       );
     return wrong.length;
   };

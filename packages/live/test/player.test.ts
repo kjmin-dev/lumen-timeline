@@ -22,6 +22,13 @@ class FakeVideo extends EventTarget {
     this.seeking = false;
     this.dispatchEvent(new Event("seeked"));
   }
+  #callbacks: ((now: number, frame: { mediaTime: number }) => void)[] = [];
+  requestVideoFrameCallback(callback: (now: number, frame: { mediaTime: number }) => void) {
+    return this.#callbacks.push(callback);
+  }
+  present(mediaTime: number) {
+    for (const callback of this.#callbacks.splice(0)) callback(0, { mediaTime });
+  }
   removeAttribute() {}
   load() {}
 }
@@ -116,6 +123,7 @@ async function open(t: test.TestContext) {
   await player.prepare(25 * hz);
   video.currentTime = 25.5;
   video.land();
+  video.present(25.5);
   await settle();
   appended.length = 0;
   return { player, video };
@@ -123,7 +131,7 @@ async function open(t: test.TestContext) {
 
 const sorted = (list: readonly number[]) => list.toSorted((a, b) => a - b);
 
-test("a seek back appends nothing behind its target until it lands", async (t) => {
+test("a seek back appends nothing behind its target until its frame is presented", async (t) => {
   const { player, video } = await open(t);
   await player.prepare(5.5 * hz);
   assert.deepEqual(sorted(appended), [5, 6], "the target and the second after it");
@@ -137,6 +145,20 @@ test("a seek back appends nothing behind its target until it lands", async (t) =
   );
   assert.ok(appended.includes(10), "what follows the target is not held");
   video.land();
+  video.present(25.5);
+  await settle();
+  assert.ok(!appended.some((at) => at < 5), "nor while the frame before the seek is shown");
+  video.present(5.5);
+  await settle();
+  assert.deepEqual(sorted(appended.filter((at) => at < 5)), [0, 1, 2, 3, 4]);
+});
+
+test("a seek that presents no frame holds nothing for long", async (t) => {
+  const { player, video } = await open(t);
+  await player.prepare(5.5 * hz);
+  video.currentTime = 5.5;
+  video.land();
+  await new Promise((resolve) => setTimeout(resolve, 600));
   await settle();
   assert.deepEqual(sorted(appended.filter((at) => at < 5)), [0, 1, 2, 3, 4]);
 });
@@ -154,6 +176,7 @@ test("a newer seek does not wait for the one it replaces", async (t) => {
   assert.ok(appended.includes(4), "now ahead of the target, so no longer held");
   assert.ok(!appended.includes(0) && !appended.includes(1));
   video.land();
+  video.present(2.5);
   await settle();
   assert.deepEqual(sorted(appended.filter((at) => at < 5)), [0, 1, 2, 3, 4]);
   assert.equal(new Set(appended).size, appended.length, "each fragment is appended once");
