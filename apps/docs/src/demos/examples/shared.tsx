@@ -18,13 +18,7 @@ import {
   type WaveformTiles,
 } from "@lumen-timeline/media";
 import { useEditorSelector, useTransportSelector } from "@lumen-timeline/react";
-import {
-  decibelScale,
-  type TimelineEvents,
-  type TimelineView,
-  type Viewport,
-  type WaveformProvider,
-} from "@lumen-timeline/timeline";
+import type { TimelineEvents, TimelineView, Viewport } from "@lumen-timeline/timeline";
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type AudioHost,
@@ -210,22 +204,6 @@ export function useClipsAtPlayhead(
   // The selector answers a string, so an unchanged set does not render.
   const joined = useTransportSelector<AudioTransportState, string>(transport, select);
   return useMemo(() => (joined ? joined.split("\n") : []), [joined]);
-}
-
-/**
- * A waveform provider that draws on a decibel scale, as a DAW's log view does: `floor` dB and
- * below is flat, full scale fills the clip. Speech spends most of its time well below its
- * peaks, and on a linear scale it reads as a thin line; this shows how loud it is. Only the
- * picture changes, never the sound.
- */
-export function decibelWaveforms(provider: WaveformProvider, floor = -42): WaveformProvider {
-  // The view multiplies peaks by the clip's gain before the scale, so a quieter clip draws
-  // smaller by its true level.
-  return {
-    peaks: (request) => provider.peaks(request),
-    scale: decibelScale(floor),
-    ...(provider.subscribe && { subscribe: provider.subscribe.bind(provider) }),
-  };
 }
 
 /** The mounted view, its zoom, and the events that keep the zoom readout current. */

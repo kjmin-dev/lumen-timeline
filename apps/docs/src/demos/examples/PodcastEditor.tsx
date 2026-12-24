@@ -25,7 +25,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { HUES } from "../palette.ts";
 import { DEMO_FONTS, type Scheme, useSiteScheme } from "../scheme.ts";
+import { decibelWaveforms } from "../waveforms.ts";
 import { loadEpisode, type Paragraph, SPEAKERS } from "./podcast-data.ts";
 import {
   clock,
@@ -33,7 +35,6 @@ import {
   createExampleSession,
   type ExampleHost,
   type ExampleSession,
-  decibelWaveforms,
   HistoryButtons,
   Icon,
   Loading,
@@ -61,19 +62,11 @@ const CHROME: TimelineChrome = {
   trackReorder: false,
 };
 // Tall enough that a clip's waveform shows how loud the speech is.
-const LAYOUT = { laneHeight: 44, rowInset: 5 } as const;
+const LAYOUT = { laneHeight: 48, rowInset: 4 } as const;
 
-const PALETTES: Readonly<Record<Scheme, NonNullable<TimelineTheme["palette"]>>> = {
-  dark: [
-    { fill: "#f9a870", stripe: "#f9a870", waveform: "#593215", text: "#0c0e11" },
-    { fill: "#6cc4f5", stripe: "#6cc4f5", waveform: "#0f4265", text: "#0c0e11" },
-    { fill: "#4cd7c8", stripe: "#4cd7c8", waveform: "#004942", text: "#0c0e11" },
-  ],
-  light: [
-    { fill: "#fde6d6", stripe: "#d9783a", waveform: "#e08548", text: "#5a2a0c" },
-    { fill: "#dcedf9", stripe: "#2f7fb8", waveform: "#5a9fd0", text: "#123f61" },
-    { fill: "#d8f1ec", stripe: "#1a8f7d", waveform: "#2fa392", text: "#0b4a40" },
-  ],
+const palette = (scheme: Scheme): NonNullable<TimelineTheme["palette"]> => {
+  const { orange, sky, teal } = HUES[scheme];
+  return [orange, sky, teal];
 };
 
 // ------------------------------------------------------------- transcript
@@ -471,7 +464,7 @@ function Editor({
   };
 
   // Peaks on a decibel scale, after each clip's gain: a clip turned down draws smaller.
-  const waveforms = useMemo(() => decibelWaveforms(host.waveforms), [host]);
+  const waveforms = useMemo(() => decibelWaveforms(host.waveforms, -32), [host]);
 
   // The transcript already carries the words, so a clip shows its waveform alone.
   const clipStyle = useMemo<ClipStyleFn>(
@@ -479,7 +472,7 @@ function Editor({
       VOICE_TRACKS.includes(clip.trackId) ? { label: "", caption: null } : { caption: null },
     [],
   );
-  const theme = useMemo(() => ({ scheme, ...DEMO_FONTS, palette: PALETTES[scheme] }), [scheme]);
+  const theme = useMemo(() => ({ scheme, ...DEMO_FONTS, palette: palette(scheme) }), [scheme]);
   const snap = useMemo(() => ({ gridTicks: hz / 20 }), []);
 
   // A chapter heads the first paragraph that starts at or after it.
@@ -765,7 +758,13 @@ function LevelControl({
   });
 
   return (
-    <span className="pod-level" role="group" aria-label="Clip level" data-pod-level>
+    <span
+      className="pod-level"
+      role="group"
+      aria-label="Clip level"
+      data-pod-level
+      data-idle={!first || undefined}
+    >
       <span className="pod-level-name" title={label}>
         {label}
       </span>

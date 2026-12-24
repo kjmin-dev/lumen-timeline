@@ -33,6 +33,20 @@ export interface Box<C extends Span = Span> {
 
 export const laneHeight = 47;
 export const rowInset = 10;
+/** The gap between stacked lanes, and so under the last one, in CSS pixels. */
+export const laneGap = 3;
+/** The hairline along a row's bottom edge, in CSS pixels. */
+export const rowRule = 1;
+/**
+ * The top of a clip lane in a row. The gap under the last lane is split
+ * around the clips, so they sit in the middle of the row above its hairline.
+ */
+export const laneTop = (
+  rowTop: number,
+  lane: number,
+  laneH: number = laneHeight,
+  inset: number = rowInset,
+): number => rowTop + inset + (laneGap - rowRule) / 2 + laneH * lane;
 export const tickAt = (x: number, view: Viewport): Tick =>
   view.startTick + Math.round((x * hz) / view.pixelsPerSecond);
 export const pixelAt = (tick: Tick, view: Viewport): number =>
@@ -102,8 +116,8 @@ export function rectangle<C extends Span>(
     right,
     x: Math.max(0, left),
     endX: Math.min(width, right),
-    y: rowTop + inset + laneH * lane,
-    height: laneH - 3,
+    y: laneTop(rowTop, lane, laneH, inset),
+    height: laneH - laneGap,
   };
 }
 

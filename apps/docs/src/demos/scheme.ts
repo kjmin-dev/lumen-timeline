@@ -19,7 +19,8 @@ export function useSiteScheme(): Scheme {
 }
 
 export const DEMO_FONTS = {
-  nameFont: '600 11.5px "Inter", system-ui, sans-serif',
+  nameFont: '500 11px "Inter", system-ui, sans-serif',
   captionFont: '10.5px "Inter", system-ui, sans-serif',
-  markerFont: '700 10px "Inter", system-ui, sans-serif',
+  rulerFont: '10.5px "Inter", system-ui, sans-serif',
+  markerFont: '500 10.5px "Inter", system-ui, sans-serif',
 } as const;

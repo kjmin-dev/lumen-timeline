@@ -191,7 +191,7 @@ try {
   await picks.nth(1).click();
   assert.equal((await clip("line")).take, "b");
   assert.equal((await takesButton.textContent()).replace(/\s+/g, " ").trim(), "Takes 2/3");
-  await page.mouse.click(...Object.values(await at(3, 67 - 5 + 2 + 2 * 26 + 11)));
+  await page.mouse.click(...Object.values(await at(3, 67 - 1 + 2 + 2 * 26 + 11)));
   await frame();
   assert.equal((await clip("line")).take, "c");
   assert.deepEqual(
@@ -361,7 +361,7 @@ try {
   assert.equal(await mute.isDisabled(), true);
   assert.equal(await picks.first().isDisabled(), true);
   assert.equal(await tools.isHidden(), true);
-  await page.mouse.click(...Object.values(await at(3, 67 - 5 + 2 + 11)));
+  await page.mouse.click(...Object.values(await at(3, 67 - 1 + 2 + 11)));
   assert.equal((await clip("line")).take, "b");
   await run(() =>
     window.lab.view.update({

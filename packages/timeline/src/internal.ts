@@ -17,7 +17,6 @@ export {
   quadFloats,
   radiusOf,
   rgba,
-  stripGap,
   takeLanePitch,
   takeLanesHeight,
 } from "./layout.ts";

@@ -59,7 +59,7 @@ async function studio() {
       view.setViewport({});
       const { startTick, pixelsPerSecond } = view.getViewport();
       const x = ((s * 282240000 - startTick) / 282240000) * pixelsPerSecond;
-      return window.ink(document.querySelector(".lt-clips"), x, 3 * 67 + 30, 20, [153, 159, 166]);
+      return window.ink(document.querySelector(".lt-clips"), x, 3 * 67 + 30, 20, [47, 48, 51]);
     }, seconds);
   // The whole sequence: silence between phrases, a waveform inside each.
   const whole = {
@@ -160,8 +160,8 @@ async function provider() {
       view.setViewport({});
       await Promise.resolve();
       return {
-        a: window.ink(host.querySelector(".lt-clips"), seconds * 50, 30, 20, [76, 215, 200]),
-        b: window.ink(host.querySelector(".lt-clips"), seconds * 50, 67 + 30, 20, [249, 168, 112]),
+        a: window.ink(host.querySelector(".lt-clips"), seconds * 50, 30, 20, [2, 57, 50]),
+        b: window.ink(host.querySelector(".lt-clips"), seconds * 50, 67 + 30, 20, [72, 38, 19]),
       };
     };
     const lastX = () => {
@@ -247,7 +247,7 @@ async function workers(mode) {
       view.setViewport({});
       const { startTick, pixelsPerSecond } = view.getViewport();
       const x = ((s * 282240000 - startTick) / 282240000) * pixelsPerSecond;
-      return window.ink(document.querySelector(".lt-clips"), x, 3 * 67 + 30, 20, [153, 159, 166]);
+      return window.ink(document.querySelector(".lt-clips"), x, 3 * 67 + 30, 20, [47, 48, 51]);
     }, seconds);
   const place = () =>
     page.evaluate(() => {

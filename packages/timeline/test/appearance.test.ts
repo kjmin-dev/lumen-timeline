@@ -21,17 +21,17 @@ test("the dark scheme is the default, and the light scheme swaps every built-in 
   assert.equal(light.scheme, "light");
   assert.equal(sameTheme(dark, light), false);
   assert.equal(sameTheme(light, resolveTheme({ scheme: "light" })), true);
-  // Vivid clips with dark waveforms on dark; tinted clips with saturated ones on light.
+  // Deep clips with bright waveforms on dark; pale clips with vivid ones on light.
   assert.deepEqual(
     [dark.rowEvenHex, dark.selectionStroke, dark.palette[0]?.fillHex, dark.palette[0]?.textHex],
-    ["#090a0c", "#ffffff", "#4cd7c8", "#0c0e11"],
+    ["#0f1011", "#f7f8f8", "#023932", "#d3f3ed"],
   );
   assert.deepEqual(
     [light.rowEvenHex, light.selectionStroke, light.palette[0]?.fillHex, light.palette[0]?.textHex],
-    ["#ffffff", "#9c4b1e", "#d8f1ec", "#0b4a40"],
+    ["#ffffff", "#1b1c20", "#dbf7f2", "#044840"],
   );
   assert.equal(dark.palette.length, 3);
-  assert.equal(light.locked.fillHex, "#e9edec");
+  assert.equal(light.locked.fillHex, "#eef0f4");
   // Grid lines are off until a theme asks for them.
   assert.equal(dark.grid >>> 24, 0);
   assert.equal(resolveTheme({ grid: "#334455" }).grid, rgba("#334455"));
@@ -54,10 +54,44 @@ test("single theme fields override the scheme, and palette entries fill in what 
   // No waveform: the accent at 40%. No text: an ink that reads on the fill.
   assert.equal(entry.waveform, rgba("#a0b0c0", 0x66));
   assert.equal(entry.textHex, "#f4f6f7");
+  // The clip's edge is its body moved toward the accent.
+  assert.equal(entry.edge, rgba(mixHex("#102030", "#a0b0c0", 0.38)));
   assert.equal(theme.locked.textHex, "#123456");
   assert.equal(sameTheme(theme, resolveTheme({ scheme: "light" })), false);
+  // A translucent body has no edge, which would show through it.
+  const [glass] = resolveTheme({ palette: [{ fill: "#10203040", stripe: "#a0b0c0" }] }).palette;
+  assert.equal(glass?.edge, undefined);
+  // Over see-through lanes the hairlines are see-through too, not solid black.
+  const clear = resolveTheme({ scheme: "light", rowEven: "#00000000", rowOdd: "#00000000" });
+  for (const line of [clear.rule, clear.drawer, clear.drawerLine]) assert.ok(line >>> 24 < 20);
   // An empty palette keeps the scheme's.
   assert.equal(resolveTheme({ palette: [] }).palette.length, 3);
+});
+
+// WCAG 2 contrast between two `#rrggbb` colors.
+function contrast(a: string, b: string): number {
+  const luminance = (hex: string): number => {
+    const [red = 0, green = 0, blue = 0] = [1, 3, 5].map((at) => {
+      const c = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const [low = 0, high = 0] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (high + 0.05) / (low + 0.05);
+}
+
+test("both schemes keep names, waveforms and ruler text readable", () => {
+  for (const scheme of ["dark", "light"] as const) {
+    const theme = resolveTheme({ scheme });
+    assert.ok(contrast(theme.rulerText, theme.rowEvenHex) >= 4.5, scheme + " ruler text");
+    assert.ok(contrast(theme.selectionStroke, theme.rowEvenHex) >= 3, scheme + " selection");
+    for (const entry of [...theme.palette, theme.locked]) {
+      const where = scheme + " " + entry.fillHex;
+      assert.ok(contrast(entry.textHex, entry.fillHex) >= 7, where + " name");
+      assert.ok(contrast(entry.waveformHex, entry.fillHex) >= 3, where + " waveform");
+    }
+  }
 });
 
 test("inks and mixes", () => {
@@ -111,5 +145,5 @@ test("a gain reads in decibels", () => {
 
 test("row metrics: take lanes add 26 px each, and short clips lose the name row", () => {
   assert.deepEqual([takeLanesHeight(0), takeLanesHeight(1), takeLanesHeight(3)], [0, 28, 80]);
-  assert.deepEqual([nameRow(44), nameRow(40), nameRow(31), nameRow(29)], [19, 19, 16, 0]);
+  assert.deepEqual([nameRow(44), nameRow(40), nameRow(31), nameRow(29)], [17, 17, 16, 0]);
 });

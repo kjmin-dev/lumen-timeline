@@ -5,6 +5,7 @@ import type { Clip, Track } from "@lumen-timeline/core";
 import {
   captionWords,
   layoutRow,
+  mixHex,
   pack,
   QuadList,
   radiusOf,
@@ -30,7 +31,8 @@ test("pack and rectangle honor custom laneHeight and rowInset", () => {
   const packed = pack(clips, 48, 10);
   assert.equal(packed.height, 2 * 48 + 20);
   const box = rectangle(clips[1], 1, 0, { startTick: 0, pixelsPerSecond: 100 }, 500, 48, 10);
-  assert.equal(box.y, 10 + 48);
+  // One pixel lower, so the clips are centered above the row's hairline.
+  assert.equal(box.y, 10 + 48 + 1);
   assert.equal(box.height, 45);
 });
 
@@ -127,14 +129,15 @@ test("layoutRow applies theme, track.color, clip.color, clipStyle and direct cli
   assert.deepEqual([...assets], ["stem"]);
   // Labels received custom overrides, and inks that read on each clip's fill.
   assert.deepEqual(labelsSeen, [
-    { name: "direct", caption: undefined, color: "#0c0e11b8", nameColor: "#0c0e11" },
-    { name: "colored", caption: undefined, color: "#0c0e11b8", nameColor: "#0c0e11" },
+    { name: "direct", caption: undefined, color: "#d6eee7b8", nameColor: "#d6eee7" },
+    { name: "colored", caption: undefined, color: "#f8dde4b8", nameColor: "#f8dde4" },
     { name: "Custom Label", caption: "Approved", color: "#ffffff", nameColor: "#f4f6f7" },
   ]);
-  // The track's color fills its clips, a clip's own color wins over it, and a
-  // styled clip uses its custom fill.
+  // The track's color tints its clips' bodies, a clip's own color wins over it,
+  // and a styled clip uses its custom fill.
+  const bodyOf = (accent: string): number => rgba(mixHex(accent, "#0c0d0e", 0.74));
   const fills: number[] = [];
   for (let i = 0; i < quads.count; i++)
-    if (radiusOf(quads, i) === 7) fills.push(quads.colors[i] ?? 0);
-  assert.deepEqual(fills, [rgba("#33aa88"), rgba("#dd5577"), rgba("#123456")]);
+    if (radiusOf(quads, i) === 3) fills.push(quads.colors[i] ?? 0);
+  assert.deepEqual(fills, [bodyOf("#33aa88"), bodyOf("#dd5577"), rgba("#123456")]);
 });

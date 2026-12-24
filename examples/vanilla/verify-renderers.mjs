@@ -427,7 +427,7 @@ try {
     assert.deepEqual(r.hits, reference.hits, backend + ": hit tests differ");
     for (const fill of r.fills)
       assert.ok(
-        close(fill, [249, 168, 112]) || close(fill, [76, 215, 200]) || close(fill, [195, 174, 255]),
+        close(fill, [2, 57, 50]) || close(fill, [72, 38, 19]) || close(fill, [51, 42, 75]),
         backend + " fill " + fill,
       );
     assert.deepEqual(
@@ -435,7 +435,7 @@ try {
       reference.fills.map((c) => c),
       backend + ": fills differ",
     );
-    assert.ok(close(r.background, [9, 10, 12]), backend + " background " + r.background);
+    assert.ok(close(r.background, [15, 16, 17]), backend + " background " + r.background);
     const off = differing(r.image, reference.image);
     assert.ok(
       off < 0.02,

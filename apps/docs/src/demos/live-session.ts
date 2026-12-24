@@ -34,7 +34,8 @@ import {
 import type { TimelineOptions } from "@lumen-timeline/timeline";
 
 const ASSET = "broadcast";
-const RANGE = "range";
+/** The marker over the range to cut. */
+export const RANGE = "range";
 
 /** The broadcast on the air, as the live API's `POST /api/session` names it. */
 export interface OnAir {

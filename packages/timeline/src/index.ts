@@ -13,7 +13,14 @@ import {
 } from "./config.ts";
 import { bindEditing, handleAt, snapConfig } from "./gestures.ts";
 import type { PointerInfo } from "./gestures.ts";
-import { inkOn, layoutRow, QuadList, stripGap, takeLanePitch, takeLanesHeight } from "./layout.ts";
+import {
+  clipRadius,
+  layoutRow,
+  mixHex,
+  QuadList,
+  takeLanePitch,
+  takeLanesHeight,
+} from "./layout.ts";
 import type { LaneCoverage, TakeBox } from "./layout.ts";
 import { coverage, coverageRuns, longClips, summarize, uncover, visibleRange } from "./lod.ts";
 import type { TrackSummary } from "./lod.ts";
@@ -60,9 +67,12 @@ export type { Viewport } from "./geometry.ts";
 import {
   formatTime as defaultFormatTime,
   hit,
+  laneGap,
+  laneTop,
   pack,
   pixelAt,
   rectangle,
+  rowRule,
   tickAt,
   viewport,
   zoomAt,
@@ -116,7 +126,7 @@ interface Chip {
 
 /** The ruler's marker lane, above its time labels, and a flag's height in it. */
 const markerLane = 20;
-const chipHeight = 15;
+const chipHeight = 16;
 /** Rulers shorter than this draw markers over the time labels, as one lane. */
 const tallRuler = 40;
 
@@ -177,7 +187,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     </div>
     <div class="lt-panel">
     <div class="lt-grid" data-ruler-row><div class="lt-track-title">Tracks</div>
-      <canvas class="lt-ruler" tabindex="0" role="slider" aria-label="Seek" aria-valuemin="0"></canvas></div>
+      <canvas class="lt-ruler" tabindex="0" role="slider" aria-label="Seek" aria-valuemin="0"></canvas><div class="lt-head-cap" hidden></div></div>
     <div class="lt-scroll"><div class="lt-space"><div class="lt-pin lt-grid">
       <div class="lt-headers"></div><div class="lt-surface" tabindex="0" role="group" aria-label="Timeline clips">
         <canvas class="lt-clips" aria-hidden="true"></canvas><canvas class="lt-selection" aria-hidden="true"></canvas>
@@ -207,7 +217,8 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     scroll = element(root, ".lt-scroll", "div");
   const body = element(root, ".lt-clips", "canvas"),
     overlay = element(root, ".lt-selection", "canvas"),
-    head = element(root, ".lt-head", "div");
+    head = element(root, ".lt-head", "div"),
+    headCap = element(root, ".lt-head-cap", "div");
   const navigator = element(root, "select", "select"),
     pan = element(root, ".lt-pan input", "input"),
     message = element(root, ".lt-message", "div"),
@@ -531,7 +542,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     for (let n = first; ; n++) {
       const x = pixelAt(Math.round(n * step * hz), view);
       if (x > width) break;
-      if (n % 4) ctx.fillRect(Math.round(x), h - 3, 1, 3);
+      if (n % 4) ctx.fillRect(Math.round(x), h - 4, 1, 4);
     }
   }
   function paintRuler(): void {
@@ -543,52 +554,67 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     // A tall ruler keeps markers in a lane of their own, above the time labels.
     const lane = h >= tallRuler ? markerLane : 0;
     ctx.fillStyle = theme.rulerText;
-    ctx.globalAlpha = 0.5;
+    ctx.globalAlpha = 0.35;
     minorTicks(ctx, h);
-    ctx.globalAlpha = 1;
     ctx.font = theme.rulerFont;
+    // Each label stands to the right of its own tick, which reaches up beside it.
     gridLines((x, tick) => {
-      ctx.fillRect(Math.round(x), h - 6, 1, 6);
+      ctx.globalAlpha = 0.35;
+      ctx.fillRect(Math.round(x), lane ? h - 17 : 0, 1, lane ? 17 : h);
+      ctx.globalAlpha = 1;
       const label = customFormatTime
         ? customFormatTime(tick)
         : defaultFormatTime(tick).replace(/\.000$/, "");
-      ctx.fillText(label, x + 5, lane ? h - 10 : 17);
+      ctx.fillText(label, x + 6, lane ? h - 8 : 17);
     });
     ctx.font = theme.markerFont;
-    const chipTop = lane ? 3 : h - chipHeight;
+    const chipTop = lane ? 2 : h - chipHeight;
+    const solid = theme.rulerMarkerBackground;
+    const toward = theme.scheme === "dark" ? "#ffffff" : "#000000";
     for (const marker of visibleMarkers()) {
       const color = marker.color ?? theme.marker;
       const text = marker.label ?? marker.id;
-      const x = Math.round(pixelAt(marker.start, view));
+      const x = onGrid(pixelAt(marker.start, view));
       const textWidth = Math.ceil(ctx.measureText(text).width);
       let x0 = x;
       let room = width - x0;
       if (marker.duration !== undefined && marker.duration > 0) {
         x0 = Math.max(0, x);
-        const x1 = Math.min(width, Math.round(pixelAt(marker.start + marker.duration, view)));
+        const x1 = Math.min(width, onGrid(pixelAt(marker.start + marker.duration, view)));
         if (x1 <= x0) continue;
-        // A region marker tints its span of the marker lane.
+        // A region marker tints its span of the marker lane, short of the next one.
         ctx.fillStyle = color;
-        ctx.globalAlpha = 0.22;
-        ctx.fillRect(x0, lane ? 3 : 0, x1 - x0, lane ? chipHeight : h);
+        ctx.globalAlpha = 0.16;
+        ctx.beginPath();
+        ctx.roundRect(x0, chipTop, Math.max(1, x1 - x0 - 2), chipHeight, [0, 3, 3, 0]);
+        ctx.fill();
         ctx.globalAlpha = 1;
-        if (x1 < width) ctx.fillRect(x1 - 1, chipTop, 1, h - chipTop);
-        room = x1 - x0;
+        room = x1 - x0 - 2;
       }
-      // The flag: a stem down the ruler and the label on a chip beside it.
+      // The flag: a stem down the ruler and the label on a tab beside it.
+      const chipWidth = Math.max(0, Math.min(textWidth + 14, room));
+      const tab = chipWidth >= 12;
       ctx.fillStyle = color;
-      ctx.fillRect(x0, chipTop, 1, h - chipTop);
-      const chipWidth = Math.max(0, Math.min(textWidth + 11, room));
-      if (chipWidth < 12) continue;
-      ctx.beginPath();
-      ctx.roundRect(x0, chipTop, chipWidth, chipHeight, [0, 5, 5, 0]);
-      ctx.fill();
+      ctx.fillRect(x0, chipTop, tab ? 2 : 1, chipHeight);
+      ctx.globalAlpha = 0.4;
+      const stem = Math.max(1, Math.round(dpr)) / dpr;
+      ctx.fillRect(x0, chipTop + chipHeight, stem, h - chipTop - chipHeight);
+      ctx.globalAlpha = 1;
+      if (!tab) continue;
+      const spans = marker.duration !== undefined && marker.duration > 0;
+      if (solid !== undefined || !spans) {
+        ctx.globalAlpha = solid === undefined ? 0.16 : 1;
+        ctx.beginPath();
+        ctx.roundRect(x0, chipTop, chipWidth, chipHeight, [0, 3, 3, 0]);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
       ctx.save();
       ctx.beginPath();
-      ctx.rect(x0, chipTop, chipWidth - 4, chipHeight);
+      ctx.rect(x0, chipTop, chipWidth - 3, chipHeight);
       ctx.clip();
-      ctx.fillStyle = theme.rulerMarkerBackground ?? inkOn(color);
-      ctx.fillText(text, x0 + 5, chipTop + 11);
+      ctx.fillStyle = solid ?? mixHex(color, toward, 0.45);
+      ctx.fillText(text, x0 + 8, chipTop + 12);
       ctx.restore();
       chips.push({ id: marker.id, x0, x1: x0 + chipWidth });
     }
@@ -596,7 +622,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
   }
   // The marker whose flag lies under a point of the ruler.
   function chipAt(x: number, y: number): string | undefined {
-    const top = rulerHeight >= tallRuler ? 3 : rulerHeight - chipHeight;
+    const top = rulerHeight >= tallRuler ? 2 : rulerHeight - chipHeight;
     if (y < top || y > top + chipHeight) return undefined;
     // A later marker's flag is drawn over an earlier one.
     for (let i = chips.length - 1; i >= 0; i--) {
@@ -616,43 +642,82 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     const x0 = Math.max(b.left, -16) - grow;
     const x1 = Math.min(b.right, width + 16) + grow;
     ctx.beginPath();
-    ctx.roundRect(x0, b.y - grow, Math.max(0, x1 - x0), b.height + 2 * grow, 7 + grow);
+    ctx.roundRect(x0, b.y - grow, Math.max(0, x1 - x0), b.height + 2 * grow, clipRadius + grow);
+  }
+  // A position on the device pixel grid, where a line's edges are sharp and a
+  // cleared column leaves nothing of itself behind.
+  const onGrid = (x: number): number => Math.round(x * dpr) / dpr;
+  // Marker lines and region tints lie behind the clips: they are drawn first,
+  // then cleared where a clip, a take lane or a lane's coverage meets one.
+  function paintMarkerLines(ctx: CanvasRenderingContext2D): void {
+    // The columns drawn, as x0, x1 pairs.
+    const drawn: number[] = [];
+    const line = Math.max(1, Math.round(dpr)) / dpr;
+    for (const marker of visibleMarkers()) {
+      ctx.fillStyle = marker.color ?? theme.marker;
+      const x = onGrid(pixelAt(marker.start, view));
+      let x1 = x + line;
+      if (marker.duration !== undefined && marker.duration > 0) {
+        const x0 = Math.max(0, x);
+        x1 = Math.min(width, onGrid(pixelAt(marker.start + marker.duration, view)));
+        if (x1 <= x0) continue;
+        ctx.globalAlpha = 0.045;
+        ctx.fillRect(x0, 0, x1 - x0, height);
+      }
+      ctx.globalAlpha = 0.28;
+      if (x >= 0) ctx.fillRect(x, 0, line, height);
+      drawn.push(Math.max(0, x), x1);
+    }
+    ctx.globalAlpha = 1;
+    if (!drawn.length) return;
+    const clear = (x0: number, x1: number, top: number, h: number): void => {
+      const y = onGrid(top);
+      for (let i = 0; i + 1 < drawn.length; i += 2) {
+        const from = Math.max(x0, drawn[i] ?? 0);
+        const to = Math.min(x1, drawn[i + 1] ?? 0);
+        if (to > from) ctx.clearRect(from, y, to - from, onGrid(top + h) - y);
+      }
+    };
+    for (const b of boxes) clear(b.x, b.endX, b.y, b.height);
+    for (const b of takeBoxes) clear(b.x, b.endX, b.y, b.height);
+    const { laneHeight, rowInset } = layoutConfig;
+    for (const row of visible)
+      for (const { lane, runs } of scenes.get(row.index)?.coverage ?? []) {
+        const y = laneTop(row.top - scrollTop, lane, laneHeight, rowInset);
+        for (let i = 0; i + 2 < runs.length; i += 3) {
+          const start = runs[i] ?? 0;
+          clear(start, start + (runs[i + 1] ?? 0), y, laneHeight - laneGap);
+        }
+      }
   }
   function paintOverlay(): void {
     const ctx = setup(overlayContext, width, height);
     ctx.clearRect(0, 0, width, height);
+    paintMarkerLines(ctx);
     const selectionIds = editor.session.getSelection();
     const selected = new Set(selectionIds);
-    const laneColor = theme.rowEvenHex;
     for (const b of boxes)
       if (selected.has(b.clip.id)) {
-        // A ring around the clip, with a gap in the lane's color between them.
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = laneColor;
-        outline(ctx, b, 1);
-        ctx.stroke();
+        // A thin ring on the clip's own edge, and on the dark scheme a lift of its body.
+        outline(ctx, b, 0);
+        if (theme.scheme === "dark") {
+          ctx.fillStyle = "rgb(255 255 255 / 8%)";
+          ctx.fill();
+        }
+        ctx.lineWidth = 1.5;
         ctx.strokeStyle = theme.selectionStroke;
-        outline(ctx, b, 3);
         ctx.stroke();
-        if (!readOnly) {
-          // Each edge the view shows is a handle: the ring's side thickens inward over the
-          // clip's end, from the ring's outer edge to 3 pixels inside the clip, with a notch at
-          // its middle. The handle is part of the selection, not a bar laid across it.
-          const notch = Math.min(12, Math.round(b.height * 0.36));
-          for (const side of [-1, 1]) {
-            const x = side < 0 ? b.left : b.right;
-            if (x < -4 || x > width + 4) continue;
-            const x0 = side < 0 ? x - 4 : x - 3;
-            ctx.fillStyle = theme.handleFill;
-            ctx.beginPath();
-            ctx.roundRect(x0, b.y - 4, 7, b.height + 8, side < 0 ? [11, 2, 2, 11] : [2, 11, 11, 2]);
-            ctx.fill();
-            if (notch < 6) continue;
-            ctx.fillStyle = laneColor;
-            const middle = Math.round(b.y + (b.height - notch) / 2);
-            ctx.fillRect(Math.round(x0 + 2), middle, 1, notch);
-            ctx.fillRect(Math.round(x0 + 4), middle, 1, notch);
-          }
+        // Each edge the view shows carries a grip on the ring's inside, where there is room for both.
+        if (readOnly || b.right - b.left < 20) continue;
+        const grip = Math.min(20, Math.round(b.height * 0.45));
+        const y = b.y + (b.height - grip) / 2;
+        ctx.fillStyle = theme.handleFill;
+        for (const side of [-1, 1]) {
+          const x = side < 0 ? b.left : b.right - 3.5;
+          if (x < -3 || x > width) continue;
+          ctx.beginPath();
+          ctx.roundRect(x, y, 3.5, grip, side < 0 ? [0, 2, 2, 0] : [2, 0, 0, 2]);
+          ctx.fill();
         }
       }
     ctx.save();
@@ -679,26 +744,6 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       ctx.stroke();
     }
     ctx.restore();
-    // Markers belong to the document and stay put during playback.
-    for (const marker of visibleMarkers()) {
-      const color = marker.color ?? theme.marker;
-      ctx.fillStyle = color;
-      if (marker.duration !== undefined && marker.duration > 0) {
-        const x0 = Math.max(0, Math.round(pixelAt(marker.start, view)));
-        const x1 = Math.min(width, Math.round(pixelAt(marker.start + marker.duration, view)));
-        if (x1 > x0) {
-          ctx.globalAlpha = 0.1;
-          ctx.fillRect(x0, 0, x1 - x0, height);
-          ctx.globalAlpha = 0.4;
-          ctx.fillRect(x0, 0, 1, height);
-          if (x1 < width) ctx.fillRect(x1 - 1, 0, 1, height);
-        }
-      } else {
-        ctx.globalAlpha = 0.4;
-        ctx.fillRect(Math.round(pixelAt(marker.start, view)), 0, 1, height);
-      }
-      ctx.globalAlpha = 1;
-    }
     if (renderOverlay) {
       let byClip: Map<string, Box<Clip>> | undefined;
       ctx.save();
@@ -806,8 +851,10 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     followLive(state);
     const t = state.requestedTick ?? state.presentedTick;
     const x = pixelAt(t, view);
-    head.hidden = x < 0 || x >= width;
-    head.style.transform = "translateX(" + x + "px)";
+    head.hidden = headCap.hidden = x < 0 || x >= width;
+    // On a device pixel, so the line stays one sharp pixel wide as it moves.
+    const place = "translateX(" + Math.round(x * dpr) / (dpr || 1) + "px)";
+    head.style.transform = headCap.style.transform = place;
     const stamp = formatTick(t),
       label = state.playing ? uiLabels.pause : uiLabels.play;
     if (time.textContent !== stamp) time.textContent = stamp;
@@ -1017,9 +1064,9 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     const scene = row && scenes.get(row.index);
     if (!row || !scene?.coverage.length) return false;
     const { laneHeight, rowInset } = layoutConfig;
-    const offset = y - (row.top - scrollTop) - rowInset;
+    const offset = y - laneTop(row.top - scrollTop, 0, laneHeight, rowInset);
     const lane = Math.floor(offset / laneHeight);
-    if (offset < 0 || offset - lane * laneHeight >= laneHeight - 3) return false;
+    if (offset < 0 || offset - lane * laneHeight >= laneHeight - laneGap) return false;
     const runs = scene.coverage.find((c) => c.lane === lane)?.runs;
     if (!runs) return false;
     for (let i = 0; i + 2 < runs.length; i += 3) {
@@ -1065,8 +1112,9 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     panWidth = chrome.scrollBar ? pan.clientWidth : 0;
     const panelBox = panel.getBoundingClientRect();
     const surfaceBox = surface.getBoundingClientRect();
-    surfaceLeft = surfaceBox.left - panelBox.left;
-    surfaceTop = surfaceBox.top - panelBox.top;
+    // Within the panel's border, where its positioned children are placed.
+    surfaceLeft = surfaceBox.left - panelBox.left - panel.clientLeft;
+    surfaceTop = surfaceBox.top - panelBox.top - panel.clientTop;
     place();
     redraw();
   }
@@ -1105,6 +1153,8 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       const thumb = Math.round(Math.max(28, share * panWidth)) + "px";
       if (pan.style.getPropertyValue("--lt-thumb") !== thumb)
         pan.style.setProperty("--lt-thumb", thumb);
+      // Nothing to scroll: the style sheet puts the bar away until it is focused.
+      panWrap.toggleAttribute("data-lt-fits", share >= 1);
     }
     const zoomText =
       Math.round((view.pixelsPerSecond / (given.pixelsPerSecond ?? defaultPixelsPerSecond)) * 100) +
@@ -1342,8 +1392,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       }
       takeList.replaceChildren(group);
     }
-    const top =
-      row.top + row.height - 3 - stripGap(layoutConfig.rowInset) - takeLanesHeight(takes.length);
+    const top = row.top + row.height - rowRule - takeLanesHeight(takes.length);
     takeList.style.top = top + "px";
     takeList.style.setProperty("--lt-take-pitch", takeLanePitch + "px");
     if (!takeList.isConnected) headerList.append(takeList);
@@ -1371,7 +1420,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
         const rect = surface.getBoundingClientRect();
         const x = e.clientX - rect.left,
           y = e.clientY - rect.top;
-        const bottom = row.top - scrollTop + row.height - 3 - stripGap(layoutConfig.rowInset);
+        const bottom = row.top - scrollTop + row.height - rowRule;
         if (y >= bottom - takeLanesHeight(open.takes.length) && y < bottom) {
           e.preventDefault();
           e.stopImmediatePropagation();
@@ -1577,7 +1626,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     const row = clip && rows.find((r) => r.track.id === clip.trackId);
     if (!clip || !row || disposed) return false;
     const { laneHeight, rowInset } = layoutConfig;
-    const y = row.top + rowInset + laneHeight * (row.lanes.get(clip.id) ?? 0);
+    const y = laneTop(row.top, row.lanes.get(clip.id) ?? 0, laneHeight, rowInset);
     if (y < scrollTop || y + laneHeight > scrollTop + height) {
       scroll.scrollTop = y;
       scrolled();

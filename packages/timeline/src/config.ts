@@ -1,5 +1,5 @@
 import { laneHeight as defaultLaneHeight, rowInset as defaultRowInset } from "./geometry.ts";
-import { inkOn, mixHex, rgba } from "./layout.ts";
+import { edgeOf, inkOn, mixHex, rgba } from "./layout.ts";
 import type { Rgba } from "./layout.ts";
 import type {
   TimelineChrome,
@@ -245,6 +245,8 @@ export interface ResolvedTrackColors {
   readonly fill: Rgba;
   readonly stripe: Rgba;
   readonly waveform: Rgba;
+  /** The hairline around a clip's body, or `undefined` around a translucent one. */
+  readonly edge: Rgba | undefined;
 }
 
 export type ColorScheme = "light" | "dark";
@@ -257,6 +259,8 @@ export interface ResolvedTheme {
   readonly rowEven: Rgba;
   readonly rowOdd: Rgba;
   readonly grid: Rgba;
+  /** The hairline under each row. */
+  readonly rule: Rgba;
   /** The band that holds a track's take lanes, and the hairline above it. */
   readonly drawer: Rgba;
   readonly drawerLine: Rgba;
@@ -266,7 +270,10 @@ export interface ResolvedTheme {
   readonly ghostStroke: string;
   readonly marker: string;
   readonly rulerText: string;
-  /** The text of a marker flag, or `undefined` for whichever ink reads on the flag. */
+  /**
+   * The text of a marker flag drawn solid in the marker's color, or
+   * `undefined` for a tinted flag with text in the marker's hue.
+   */
   readonly rulerMarkerBackground: string | undefined;
   /** One color for every clip name, or `undefined` for each palette entry's own. */
   readonly labelColor: string | undefined;
@@ -288,37 +295,39 @@ interface Preset {
   readonly locked: TimelineTrackColors;
 }
 
-const ink = "#0c0e11";
+// Clip colors sit at equal lightness in OKLCH, so no track outweighs another:
+// bodies at 0.31 and waveforms at 0.79 on dark, bodies at 0.955 on light with
+// the most vivid waveform that keeps 3:1 against them. Names keep 9:1.
 const presets: { readonly [K in ColorScheme]: Preset } = {
   dark: {
-    lane: "#090a0c",
-    selection: "#ffffff",
-    ghostFill: "#ffffff26",
-    marker: "#e9ecef",
-    rulerText: "#808a96",
+    lane: "#0f1011",
+    selection: "#f7f8f8",
+    ghostFill: "#ffffff1f",
+    marker: "#d0d6e0",
+    rulerText: "#8a8f98",
     palette: [
-      { fill: "#4cd7c8", stripe: "#4cd7c8", waveform: "#004942", text: ink },
-      { fill: "#f9a870", stripe: "#f9a870", waveform: "#593215", text: ink },
-      { fill: "#c3aeff", stripe: "#c3aeff", waveform: "#40355e", text: ink },
+      { fill: "#023932", stripe: "#28d6c1", waveform: "#28d6c1", text: "#d3f3ed" },
+      { fill: "#482613", stripe: "#fda06f", waveform: "#fda06f", text: "#fee5d9" },
+      { fill: "#332a4b", stripe: "#c0acfd", waveform: "#c0acfd", text: "#ece8fe" },
     ],
-    locked: { fill: "#999fa6", stripe: "#999fa6", waveform: "#3e4349", text: ink },
+    locked: { fill: "#2f3033", stripe: "#8e9096", waveform: "#8e9096", text: "#e9ebef" },
   },
   light: {
     lane: "#ffffff",
-    selection: "#9c4b1e",
-    ghostFill: "#9c4b1e24",
-    marker: "#9c4b1e",
-    rulerText: "#5f6e72",
+    selection: "#1b1c20",
+    ghostFill: "#1b1c2014",
+    marker: "#3c4149",
+    rulerText: "#6b6d75",
     palette: [
-      { fill: "#d8f1ec", stripe: "#1a8f7d", waveform: "#2fa392", text: "#0b4a40" },
-      { fill: "#fde6d6", stripe: "#d9783a", waveform: "#e08548", text: "#5a2a0c" },
-      { fill: "#e9e4ff", stripe: "#7a66de", waveform: "#8b78e6", text: "#2d2175" },
+      { fill: "#dbf7f2", stripe: "#139b8b", waveform: "#139b8b", text: "#044840" },
+      { fill: "#ffece3", stripe: "#dd6611", waveform: "#dd6611", text: "#5e2e13" },
+      { fill: "#f1edff", stripe: "#986ff3", waveform: "#986ff3", text: "#413362" },
     ],
-    locked: { fill: "#e9edec", stripe: "#8a999d", waveform: "#9aa7ab", text: "#2a3336" },
+    locked: { fill: "#eef0f4", stripe: "#87898d", waveform: "#87898d", text: "#3b3d40" },
   },
 };
 
-function resolveColors(entry: TimelineTrackColors): ResolvedTrackColors {
+function resolveColors(entry: TimelineTrackColors, scheme: ColorScheme): ResolvedTrackColors {
   const waveHex = entry.waveform ?? entry.stripe;
   return {
     fillHex: entry.fill,
@@ -328,6 +337,7 @@ function resolveColors(entry: TimelineTrackColors): ResolvedTrackColors {
     fill: rgba(entry.fill),
     stripe: rgba(entry.stripe),
     waveform: entry.waveform ? rgba(entry.waveform) : rgba(entry.stripe, 0x66),
+    edge: edgeOf(entry.fill, entry.stripe, scheme),
   };
 }
 
@@ -338,6 +348,13 @@ export function resolveTheme(theme: TimelineTheme = {}): ResolvedTheme {
   const rowOddHex = theme.rowOdd ?? preset.lane;
   const gridHex = theme.grid ?? "#00000000";
   const toward = scheme === "dark" ? "#ffffff" : "#000000";
+  const lane = rgba(rowEvenHex);
+  // A step from the lane's color. A lane the host's page shows through takes a
+  // translucent step instead, over whatever is behind it.
+  const shade = (amount: number): Rgba =>
+    lane >>> 24 === 255
+      ? rgba(mixHex(rowEvenHex, toward, amount))
+      : rgba(toward, Math.round(255 * amount));
   const paletteInput = theme.palette && theme.palette.length > 0 ? theme.palette : preset.palette;
   return {
     scheme,
@@ -347,8 +364,9 @@ export function resolveTheme(theme: TimelineTheme = {}): ResolvedTheme {
     rowEven: rgba(rowEvenHex),
     rowOdd: rgba(rowOddHex),
     grid: rgba(gridHex),
-    drawer: rgba(mixHex(rowEvenHex, toward, 0.035)),
-    drawerLine: rgba(mixHex(rowEvenHex, toward, 0.12)),
+    rule: shade(0.07),
+    drawer: shade(0.02),
+    drawerLine: shade(0.05),
     selectionStroke: theme.selectionStroke ?? preset.selection,
     handleFill: theme.handleFill ?? theme.selectionStroke ?? preset.selection,
     ghostFill: theme.ghostFill ?? preset.ghostFill,
@@ -357,12 +375,12 @@ export function resolveTheme(theme: TimelineTheme = {}): ResolvedTheme {
     rulerText: theme.rulerText ?? preset.rulerText,
     rulerMarkerBackground: theme.rulerMarkerBackground,
     labelColor: theme.labelColor,
-    nameFont: theme.nameFont ?? "600 11.5px system-ui, sans-serif",
+    nameFont: theme.nameFont ?? "500 11px system-ui, sans-serif",
     captionFont: theme.captionFont ?? "10.5px system-ui, sans-serif",
-    rulerFont: theme.rulerFont ?? "10px ui-monospace, SFMono-Regular, Menlo, monospace",
-    markerFont: theme.markerFont ?? "700 10px system-ui, sans-serif",
-    palette: paletteInput.map(resolveColors),
-    locked: resolveColors(theme.locked ?? preset.locked),
+    rulerFont: theme.rulerFont ?? "10.5px system-ui, sans-serif",
+    markerFont: theme.markerFont ?? "500 10.5px system-ui, sans-serif",
+    palette: paletteInput.map((entry) => resolveColors(entry, scheme)),
+    locked: resolveColors(theme.locked ?? preset.locked, scheme),
   };
 }
 

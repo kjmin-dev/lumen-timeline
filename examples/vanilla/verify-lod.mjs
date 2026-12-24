@@ -388,9 +388,11 @@ try {
       bed: ["c0-bed600.5", row0, false],
       beside: [null, row0, false],
     });
-    // Coverage shades: half coverage is the fill over the lane at half strength.
+    // Coverage shades: full coverage is the edge color of the lane's clips, which is all a clip
+    // too narrow for a body shows, and half coverage is that color at half strength.
     const { full, half, gap, wide } = result.colors;
-    assert.ok(close(full, wide), `${backend}: full coverage ${full} against a clip ${wide}`);
+    assert.ok(close(full, [43, 111, 103]), `${backend}: full coverage ${full}`);
+    assert.ok(close(wide, [29, 66, 62]), `${backend}: a clip's body ${wide}`);
     assert.ok(
       close(
         half,

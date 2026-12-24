@@ -27,6 +27,15 @@ export interface Box<C extends Span = Span> {
 }
 export declare const laneHeight = 47;
 export declare const rowInset = 10;
+/** The gap between stacked lanes, and so under the last one, in CSS pixels. */
+export declare const laneGap = 3;
+/** The hairline along a row's bottom edge, in CSS pixels. */
+export declare const rowRule = 1;
+/**
+ * The top of a clip lane in a row. The gap under the last lane is split
+ * around the clips, so they sit in the middle of the row above its hairline.
+ */
+export declare const laneTop: (rowTop: number, lane: number, laneH?: number, inset?: number) => number;
 export declare const tickAt: (x: number, view: Viewport) => Tick;
 export declare const pixelAt: (tick: Tick, view: Viewport) => number;
 export declare function viewport(startTick: Tick, pixelsPerSecond: number, width: number, duration: Tick): Viewport;

@@ -293,9 +293,15 @@ export function synthesizePcm(assetId: string, seconds: number): Float32Array {
   for (let i = 0; i < length; i++) {
     const t = i / DEMO_SAMPLE_RATE;
     if (assetId === "music") {
-      const swell = 0.45 + 0.55 * Math.sin(Math.PI * Math.min(1, t / seconds));
+      // A chord struck every 2.75 seconds, each dying away under the next, over one long swell.
+      const beat = (t / 2.75) % 1;
+      const struck = Math.min(1, beat * 14) * (0.25 + 0.75 * Math.exp(-2.4 * beat));
+      const swell =
+        struck *
+        Math.min(1, (1 - beat) * 20) *
+        (0.5 + 0.5 * Math.sin(Math.PI * Math.min(1, t / seconds)));
       data[i] =
-        0.16 *
+        0.3 *
         swell *
         (0.6 * Math.sin(2 * Math.PI * baseHz * t) +
           0.35 * Math.sin(2 * Math.PI * (baseHz * 1.25) * t) +

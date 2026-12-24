@@ -2,9 +2,12 @@ import type { Clip, Take, Track } from "@lumen-timeline/core";
 import { activeTake, clipCaption } from "./captions.ts";
 import type { CaptionWords } from "./captions.ts";
 import {
+  laneGap,
   laneHeight as defaultLaneHeight,
+  laneTop,
   rectangle,
   rowInset as defaultRowInset,
+  rowRule,
 } from "./geometry.ts";
 import type { Box, Packed, Viewport } from "./geometry.ts";
 import { coverageLevels } from "./lod.ts";
@@ -14,9 +17,9 @@ import type { ClipStyleFn, WaveformRequest } from "./types.ts";
 
 // One CPU layout feeds every drawing backend. A row's layout is a list of quads
 // in stacking order, in CSS pixels relative to the viewport origin: the row's
-// lane strip, grid lines, the band of its take lanes, then each clip's body,
-// waveform bars and label. A label quad crops a region of the label atlas, and
-// a solid quad can have rounded corners.
+// lane strip, grid lines and hairline, the band of its take lanes, then each
+// clip's edge, body, waveform and label. A label quad crops a region of the
+// label atlas, and a solid quad can have rounded corners.
 
 /** Floats per quad: x, y, width, height, then the atlas region u0, v0, u1, v1. */
 export const quadFloats = 8;
@@ -188,6 +191,8 @@ export interface RowColors {
   readonly fill: Rgba;
   readonly stripe: Rgba;
   readonly waveform: Rgba;
+  /** The hairline around a clip's body, or `undefined` for none. */
+  readonly edge?: Rgba | undefined;
 }
 
 export interface RowTheme {
@@ -195,6 +200,8 @@ export interface RowTheme {
   readonly rowEven: Rgba;
   readonly rowOdd: Rgba;
   readonly grid: Rgba;
+  /** The hairline under each row. */
+  readonly rule?: Rgba | undefined;
   readonly drawer?: Rgba | undefined;
   readonly drawerLine?: Rgba | undefined;
   /** One color for every clip name, instead of each entry's own. */
@@ -283,65 +290,69 @@ export const takeLanesHeight = (count: number): number =>
  * with the label on top.
  */
 export const nameRow = (clipHeight: number): number =>
-  clipHeight >= 40 ? 19 : clipHeight >= 30 ? 16 : 0;
+  clipHeight >= 40 ? 17 : clipHeight >= 30 ? 16 : 0;
 
-/** The gap above a row's lane strip, and its rounding. */
-export const stripGap = (inset: number): number => Math.min(2, inset);
-const stripRadius = 10;
-const clipRadius = 7;
-/** A waveform bar and the gap after it, in CSS pixels. */
-const barWidth = 2;
-const barPitch = 3;
+/** A clip's corner radius, and a take lane's. */
+export const clipRadius = 4;
+/** The hairline around a clip's body, in CSS pixels. */
+const clipEdge = 1;
+/** Clips narrower than this, in CSS pixels, are all edge. */
+const edgeRoom = 3;
 
 const fallback: RowTheme = {
   scheme: "dark",
-  rowEven: rgba("#090a0c"),
-  rowOdd: rgba("#090a0c"),
+  rowEven: rgba("#0f1011"),
+  rowOdd: rgba("#0f1011"),
   grid: 0,
-  drawer: rgba("#121315"),
-  drawerLine: rgba("#27282a"),
   palette: [
-    ["#4cd7c8", "#004942"],
-    ["#f9a870", "#593215"],
-    ["#c3aeff", "#40355e"],
-  ].map(([fill = "", wave = ""]) => ({
-    stripeHex: fill,
-    textHex: "#0c0e11",
-    fill: rgba(fill),
-    stripe: rgba(fill),
-    waveform: rgba(wave),
-  })),
-  locked: {
-    stripeHex: "#999fa6",
-    textHex: "#0c0e11",
-    fill: rgba("#999fa6"),
-    stripe: rgba("#999fa6"),
-    waveform: rgba("#3e4349"),
-  },
+    {
+      stripeHex: "#28d6c1",
+      textHex: "#d3f3ed",
+      fill: rgba("#023932"),
+      stripe: rgba("#28d6c1"),
+      waveform: rgba("#28d6c1"),
+    },
+  ],
 };
 
+/** How far a clip's hairline edge goes from its body toward its accent. */
+const edgeShare = { dark: 0.3, light: 0.38 } as const;
 /**
- * Clip colors drawn from one accent, a `track.color` or `clip.color`: a vivid
- * body with a dark waveform on the dark scheme, a tinted body with a
- * saturated waveform on the light one.
+ * The hairline that sets a clip's body apart from its lane, in the clip's own
+ * hue. `undefined` for a translucent body, which the edge would show through.
+ */
+export function edgeOf(fill: string, accent: string, scheme: "light" | "dark"): Rgba | undefined {
+  return rgba(fill) >>> 24 === 255 ? rgba(mixHex(fill, accent, edgeShare[scheme])) : undefined;
+}
+
+/**
+ * Clip colors drawn from one accent, a `track.color` or `clip.color`: the
+ * accent draws the waveform, over a deep body on the dark scheme and a pale
+ * one on the light scheme.
  */
 function fromAccent(accent: string, scheme: "light" | "dark"): RowColors {
-  if (scheme === "light") {
-    return {
-      stripeHex: accent,
-      textHex: mixHex(accent, "#000000", 0.62),
-      fill: rgba(mixHex(accent, "#ffffff", 0.82)),
-      stripe: rgba(accent),
-      waveform: rgba(accent),
-    };
-  }
+  const dark = scheme === "dark";
+  const fill = mixHex(accent, dark ? "#0c0d0e" : "#ffffff", dark ? 0.74 : 0.86);
   return {
     stripeHex: accent,
-    textHex: inkOn(accent),
-    fill: rgba(accent),
+    textHex: mixHex(accent, dark ? "#ffffff" : "#000000", dark ? 0.8 : 0.62),
+    fill: rgba(fill),
     stripe: rgba(accent),
-    waveform: rgba(mixHex(accent, "#000000", 0.68)),
+    waveform: rgba(accent),
+    edge: edgeOf(fill, accent, scheme),
   };
+}
+
+// The edges of clips colored by `clipStyle`, which names colors anew on every
+// paint. A style with endless colors starts the map over.
+const styledEdges = new Map<string, Rgba | undefined>();
+function styledEdge(fill: string, accent: string, scheme: "light" | "dark"): Rgba | undefined {
+  const key = scheme + fill + accent;
+  if (styledEdges.has(key)) return styledEdges.get(key);
+  if (styledEdges.size >= 512) styledEdges.clear();
+  const edge = edgeOf(fill, accent, scheme);
+  styledEdges.set(key, edge);
+  return edge;
 }
 
 const isHex = (color: string | undefined): color is string =>
@@ -355,6 +366,23 @@ function peak(value: number | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value)
     ? Math.max(-1, Math.min(1, value))
     : null;
+}
+
+/** A clip's or take lane's body, inside its hairline edge when it has one. */
+function block(
+  quads: QuadList,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fill: Rgba,
+  edge: Rgba | undefined,
+): void {
+  if (edge === undefined) return quads.round(x, y, w, h, fill, clipRadius);
+  quads.round(x, y, w, h, edge, clipRadius);
+  if (w < edgeRoom) return;
+  const inner = clipRadius - clipEdge;
+  quads.round(x + clipEdge, y + clipEdge, w - 2 * clipEdge, h - 2 * clipEdge, fill, inner);
 }
 
 /**
@@ -374,31 +402,19 @@ export function layoutRow(
   const laneH = layout.laneHeight ?? defaultLaneHeight;
   const inset = layout.rowInset ?? defaultRowInset;
   quads.clear();
-  const gap = stripGap(inset);
   const lanes = layout.takeLanes;
   const drawerHeight = lanes ? takeLanesHeight(lanes.takes.length) : 0;
   const rowBg = row.index % 2 === 0 ? theme.rowEven : theme.rowOdd;
-  // The lane strip: the row without its gaps, rounded at both ends.
-  const stripTop = top + gap;
-  const stripHeight = Math.max(1, row.height - 3 - 2 * gap);
-  quads.round(0, stripTop, width, stripHeight, rowBg, stripRadius);
+  // The lane strip fills the row, so rows meet at the hairline between them.
+  const stripHeight = Math.max(1, row.height - rowRule);
+  quads.rect(0, top, width, stripHeight, rowBg);
+  const drawerTop = top + stripHeight - drawerHeight;
+  if (lanes && drawerHeight) quads.rect(0, drawerTop, width, drawerHeight, theme.drawer ?? rowBg);
   if (theme.grid >>> 24)
-    for (const x of layout.grid) quads.rect(Math.round(x), stripTop, 1, stripHeight, theme.grid);
-  const drawerTop = stripTop + stripHeight - drawerHeight;
-  if (lanes && drawerHeight) {
-    // Rounded at the strip's bottom corners only: the band starts a radius
-    // higher, and the strip's color covers that start again.
-    quads.round(
-      0,
-      drawerTop - stripRadius,
-      width,
-      drawerHeight + stripRadius,
-      theme.drawer ?? rowBg,
-      stripRadius,
-    );
-    quads.rect(0, drawerTop - stripRadius, width, stripRadius, rowBg);
-    quads.rect(0, drawerTop, width, 1, theme.drawerLine ?? rowBg);
-  }
+    for (const x of layout.grid) quads.rect(Math.round(x), top, 1, stripHeight, theme.grid);
+  if (lanes && drawerHeight && theme.drawerLine !== undefined)
+    quads.rect(0, drawerTop, width, 1, theme.drawerLine);
+  quads.rect(0, top + stripHeight, width, rowRule, theme.rule ?? rowBg);
   const entry = theme.palette[row.index % theme.palette.length] ?? fallback.palette[0];
   const trackColor = isHex(row.track.color) ? row.track.color : undefined;
   const rowColors: RowColors | undefined = trackColor
@@ -409,16 +425,18 @@ export function layoutRow(
   if (!rowColors) return;
 
   // Coverage first, so the clips drawn on their own lie over it. It takes the
-  // track's colors: a column stands for many clips, not one clip's style.
+  // track's colors: a column stands for many clips, not one clip's style. Its
+  // clips are too narrow to be more than their edge, so it takes that color.
   if (layout.coverage) {
-    const alpha = rowColors.fill >>> 24;
-    const rgb = rowColors.fill & 0xffffff;
+    const shaded = rowColors.edge ?? rowColors.fill;
+    const alpha = shaded >>> 24;
+    const rgb = shaded & 0xffffff;
     for (const { lane, runs } of layout.coverage) {
-      const y = top + inset + laneH * lane;
+      const y = laneTop(top, lane, laneH, inset);
       for (let i = 0; i + 2 < runs.length; i += 3) {
         const level = runs[i + 2] ?? 0;
         const shade = (rgb | (Math.round((alpha * level) / coverageLevels) << 24)) >>> 0;
-        quads.rect(runs[i] ?? 0, y, runs[i + 1] ?? 0, laneH - 3, shade);
+        quads.rect(runs[i] ?? 0, y, runs[i + 1] ?? 0, laneH - laneGap, shade);
       }
     }
   }
@@ -431,46 +449,56 @@ export function layoutRow(
     const custom = clipStyle?.(clip, row.track, row.index);
     const own = isHex(clip.color) ? fromAccent(clip.color, scheme) : rowColors;
     const fill = isHex(custom?.fill) ? rgba(custom.fill) : own.fill;
-    const stripe = isHex(custom?.stripe) ? rgba(custom.stripe) : own.stripe;
     const ink = isHex(custom?.waveform)
       ? rgba(custom.waveform)
       : isHex(custom?.stripe)
         ? rgba(custom.stripe, 0x66)
-        : own.waveform;
+        : isHex(custom?.fill)
+          ? rgba(inkOn(custom.fill), 0x99)
+          : own.waveform;
     const textHex = theme.labelColor ?? (isHex(custom?.fill) ? inkOn(custom.fill) : own.textHex);
     const captionColor = custom?.captionColor ?? soften(textHex);
+    const edge =
+      isHex(custom?.fill) && isHex(custom.stripe)
+        ? styledEdge(custom.fill, custom.stripe, scheme)
+        : isHex(custom?.fill)
+          ? styledEdge(custom.fill, textHex, scheme)
+          : own.edge;
     // Drawn past the viewport's edges, so a clip cut off there shows no corner.
     const x0 = Math.max(b.left, -2 * clipRadius);
     const x1 = Math.min(b.right, width + 2 * clipRadius);
-    quads.round(x0, b.y, x1 - x0, b.height, fill, clipRadius);
+    block(quads, x0, b.y, x1 - x0, b.height, fill, edge);
     // The clip's takes are read once, for its waveform and its caption.
     const active = clip.takeIds ? activeTake(clip, layout.takesOf(clip.id)) : undefined;
     const mediaSource: WaveformSource | undefined =
       active ?? (!clip.takeIds ? clip.source : undefined);
-    const named = nameRow(b.height);
-    if (mediaSource) {
-      const waveTop = b.y + (named ? named + 1 : 3);
-      const waveHeight = b.y + b.height - (named ? 4 : 3) - waveTop;
-      bars(clip, mediaSource, b, waveTop, waveHeight, layout, quads, ink);
-    }
-    if (lanes && lanes.clipId === clip.id)
-      takeLanes(clip, lanes, b, drawerTop, { fill, stripe, ink }, theme, rowBg, layout, quads);
-    // The label starts on a device pixel and is cropped 3 pixels inside the clip.
-    const x = Math.round((b.x + labelInset) * dpr) / dpr;
-    const room = b.endX - 3 - x;
-    if (room < labelRoom) continue;
+    const name = custom?.label ?? clip.name ?? clip.id;
     const caption =
       custom?.caption === null
         ? undefined
         : custom?.caption !== undefined
           ? custom.caption
           : clipCaption(clip, active, layout.words);
-    const slot = layout.label(
-      custom?.label ?? clip.name ?? clip.id,
-      caption,
-      captionColor,
-      textHex,
-    );
+    // A clip with nothing to say gives its whole height to the waveform.
+    const labeled = name !== "" || (caption !== undefined && caption !== "");
+    const named = labeled ? nameRow(b.height) : 0;
+    if (mediaSource) {
+      const margin = Math.max(3, Math.round(b.height * 0.1));
+      const waveTop = b.y + (named ? named + 1 : margin);
+      const waveHeight = b.y + b.height - margin - waveTop;
+      silhouette(clip, mediaSource, b, waveTop, waveHeight, layout, quads, ink);
+    }
+    if (lanes && lanes.clipId === clip.id)
+      takeLanes(clip, lanes, b, drawerTop, { fill, ink, edge }, scheme, layout, quads);
+    // The label starts on a device pixel and is cropped 3 pixels inside the clip.
+    const x = Math.round((b.x + labelInset) * dpr) / dpr;
+    const room = b.endX - 3 - x;
+    if (!labeled || room < labelRoom) continue;
+    let slot = layout.label(name, caption, captionColor, textHex);
+    // A caption shows whole or not at all, by the clip's own width, so a pan
+    // past the view's edge does not take it away.
+    if (slot && caption !== undefined && slot.width > b.right - 3 - x)
+      slot = layout.label(name, undefined, captionColor, textHex);
     if (!slot) continue;
     const w = Math.min(slot.width, room);
     const u1 = slot.u0 + ((slot.u1 - slot.u0) * w) / slot.width;
@@ -480,40 +508,33 @@ export function layoutRow(
 }
 
 // One lane per candidate under the clip, each with its own waveform. The
-// active candidate's lane is filled like the clip; the others are outlined.
+// active candidate's lane is drawn like the clip; the others are grey.
 function takeLanes(
   clip: Clip,
   lanes: TakeLanes,
   b: Box<Clip>,
   drawerTop: number,
-  colors: { readonly fill: Rgba; readonly stripe: Rgba; readonly ink: Rgba },
-  theme: RowTheme,
-  rowBg: Rgba,
+  colors: {
+    readonly fill: Rgba;
+    readonly ink: Rgba;
+    readonly edge: Rgba | undefined;
+  },
+  scheme: "light" | "dark",
   layout: RowLayout,
   quads: QuadList,
 ): void {
   const x0 = Math.max(b.left, -2 * clipRadius);
   const x1 = Math.min(b.right, layout.width + 2 * clipRadius);
-  const outline = ((colors.stripe & 0xffffff) | (0x8c << 24)) >>> 0;
-  const faint = ((colors.stripe & 0xffffff) | (0xb3 << 24)) >>> 0;
+  const grey = scheme === "dark" ? "#ffffff" : "#000000";
+  const muted = rgba(grey, 0x0f);
+  const faint = rgba(grey, 0x52);
   lanes.takes.forEach((take, index) => {
     const y = drawerTop + 2 + index * takeLanePitch;
-    if (take.id === clip.activeTakeId) {
-      quads.round(x0, y, x1 - x0, takeLaneHeight, colors.fill, 5);
-    } else {
-      quads.round(x0, y, x1 - x0, takeLaneHeight, outline, 5);
-      quads.round(x0 + 1, y + 1, x1 - x0 - 2, takeLaneHeight - 2, theme.drawer ?? rowBg, 4);
-    }
-    bars(
-      clip,
-      take,
-      b,
-      y + 3,
-      takeLaneHeight - 6,
-      layout,
-      quads,
-      take.id === clip.activeTakeId ? colors.ink : faint,
-    );
+    const active = take.id === clip.activeTakeId;
+    if (active) block(quads, x0, y, x1 - x0, takeLaneHeight, colors.fill, colors.edge);
+    else block(quads, x0, y, x1 - x0, takeLaneHeight, muted, undefined);
+    const ink = active ? colors.ink : faint;
+    silhouette(clip, take, b, y + 3, takeLaneHeight - 6, layout, quads, ink);
     layout.takeBoxes?.push({
       clipId: clip.id,
       takeId: take.id,
@@ -525,10 +546,11 @@ function takeLanes(
   });
 }
 
-// A source's peaks as bars across the clip's visible columns: each bar spans
-// the loudest of the columns it and the gap after it stand for. Bars count from
-// the clip's own left edge, so they stay put while the view pans.
-function bars(
+// A source's peaks as one filled silhouette across the clip's visible columns,
+// a column per bucket. Heights land on device pixels, so neighbors of the same
+// height share a quad: silence is a single line, and speech takes far fewer
+// quads than columns.
+function silhouette(
   clip: Clip,
   source: WaveformSource,
   b: Box<Clip>,
@@ -545,46 +567,56 @@ function bars(
   const { buckets } = placed.request;
   const peaks = layout.peaks(placed.request);
   if (!peaks || peaks.length < 2 * buckets) return;
-  const mid = top + height / 2;
+  const { dpr, scale } = layout;
+  // Columns meet on device pixels at any ratio, so no seam shows between them.
+  const snap = (x: number): number => Math.round(x * dpr) / dpr;
   const half = height / 2;
-  const origin = Math.round(b.left);
+  const mid = top + half;
   // The waveform shows what the clip plays: its peaks at the clip's gain.
   const gain = clip.gain ?? 1;
-  const scale = layout.scale;
   const level = (value: number | undefined): number | null => {
-    if (typeof value !== "number") return null;
+    // Checked before the scale, which may map a missing peak to silence.
+    if (typeof value !== "number" || !Number.isFinite(value)) return null;
     const gained = value * gain;
     return peak(scale ? scale(gained) : gained);
   };
+  // No column at the clip's own ends, where its corners round.
+  const first = b.left + 2;
+  const last = b.right - 2;
   let start = 0;
-  let lo = 0;
-  let hi = 0;
-  let any = false;
+  let end = 0;
+  let y0 = 0;
+  let y1 = 0;
   const flush = (): void => {
-    if (!any) return;
-    any = false;
-    // No bar at the clip's own ends, where its corners round.
-    if (start < b.left + 2 || start + barWidth > b.right - 2) return;
-    const x = Math.max(start, placed.x);
-    const w = start + barWidth - x;
-    if (w > 0) {
-      const h = Math.max(1.5, (hi - lo) * half);
-      quads.rect(x, mid - ((hi + lo) / 2) * half - h / 2, w, h, color);
-    }
+    if (end > start)
+      quads.rect(snap(start), y0 / dpr, snap(end) - snap(start), (y1 - y0) / dpr, color);
+    end = start;
   };
   for (let i = 0; i < buckets; i++) {
     const x = placed.x + i;
-    const phase = (((x - origin) % barPitch) + barPitch) % barPitch;
-    if (phase === 0 || x - phase !== start) {
-      flush();
-      start = x - phase;
-    }
     const low = level(peaks[2 * i]);
     const high = level(peaks[2 * i + 1]);
-    if (low === null || high === null) continue;
-    lo = any ? Math.min(lo, low) : low;
-    hi = any ? Math.max(hi, high) : high;
-    any = true;
+    if (low === null || high === null || x < first || x + 1 > last) {
+      flush();
+      continue;
+    }
+    let from = Math.round((mid - high * half) * dpr);
+    let to = Math.round((mid - low * half) * dpr);
+    // Silence still draws the clip's center line, one CSS pixel thick.
+    const least = Math.max(1, Math.round(dpr));
+    if (to - from < least) {
+      from = Math.round((from + to - least) / 2);
+      to = from + least;
+    }
+    if (end === x && end > start && from === y0 && to === y1) {
+      end = x + 1;
+      continue;
+    }
+    flush();
+    start = x;
+    end = x + 1;
+    y0 = from;
+    y1 = to;
   }
   flush();
 }
