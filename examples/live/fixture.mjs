@@ -164,7 +164,19 @@ export async function startPublisher({ relay, broadcast, seconds, rate = 1, log 
   const ffmpeg = spawn("ffmpeg", ffmpegArgs, { stdio: ["ignore", "pipe", "pipe"] });
   const publisher = spawn(
     relay.tools.cli,
-    ["--connect", relay.url.href, "--broadcast", broadcast, "import", "fmp4"],
+    [
+      "--connect",
+      relay.url.href,
+      // It gives up after 10 s of failures by default, which a few drops in a row add up to.
+      "--backoff-max",
+      "1s",
+      "--backoff-timeout",
+      "10m",
+      "--broadcast",
+      broadcast,
+      "import",
+      "fmp4",
+    ],
     { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1" } },
   );
   ffmpeg.stdout.pipe(publisher.stdin);
