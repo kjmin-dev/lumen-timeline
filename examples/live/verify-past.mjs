@@ -2,6 +2,8 @@
 // recorder running:
 // - Seeks into the past: 100 seeded seeks inside the recorded range present the frame of their
 //   tick, read from the recording element's pixels.
+// - Seeks back to evicted media: 40 seeks to fragments the player let go of, which it fetches
+//   again, present the frame of their tick and keep it while the player fills its buffers.
 // - Changing source: 100 seeded changes between the edge and the past, mixed with seeks and with
 //   fragment requests stalled at random: the two sources are never audible together, and once
 //   everything has landed exactly one is, the one the transport names, while it plays.
@@ -28,85 +30,104 @@ try {
     return frameOnCanvas() - Math.round((transport.snapshot().presentedTick * 30) / 282_240_000);
   });
 
+  // Seeks to each tick in turn and reads the frame the element shows once it has painted. With
+  // `hold`, it then watches the picture for that many milliseconds: what the player appends
+  // after a seek must not change it. A wrong picture is watched for two seconds, to tell one
+  // that came late from one that stayed.
+  const present = (ticks, hold = 0) =>
+    l(
+      async ({ ticks, hold, n0 }) => {
+        const { transport, frameOnVideo, player } = window.lumenLive;
+        const element = document.querySelector("#past");
+        const painted = () => new Promise((resolve) => requestAnimationFrame(resolve));
+        const out = [];
+        for (const tick of ticks) {
+          const expected = n0 + Math.floor((tick * 30) / 282_240_000 + 1e-9);
+          const before = frameOnVideo();
+          let result;
+          try {
+            result = await transport.seek(tick);
+          } catch (error) {
+            result = "failed: " + error.message;
+          }
+          const landed = performance.now();
+          // The element paints the frame it sought once; WebKit can paint it after `seeked`.
+          await new Promise((resolve) => {
+            if (!element.requestVideoFrameCallback) return resolve();
+            const timeout = setTimeout(resolve, 300);
+            element.requestVideoFrameCallback(() => {
+              clearTimeout(timeout);
+              resolve();
+            });
+          });
+          await painted();
+          await painted();
+          const frame = frameOnVideo();
+          // Each picture shown from here on, with the milliseconds since the seek landed.
+          const shown = [[frame, Math.round(performance.now() - landed)]];
+          const until = performance.now() + (frame === expected ? hold : 2000);
+          while (performance.now() < until) {
+            await painted();
+            const now = frameOnVideo();
+            if (now !== shown.at(-1)[0]) shown.push([now, Math.round(performance.now() - landed)]);
+          }
+          const right = result === "past" && shown.every(([number]) => number === expected);
+          out.push({
+            tick,
+            right,
+            ...(right
+              ? {}
+              : {
+                  result,
+                  expected,
+                  before,
+                  shown,
+                  at: element.currentTime,
+                  ready: element.readyState,
+                  player: player.diagnostics(),
+                }),
+          });
+        }
+        return out;
+      },
+      { ticks, hold, n0 },
+    );
+  function report(what, seeks) {
+    const wrong = seeks.filter((seek) => !seek.right);
+    console.log(
+      `${engine}: ${what}, ${seeks.length - wrong.length} of ${seeks.length} presented the ` +
+        "frame of their tick",
+    );
+    for (const { tick, result, expected, before, shown, ...rest } of wrong.slice(0, 8))
+      console.log(
+        `  tick ${(tick / hz).toFixed(4)} s: ${result}, expected ${expected}, from ${before}, ` +
+          `showed ${shown.map(([frame, ms]) => `${frame} at ${ms} ms`).join(", ")}; ` +
+          JSON.stringify(rest),
+      );
+    return wrong.length;
+  }
+
   // ------------------------------------------------------------ 100 seeks into the past
   const random = seeded(seed);
   await l(() => window.lumenLive.transport.pause());
   const end = await l(() => window.lumenLive.index.range().end);
   const ticks = Array.from({ length: 100 }, () => Math.floor(random() * (end - 1.5 * hz)));
-  const seeks = await l(async (ticks) => {
-    const { transport, frameOnVideo } = window.lumenLive;
-    const out = [];
-    const events = [];
-    const element = document.querySelector("#past");
-    for (const type of [
-      "seeking",
-      "seeked",
-      "waiting",
-      "playing",
-      "pause",
-      "play",
-      "emptied",
-      "stalled",
-      "error",
-    ])
-      element.addEventListener(type, () => {
-        events.push(type + "@" + element.currentTime.toFixed(4) + " rs" + element.readyState);
-        if (events.length > 30) events.shift();
-      });
-    for (const tick of ticks) {
-      let result;
-      try {
-        result = await transport.seek(tick);
-      } catch (error) {
-        const video = document.querySelector("#past");
-        out.push({
-          tick,
-          result: "failed: " + error.message,
-          frame: -1,
-          presented: transport.snapshot().presentedTick,
-          at: video.currentTime,
-          ready: video.readyState,
-          player: window.lumenLive.player.diagnostics(),
-          events: events.slice(),
-          source: transport.snapshot().source,
-        });
-        continue;
-      }
-      // The element paints the frame it sought once; WebKit can paint it after `seeked`.
-      await new Promise((resolve) => {
-        if (!element.requestVideoFrameCallback) return resolve();
-        const timeout = setTimeout(resolve, 300);
-        element.requestVideoFrameCallback(() => {
-          clearTimeout(timeout);
-          resolve();
-        });
-      });
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      out.push({
-        tick,
-        result,
-        frame: frameOnVideo(),
-        presented: transport.snapshot().presentedTick,
-      });
-    }
-    return out;
-  }, ticks);
-  const wrong = seeks.filter(
-    (seek) =>
-      seek.result !== "past" || seek.frame !== n0 + Math.floor((seek.tick * 30) / hz + 1e-9),
-  );
-  console.log(
-    `${engine}: ${seeks.length} seeks into ${(end / hz).toFixed(1)} s recorded, ` +
-      `${seeks.length - wrong.length} presented the frame of their tick`,
-  );
-  for (const seek of wrong.filter((seek) => seek.player).slice(0, 3))
-    console.log(JSON.stringify(seek));
-  for (const seek of wrong.slice(0, 5))
-    console.log(
-      `  tick ${(seek.tick / hz).toFixed(4)} s: ${seek.result}, frame ${seek.frame}, ` +
-        `expected ${n0 + Math.floor((seek.tick * 30) / hz + 1e-9)}`,
-    );
-  assert.equal(wrong.length, 0, "every seek presents the frame of its tick");
+  const wrong = report(`100 seeks into ${(end / hz).toFixed(1)} s recorded`, await present(ticks));
+
+  // ------------------------------------------------------------ 40 seeks back to what was evicted
+  // From 13.4 s the player has let go of the first four seconds, so each seek back fetches its
+  // target again. The seeks above do so about five times in a hundred.
+  const returns = seeded(seed + 200);
+  const back = Array.from({ length: 40 }, () => [
+    Math.floor(13.4 * hz),
+    Math.floor((1 + returns() * 3) * hz),
+  ]).flat();
+  const evicted = () => l(() => window.lumenLive.player.diagnostics().evicted);
+  const evictedBefore = await evicted();
+  const wrongBack = report("40 seeks back to evicted media and 40 away", await present(back, 150));
+  assert.ok((await evicted()) - evictedBefore >= 40, "the player let go of what it seeks back to");
+  assert.equal(wrong, 0, "every seek presents the frame of its tick");
+  assert.equal(wrongBack, 0, "every seek back to evicted media presents the frame of its tick");
 
   // ------------------------------------------------------------ 100 changes of source
   // Fragment requests stall at random, up to 1.2 s, as a slow network would.
