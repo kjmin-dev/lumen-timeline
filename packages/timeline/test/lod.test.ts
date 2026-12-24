@@ -213,13 +213,16 @@ test("runs join equal shades, skip empty columns and never lose a covered one", 
   });
 });
 
-test("a row draws its coverage in the track's fill, under the clips laid out on their own", () => {
-  const fill = rgba("#4cd7c8");
+test("a row draws its coverage in its clips' edge color, under the clips laid out on their own", () => {
+  const fill = rgba("#023932");
+  const edge = rgba("#0d685d");
   const theme = {
     rowEven: rgba("#090a0c"),
     rowOdd: rgba("#090a0c"),
     grid: 0,
-    palette: [{ stripeHex: "#4cd7c8", textHex: "#000000", fill, stripe: fill, waveform: fill }],
+    palette: [
+      { stripeHex: "#4cd7c8", textHex: "#000000", fill, stripe: fill, waveform: fill, edge },
+    ],
   };
   const wide: Clip = {
     id: "w",
@@ -254,11 +257,11 @@ test("a row draws its coverage in the track's fill, under the clips laid out on 
   );
   const quad = (i: number): number[] =>
     Array.from(quads.data.subarray(i * quadFloats, i * quadFloats + 4));
-  // The lane strip, then three runs on lane 1, then the wide clip over them.
-  assert.equal(quads.count, 5);
-  const y = 30 + 6 + 40;
+  // The lane strip and its hairline, then three runs on lane 1, then the wide clip over them.
+  assert.equal(quads.count, 7);
+  const y = 30 + 6 + 40 + 1;
   assert.deepEqual(
-    [quad(1), quad(2), quad(3)],
+    [quad(2), quad(3), quad(4)],
     [
       [0, y, 50, 37],
       [60, y, 10, 37],
@@ -266,9 +269,9 @@ test("a row draws its coverage in the track's fill, under the clips laid out on 
     ],
   );
   const alpha = (i: number): number => (quads.colors[i] ?? 0) >>> 24;
-  assert.deepEqual([alpha(1), alpha(2), alpha(3)], [255, 64, 128]);
-  assert.equal((quads.colors[2] ?? 0) & 0xffffff, fill & 0xffffff);
-  assert.deepEqual(quad(4), [100, y, 50, 37]);
+  assert.deepEqual([alpha(2), alpha(3), alpha(4)], [255, 64, 128]);
+  assert.equal((quads.colors[3] ?? 0) & 0xffffff, edge & 0xffffff);
+  assert.deepEqual(quad(5), [100, y, 50, 37]);
   assert.deepEqual(
     boxes.map((b) => b.clip.id),
     ["w"],

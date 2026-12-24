@@ -38,6 +38,7 @@ import {
   createSyncProject,
 } from "./fixtures.ts";
 import { LIVE_API } from "./live-api.ts";
+import { decibelWaveforms } from "./waveforms.ts";
 import { DEMO_FONTS, useSiteScheme } from "./scheme.ts";
 
 export const DEMO_NAMES = ["studio", "sync", "dubbing", "podcast", "session", "live"] as const;
@@ -185,8 +186,9 @@ function StudioDemo(): ReactElement {
     [transport],
   );
   const theme = useMemo(() => ({ scheme, ...DEMO_FONTS }), [scheme]);
+  const waveforms = useMemo(() => session && decibelWaveforms(session.waveforms, -36), [session]);
 
-  if (!session) {
+  if (!session || !waveforms) {
     return (
       <div className="demo-shell">
         <p className="demo-hint">Initializing Web Audio &amp; waveforms…</p>
@@ -202,7 +204,7 @@ function StudioDemo(): ReactElement {
           className="demo-timeline"
           editor={session.editor}
           transport={session.transport}
-          waveforms={session.waveforms}
+          waveforms={waveforms}
           renderer={renderer}
           pixelsPerSecond={36}
           snap={{ gridTicks: hz / 10 }}
@@ -271,6 +273,7 @@ function SyncPane({
   const selectedId = useEditorSelector(editor, (state) => state.selection.at(-1) ?? null);
   const scheme = useSiteScheme();
   const theme = useMemo(() => ({ scheme, ...DEMO_FONTS }), [scheme]);
+  const scaled = useMemo(() => decibelWaveforms(waveforms, -36), [waveforms]);
 
   const nudge = (deltaSec: number) => {
     const target = selectedId ?? editor.getSnapshot().clips[0]?.id;
@@ -307,7 +310,7 @@ function SyncPane({
       <Timeline
         editor={editor}
         transport={transport}
-        waveforms={waveforms}
+        waveforms={scaled}
         pixelsPerSecond={26}
         snap={{ gridTicks: hz / 10 }}
         chrome={SYNC_CHROME}

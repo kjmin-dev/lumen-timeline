@@ -434,7 +434,7 @@ try {
     return view.getDiagnostics().labelsRasterized;
   });
   assert.ok(cycled > 600, "only " + cycled + " labels were rasterized");
-  // The clip at the left edge of the first row shows its name in dark ink.
+  // The clip at the left edge of the first row shows its name in light ink.
   const box = await run(() => {
     const { view, editor } = window.scale;
     const { startTick, pixelsPerSecond } = view.getViewport();
@@ -451,11 +451,11 @@ try {
     return { x: surface.left + x + 9, y: surface.top + row * 46 - scroll + 6 + 2, id: clip.id };
   });
   const text = await pixels(page, { x: box.x, y: box.y, width: 60, height: 14 });
-  const dark = text.data.reduce(
-    (n, v, i) => (i % 4 === 0 && v < 40 && text.data[i + 1] < 40 ? n + 1 : n),
+  const light = text.data.reduce(
+    (n, v, i) => (i % 4 === 0 && v > 180 && text.data[i + 1] > 180 ? n + 1 : n),
     0,
   );
-  assert.ok(dark > 20, `the label of ${box.id} drew ${dark} dark pixels`);
+  assert.ok(light > 20, `the label of ${box.id} drew ${light} light pixels`);
   console.log(engine + `: ${cycled} labels rasterized across the project, and labels still draw`);
 
   // Hit tests read the layout.

@@ -199,8 +199,8 @@ export interface TimelineChrome {
 export type TimelineChromeOption = false | "minimal" | TimelineChrome;
 /**
  * Clip colors for one track or clip (`#rrggbb` hex). `fill` is the clip body and
- * `stripe` its accent: the track header's dot and the outline of an inactive
- * take lane. `waveform` defaults to the accent at 40% opacity, and `text`, the
+ * `stripe` its accent: the track header's bar and, mixed into the body, the
+ * clip's hairline edge. `waveform` defaults to the accent at 40% opacity, and `text`, the
  * clip's name, to whichever of a dark or a light ink reads better on `fill`.
  */
 export interface TimelineTrackColors {
@@ -229,13 +229,17 @@ export interface TimelineTheme {
     readonly ghostStroke?: string | undefined;
     readonly marker?: string | undefined;
     readonly rulerText?: string | undefined;
+    /**
+     * The text of a marker flag drawn solid in the marker's color. Unset, a flag
+     * is a tint of that color with its text in the same hue.
+     */
     readonly rulerMarkerBackground?: string | undefined;
     readonly labelColor?: string | undefined;
     readonly nameFont?: string | undefined;
     readonly captionFont?: string | undefined;
-    /** The ruler's time labels. Defaults to a 10px monospace face. */
+    /** The ruler's time labels. Defaults to a 10.5px system face. */
     readonly rulerFont?: string | undefined;
-    /** The ruler's marker flags. Defaults to a bold 10px system face. */
+    /** The ruler's marker flags. Defaults to a medium 10.5px system face. */
     readonly markerFont?: string | undefined;
     /** Track colors cycled by row index when neither clip nor track sets `color`. */
     readonly palette?: readonly TimelineTrackColors[] | undefined;
@@ -259,7 +263,10 @@ export interface TimelineLayoutOptions {
      */
     readonly aggregateBelow?: number | undefined;
 }
-/** Per-clip visual overrides returned by `clipStyle`. */
+/**
+ * Per-clip visual overrides returned by `clipStyle`. Beside a `fill` alone, the
+ * name and the waveform take an ink that reads on it.
+ */
 export interface ClipAppearance {
     readonly fill?: string | undefined;
     readonly stripe?: string | undefined;

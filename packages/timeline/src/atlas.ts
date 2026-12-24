@@ -1,7 +1,7 @@
 import { labelBaseline, labelHeight } from "./layout.ts";
 import type { LabelSlot } from "./layout.ts";
 
-const defaultNameFont = "600 11.5px system-ui, sans-serif";
+const defaultNameFont = "500 11px system-ui, sans-serif";
 const defaultCaptionFont = "10.5px system-ui, sans-serif";
 /** Labels wider than this, in CSS pixels, are cut. */
 const maxLabelWidth = 480;

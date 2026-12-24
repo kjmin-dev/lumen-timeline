@@ -11,7 +11,9 @@ import type {
   TimelineTheme,
 } from "@lumen-timeline/timeline";
 import { type ReactElement, useEffect, useMemo, useRef, useState } from "react";
+import { HUES } from "../palette.ts";
 import { DEMO_FONTS, type Scheme, useSiteScheme } from "../scheme.ts";
+import { decibelWaveforms } from "../waveforms.ts";
 import {
   BAR,
   BARS,
@@ -50,26 +52,17 @@ const CHROME: TimelineChrome = {
   // The Takes panel splits and opens the lanes, so the floating clip toolbar stays out.
   clipToolbar: false,
 };
-const LAYOUT = { laneHeight: 40, rowInset: 7 } as const;
+const LAYOUT = { laneHeight: 50, rowInset: 5 } as const;
 const SNAP = { gridTicks: BEAT_TICKS / 4 } as const;
 const LABELS = { takeLanes: "Takes" } as const;
 
 const PALETTES: Readonly<Record<Scheme, NonNullable<TimelineTheme["palette"]>>> = {
-  dark: [
-    { fill: "#f9a870", stripe: "#f9a870", waveform: "#593215", text: "#0c0e11" },
-    { fill: "#f5c451", stripe: "#f5c451", waveform: "#5c4308", text: "#0c0e11" },
-    { fill: "#c3aeff", stripe: "#c3aeff", waveform: "#40355e", text: "#0c0e11" },
-    { fill: "#6cc4f5", stripe: "#6cc4f5", waveform: "#0f4265", text: "#0c0e11" },
-    { fill: "#4cd7c8", stripe: "#4cd7c8", waveform: "#004942", text: "#0c0e11" },
-  ],
-  light: [
-    { fill: "#fde6d6", stripe: "#d9783a", waveform: "#e08548", text: "#5a2a0c" },
-    { fill: "#fdebc4", stripe: "#b7791f", waveform: "#c98d2e", text: "#553808" },
-    { fill: "#e9e4ff", stripe: "#7a66de", waveform: "#8b78e6", text: "#2d2175" },
-    { fill: "#dcedf9", stripe: "#2f7fb8", waveform: "#5a9fd0", text: "#123f61" },
-    { fill: "#d8f1ec", stripe: "#1a8f7d", waveform: "#2fa392", text: "#0b4a40" },
-  ],
+  dark: tracks(HUES.dark),
+  light: tracks(HUES.light),
 };
+function tracks({ orange, amber, violet, sky, teal }: (typeof HUES)[Scheme]) {
+  return [orange, amber, violet, sky, teal];
+}
 
 /** `bar.beat.sixteenth`, each counted from 1. */
 function position(tick: Tick): string {
@@ -241,6 +234,8 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
   const [lanes, setLanes] = useState<string | null>("vox-verse");
   const meter = useMeters(host, session);
   const palette = PALETTES[scheme];
+  // Quiet parts keep their shape on a decibel scale.
+  const waveforms = useMemo(() => decibelWaveforms(host.waveforms, -26), [host]);
 
   const selected = snapshot.clips.find((clip) => clip.id === selectedId) ?? null;
   const takes = useMemo(
@@ -268,11 +263,11 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
         if (!range) return;
         const x0 = pixelAt(range.start);
         const x1 = pixelAt(range.end);
-        ctx.fillStyle = scheme === "dark" ? "rgba(193,243,84,0.07)" : "rgba(156,75,30,0.07)";
+        ctx.fillStyle = scheme === "dark" ? "rgba(193,243,84,0.05)" : "rgba(194,65,12,0.05)";
         ctx.fillRect(x0, 0, x1 - x0, height);
-        ctx.fillStyle = scheme === "dark" ? "rgba(193,243,84,0.6)" : "rgba(156,75,30,0.55)";
-        ctx.fillRect(x0, 0, 1.5, height);
-        ctx.fillRect(x1 - 1.5, 0, 1.5, height);
+        ctx.fillStyle = scheme === "dark" ? "rgba(193,243,84,0.5)" : "rgba(194,65,12,0.5)";
+        ctx.fillRect(x0, 0, 1, height);
+        ctx.fillRect(x1 - 1, 0, 1, height);
       },
     [transport, scheme],
   );
@@ -400,7 +395,7 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
         className="ex-timeline ses-timeline"
         editor={editor}
         transport={transport}
-        waveforms={host.waveforms}
+        waveforms={waveforms}
         pixelsPerSecond={BASE_ZOOM}
         snap={SNAP}
         chrome={CHROME}
@@ -448,7 +443,8 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
           </h3>
           {takes.length > 0 && selected ? (
             <>
-              <ul>
+              {/* Open lanes list the takes beside them, so the panel does not. */}
+              <ul hidden={lanes === selected.id}>
                 {takes.map((take) => (
                   <li key={take.id} data-active={take.id === selected.activeTakeId || undefined}>
                     <button
@@ -494,8 +490,6 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
         <span>
           <kbd>T</kbd> take lanes <kbd>S</kbd> split <kbd>R</kbd> stretch edges
         </span>
-        <span className="ex-spacer" />
-        <span>{cycling ? `Cycling ${cycling.label}` : "Cycle off"}</span>
       </footer>
     </div>
   );

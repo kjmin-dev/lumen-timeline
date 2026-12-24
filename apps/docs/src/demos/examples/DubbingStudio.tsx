@@ -25,7 +25,9 @@ import type {
   TimelineEvents,
 } from "@lumen-timeline/timeline";
 import { type ReactElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { DEMO_FONTS, type Scheme, useSiteScheme } from "../scheme.ts";
+import { type Hue, HUES } from "../palette.ts";
+import { DEMO_FONTS, useSiteScheme } from "../scheme.ts";
+import { decibelWaveforms } from "../waveforms.ts";
 import {
   createDubProject,
   CUES,
@@ -62,7 +64,6 @@ import {
   sec,
   splitAtPlayhead,
   useClipsAtPlayhead,
-  decibelWaveforms,
   usePlayhead,
   usePlaying,
   useTimelineView,
@@ -83,36 +84,10 @@ const CHROME: TimelineChrome = {
   trackRename: false,
 };
 // Tall enough that a clip's waveform, under its number, shows how loud the line is.
-const LAYOUT = { laneHeight: 46, rowInset: 5 } as const;
+const LAYOUT = { laneHeight: 52, rowInset: 4 } as const;
 
 // A dub clip is colored by who speaks, as the list is.
-interface ClipColors {
-  readonly fill: string;
-  readonly stripe: string;
-  readonly waveform: string;
-}
-const SPEAKER_COLORS: Readonly<Record<Scheme, Record<string, ClipColors>>> = {
-  dark: {
-    mara: { fill: "#f9a870", stripe: "#f9a870", waveform: "#6b3a14" },
-    ivo: { fill: "#6cc4f5", stripe: "#6cc4f5", waveform: "#0f4263" },
-    oda: { fill: "#c3aeff", stripe: "#c3aeff", waveform: "#40355e" },
-  },
-  light: {
-    mara: { fill: "#fbe3d3", stripe: "#d9783a", waveform: "#e09460" },
-    ivo: { fill: "#dcecf8", stripe: "#2f7fb8", waveform: "#6ba3cf" },
-    oda: { fill: "#e9e4ff", stripe: "#7a66de", waveform: "#8b78e6" },
-  },
-};
-const STEM_COLORS = {
-  dark: {
-    dx: { fill: "#2b3138", stripe: "#69727d", waveform: "#7d8792" },
-    me: { fill: "#1d2f3d", stripe: "#5f9fcc", waveform: "#4b84ad" },
-  },
-  light: {
-    dx: { fill: "#eceff0", stripe: "#8a999d", waveform: "#a3afb3" },
-    me: { fill: "#e2eef7", stripe: "#3f82b5", waveform: "#6ba3cf" },
-  },
-} as const;
+const SPEAKER_HUES: Readonly<Record<string, Hue>> = { mara: "orange", ivo: "sky", oda: "violet" };
 // The part of a dub that runs past its slot is hatched in this color on the timeline.
 const OVERRUN = { dark: "#ff6a55", light: "#c7341b" } as const;
 
@@ -923,17 +898,17 @@ function Studio({
 
   // The list carries each line's words, so a clip shows its number, in its speaker's color.
   const clipStyle = useMemo<ClipStyleFn>(() => {
-    const speakers = SPEAKER_COLORS[scheme];
-    const stems = STEM_COLORS[scheme];
+    const hues = HUES[scheme];
     return (clip, row) => {
-      if (row.id === "me") return { ...stems.me, caption: null };
+      if (row.id === "me") return { ...hues.teal, caption: null };
       const key = clip.name ?? "";
       const line = LINE_BY_KEY.get(key);
-      const colors = speakers[line?.speaker ?? ""];
+      const hue = SPEAKER_HUES[line?.speaker ?? ""];
+      const colors = hue && hues[hue];
       // Under a dub the original is a grey guide; in the original it is the dialogue itself.
       if (row.id === "dx") {
         return dub || !line || !colors
-          ? { ...stems.dx, label: "", caption: null }
+          ? { ...hues.neutral, label: "", caption: null }
           : {
               ...colors,
               label: `${key}  ${SPEAKERS[line.speaker]?.name ?? ""}`,
@@ -942,7 +917,7 @@ function Studio({
       }
       if (!line || !colors) return undefined;
       // On a speaker's own track a clip needs only its line number, which the list shows too.
-      if (line.kept) return { ...stems.dx, label: key, caption: null };
+      if (line.kept) return { ...hues.neutral, label: key, caption: null };
       return { ...colors, label: key, caption: null };
     };
   }, [scheme, dub]);
@@ -968,17 +943,18 @@ function Studio({
           ctx.beginPath();
           ctx.rect(from, box.y, width, box.height);
           ctx.clip();
-          ctx.globalAlpha = 0.22;
+          ctx.globalAlpha = 0.16;
           ctx.fillRect(from, box.y, width, box.height);
-          ctx.globalAlpha = 0.9;
-          ctx.lineWidth = 1.5;
+          ctx.globalAlpha = 0.55;
+          ctx.lineWidth = 1;
           ctx.beginPath();
-          for (let x = from - box.height; x < box.endX; x += 6) {
+          for (let x = from - box.height; x < box.endX; x += 5) {
             ctx.moveTo(x, box.y + box.height);
             ctx.lineTo(x + box.height, box.y);
           }
           ctx.stroke();
-          ctx.fillRect(from, box.y, 1.5, box.height);
+          ctx.globalAlpha = 1;
+          ctx.fillRect(from, box.y, 1, box.height);
           ctx.restore();
         }
         ctx.restore();
@@ -987,7 +963,7 @@ function Studio({
   );
 
   const theme = useMemo(() => ({ scheme, ...DEMO_FONTS }), [scheme]);
-  const waveforms = useMemo(() => decibelWaveforms(host.waveforms), [host]);
+  const waveforms = useMemo(() => decibelWaveforms(host.waveforms, -32), [host]);
   const snap = useMemo(() => ({ gridTicks: hz / 20 }), []);
   const events = useMemo<TimelineEvents>(
     () => ({

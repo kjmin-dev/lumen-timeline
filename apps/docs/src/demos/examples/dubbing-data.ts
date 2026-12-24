@@ -49,6 +49,7 @@ const TRACK_COLORS: Readonly<Record<(typeof DUB_SPEAKERS)[number], string>> = {
   ivo: "#4a9fd8",
   oda: "#9a85ea",
 };
+const ME_COLOR = "#1fb5a3";
 export const EMOTIONS = ["calm", "dry", "urgent", "panicked", "resolute", "relieved"] as const;
 
 export interface Line extends ScriptLine {
@@ -312,11 +313,11 @@ export function createDubProject(view: View): Project {
       view === "en"
         ? [
             { id: "dx", name: "DX", locked: true, gain: 0.72 },
-            { id: "me", name: "M&E", locked: true, gain: 0.5 },
+            { id: "me", name: "M&E", locked: true, gain: 0.5, color: ME_COLOR },
           ]
         : [
             { id: "dx", name: "DX", locked: true, mute: true, gain: 0.72 },
-            { id: "me", name: "M&E", locked: true, gain: 0.5 },
+            { id: "me", name: "M&E", locked: true, gain: 0.5, color: ME_COLOR },
             ...DUB_SPEAKERS.map((speaker) => ({
               id: dubTrackOf(speaker),
               name: ROLES[speaker]?.short ?? ROLES[speaker]?.name ?? speaker,

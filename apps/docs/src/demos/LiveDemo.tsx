@@ -1,5 +1,5 @@
 import { Timeline, useTransportSelector } from "@lumen-timeline/react";
-import type { TimelineView } from "@lumen-timeline/timeline";
+import type { OverlayRenderer, TimelineView } from "@lumen-timeline/timeline";
 import {
   type ReactElement,
   type RefObject,
@@ -12,6 +12,7 @@ import {
 import {
   askSession,
   openViewer,
+  RANGE,
   seconds,
   type LiveClip,
   type LiveViewer,
@@ -63,6 +64,24 @@ function LiveStudio({
   const source = useTransportSelector(transport, (state) => state.source);
   const scheme = useSiteScheme();
   const theme = useMemo(() => ({ scheme, ...DEMO_FONTS }), [scheme]);
+  // Markers lie behind the clips, and the broadcast is one clip along the whole lane, so the
+  // range to cut is drawn over it here.
+  const renderOverlay = useMemo<OverlayRenderer>(
+    () =>
+      ({ ctx, height, snapshot, pixelAt }) => {
+        const range = snapshot.markers?.find((marker) => marker.id === RANGE);
+        if (!range) return;
+        const x0 = pixelAt(range.start);
+        const x1 = pixelAt(range.start + (range.duration ?? 0));
+        ctx.fillStyle = scheme === "dark" ? "#f7f8f8" : "#1b1c20";
+        ctx.globalAlpha = 0.12;
+        ctx.fillRect(x0, 0, x1 - x0, height);
+        ctx.globalAlpha = 0.8;
+        ctx.fillRect(x0, 0, 1, height);
+        if (range.duration) ctx.fillRect(x1 - 1, 0, 1, height);
+      },
+    [scheme],
+  );
   const view = useRef<TimelineView | null>(null);
   const [clips, setClips] = useState<readonly LiveClip[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
@@ -146,6 +165,7 @@ function LiveStudio({
         pixelsPerSecond={40}
         chrome={LIVE_CHROME}
         theme={theme}
+        renderOverlay={renderOverlay}
         ref={view}
       />
       <div className="demo-footer">
