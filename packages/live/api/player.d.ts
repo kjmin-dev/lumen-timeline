@@ -40,7 +40,8 @@ export interface RecordingPlayer {
      * Appends every track's fragment at `tick` and the second after it, and
      * resolves once they are buffered. The element can only seek to what it
      * holds: a live source's seekable range is what is buffered, and a seek
-     * past it lands at its end.
+     * past it lands at its end. The buffers are then left alone until the element
+     * has moved and presents its frame. A newer call replaces one still waiting.
      */
     prepare(tick: Tick): Promise<void>;
     diagnostics(): RecordingPlayerDiagnostics;

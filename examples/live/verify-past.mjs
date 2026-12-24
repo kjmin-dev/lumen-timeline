@@ -4,6 +4,8 @@
 //   tick, read from the recording element's pixels.
 // - Seeks back to evicted media: 40 seeks to fragments the player let go of, which it fetches
 //   again, present the frame of their tick and keep it while the player fills its buffers.
+// - Scrubs: 40 bursts of five seeks, most asked for while the one before is under way, end on
+//   the frame of the last one's tick and stay on it.
 // - Changing source: 100 seeded changes between the edge and the past, mixed with seeks and with
 //   fragment requests stalled at random: the two sources are never audible together, and once
 //   everything has landed exactly one is, the one the transport names, while it plays.
@@ -120,8 +122,48 @@ try {
   const evictedBefore = await evicted();
   const wrongBack = report("40 seeks back to evicted media and 40 away", await present(back, 150));
   assert.ok((await evicted()) - evictedBefore >= 40, "the player let go of what it seeks back to");
+
+  // ------------------------------------------------------------ 40 bursts of five seeks
+  // What the seeks passed over is still being fetched as the last one lands.
+  const scrubs = seeded(seed + 300);
+  const bursts = Array.from({ length: 40 }, () => ({
+    ticks: Array.from({ length: 5 }, () => Math.floor(scrubs() * (end - 1.5 * hz))),
+    gap: scrubs() * 80,
+  }));
+  const stuck = await l(
+    async ({ bursts, n0 }) => {
+      const { transport, frameOnVideo } = window.lumenLive;
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const out = [];
+      for (const { ticks, gap } of bursts) {
+        const last = ticks.at(-1);
+        const expected = n0 + Math.floor((last * 30) / 282_240_000 + 1e-9);
+        let failure;
+        const seeks = [];
+        for (const tick of ticks) {
+          seeks.push(transport.seek(tick).catch((error) => (failure = error.message)));
+          if (tick !== last) await sleep(gap);
+        }
+        await Promise.all(seeks);
+        // Whatever the last seek's frame is reached through, it is reached, and stands.
+        const until = performance.now() + 2000;
+        let right = 0;
+        while (right < 10 && performance.now() < until) {
+          await sleep(20);
+          right = frameOnVideo() === expected ? right + 1 : 0;
+        }
+        if (right < 10 || failure) out.push({ last, expected, frame: frameOnVideo(), failure });
+      }
+      return out;
+    },
+    { bursts, n0 },
+  );
+  console.log(`${engine}: 40 bursts of five seeks, ${40 - stuck.length} ended on their frame`);
+  for (const burst of stuck.slice(0, 5)) console.log("  " + JSON.stringify(burst));
+
   assert.equal(wrong, 0, "every seek presents the frame of its tick");
   assert.equal(wrongBack, 0, "every seek back to evicted media presents the frame of its tick");
+  assert.equal(stuck.length, 0, "every burst of seeks ends on the frame of its last tick");
 
   // ------------------------------------------------------------ 100 changes of source
   // Fragment requests stall at random, up to 1.2 s, as a slow network would.
