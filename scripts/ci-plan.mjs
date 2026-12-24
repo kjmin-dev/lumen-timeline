@@ -25,9 +25,9 @@ const rules = [
   [/^(docs|apps\/docs|tools)\//, []],
   [/^packages\/[^/]+\/(api|test)\//, []],
   [/^apps\/live-api\/(api|test)\//, []],
-  [/^scripts\/(api-snapshot|compiler-parity|docs-links|dist-exports)\.mjs$/, []],
+  [/^scripts\/(api-snapshot|ci-retry|compiler-parity|docs-links|dist-exports)\.mjs$/, []],
   [/^(\.oxfmtrc\.json|\.oxlintrc\.json|lefthook\.yml|\.gitignore|\.git-blame-ignore-revs)$/, []],
-  [/^\.github\/(dependabot\.yml|workflows\/docs\.yml)$/, []],
+  [/^\.github\/(dependabot\.yml|workflows\/(docs|retry)\.yml)$/, []],
   [/^examples\/docs\//, []],
   // The peaks kernel.
   [
