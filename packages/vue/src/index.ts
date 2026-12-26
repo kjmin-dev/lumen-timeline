@@ -33,29 +33,35 @@ import type {
 
 export type TimelineProps = TimelineOptions;
 
-const optionNames = [
-  "editor",
-  "transport",
-  "renderer",
-  "streams",
-  "pixelsPerSecond",
-  "startTick",
-  "snap",
-  "labels",
-  "waveforms",
-  "chrome",
-  "theme",
-  "layout",
-  "readOnly",
-  "shortcuts",
-  "formatTime",
-  "gridSpacing",
-  "clipStyle",
-  "renderTrackHeader",
-  "renderOverlay",
-  "events",
-  "edgeMode",
-] as const satisfies readonly (keyof TimelineProps)[];
+// A prop written as an attribute without a value, `<Timeline read-only />`, is
+// `true` only for a prop declared as a boolean; undeclared it arrives as "".
+// The explicit default keeps a prop left out `undefined`, where Vue would make
+// a missing boolean `false`.
+const flag = { type: Boolean, default: undefined };
+const options = {
+  editor: null,
+  transport: null,
+  renderer: null,
+  streams: null,
+  pixelsPerSecond: null,
+  startTick: null,
+  snap: null,
+  labels: null,
+  waveforms: null,
+  // Not a flag: `false` hides the chrome, and a bare attribute shows it all, as leaving it out does.
+  chrome: null,
+  theme: null,
+  layout: null,
+  readOnly: flag,
+  shortcuts: flag,
+  formatTime: null,
+  gridSpacing: null,
+  clipStyle: null,
+  renderTrackHeader: null,
+  renderOverlay: null,
+  events: null,
+  edgeMode: null,
+} satisfies Record<keyof TimelineProps, unknown>;
 
 /**
  * Mounts the timeline view in a `div` once Vue has mounted the component, and
@@ -138,7 +144,7 @@ export const Timeline: DefineSetupFnComponent<TimelineProps> = defineComponent(
     expose({ view });
     return () => h("div", { ref: element });
   },
-  { name: "LumenTimeline", props: [...optionNames] },
+  { name: "LumenTimeline", props: options },
 );
 
 // Follows a watch from mount, or at once outside a component, until unmount or
