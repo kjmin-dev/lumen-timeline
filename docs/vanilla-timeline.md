@@ -323,7 +323,11 @@ The video workspace gives each speaker a track (`Narrator`, `Keeper`) alongside 
 
 Drag a clip body to move the selection, or a visible endpoint to trim. Shift-click toggles selection. Clipped viewport edges still pick the body when the trim handle is offscreen. In the example, music and reference stem tracks are locked; speaker tracks reject overlaps.
 
-A dashed overlay previews moves/trims; release commits one transaction. Escape, pointer cancel, lost capture, disposal, or changing a selected placement cancels the drag (independent metadata writes do not). Release validates absolute intent against the latest sequence and track constraints.
+A dashed overlay previews moves/trims; release commits exactly that preview as one transaction. Scrolling, zooming, or a remote edit under a held drag updates the preview; removing the destination track cancels the drag. Clips under 24 px keep their middle half for moving, with narrower trim handles. Escape, pointer cancel, lost capture, disposal, or changing a selected placement cancels the drag (independent metadata writes do not). Release validates absolute intent against the latest sequence and track constraints.
+
+**Wheel.** `Ctrl/Command`-wheel zooms at the pointer: a trackpad pinch follows the fingers, a mouse notch steps ~20%. `Shift`-wheel or a mostly horizontal wheel pans; a mostly vertical one scrolls tracks, then the page.
+
+**Touch.** One finger on empty space pans time and tracks; two fingers pinch-zoom and pan. A finger on a clip selects or drags it (in `readOnly`, it pans). A vertical swipe the track list cannot follow scrolls the page.
 
 **Stretch mode** changes [speed](headless-editing.md#clip-speed) instead of trimming: one `retimeClip` by duration keeps the opposite edge anchored and content intact. Toggle via the toolbar's **Stretch** switch (`chrome.stretchToggle`) or `R` on the focused clip surface; `events.onEdgeModeChange` reports changes, and `edgeMode: "stretch"` sets the initial mode. Stretch drags show a column cursor and stop where rate leaves `0.25–4` or start passes `0`. Retimed clips append their rate (e.g. `125%`).
 
@@ -333,7 +337,7 @@ Keyboard and numeric controls:
 
 - Numeric edit: choose **Move**, **Trim start**, or **Trim end**, enter a signed delta in seconds, and activate **Apply**. **Speed** takes a percentage (starting from the clip's own) and applies one `retimeClip` keeping clip start.
 - Clip surface focused: `Left`/`Right` nudges one grid interval; `S` splits at the playhead and selects the new right-hand clip.
-- History: `Ctrl/Command-Z` undoes; `Ctrl/Command-Shift-Z` or `Ctrl-Y` redoes. Text entry and IME composition keep native shortcuts.
+- History: `Ctrl/Command-Z` undoes; `Ctrl/Command-Shift-Z` or `Ctrl-Y` redoes. Both work from any control in the view. Text entry and IME composition keep native shortcuts.
 - Physical-key shortcuts: on non-Latin scripts (e.g. Korean 2-Set `ㄴ`, Russian `ы`), `S`, `M`, `T`, `R`, brackets, and `Ctrl/Command-Z` follow the physical key. Latin layouts (Dvorak, AZERTY) keep their own letters.
 
 A polite live region announces keyboard/button edits: `"Line split at 00:04.000"`, `"Line, 00:05.000 to 00:07.000"`, `"3 clips moved"`, `"Undone"`, and `"Redone"`. Override with `labels.clipSplit` (`{name}`, `{time}`), `labels.clipEdited` (`{name}`, `{start}`, `{end}`), `labels.clipsMoved` (`{count}`), `labels.undone`, and `labels.redone`. Rejected edits speak the status-line reason. The time readout is a timer (read on demand, silent during playback).

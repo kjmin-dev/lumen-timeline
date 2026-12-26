@@ -9,14 +9,16 @@ import type {
   ClipQueryOptions,
   EditResult,
   Editor,
+  PreviewCommand,
   PreviewResult,
   Tick,
   TickRange,
 } from "@lumen-timeline/core";
 import type { ResolvedChrome, ResolvedUiLabels } from "./config.ts";
-import { element, shortcutKey, tagName } from "./dom.ts";
+import { element, isTag, shortcutKey, tagName } from "./dom.ts";
 import { fillTemplate } from "./track-headers.ts";
 import type { Listen } from "./dom.ts";
+import type { TouchPan } from "./touch.ts";
 import type { Box, Span, Viewport } from "./geometry.ts";
 import type {
   EdgeMode,
@@ -46,6 +48,9 @@ export interface SnapRead {
 /** A clip being dragged: its placement and track. */
 export type DragClip = Span & { readonly trackId: string };
 
+/** A pointer's position in the window. */
+export type ClientPoint = Pick<MouseEvent, "clientX" | "clientY">;
+
 /** Where a pointer event lands in the view. */
 export interface PointerInfo {
   readonly x: number;
@@ -64,7 +69,9 @@ export interface EditingOptions {
   readonly editor: Editor;
   readonly transport: TimelineTransport;
   readonly listen: Listen;
-  readonly point: (event: MouseEvent | PointerEvent) => PointerInfo;
+  readonly point: (at: ClientPoint) => PointerInfo;
+  /** Takes the fingers that drag nothing, to pan and zoom. */
+  readonly touch: TouchPan;
   readonly getView: () => Viewport;
   readonly setGhost: (clips: readonly Clip[]) => void;
   readonly message: HTMLElement;
@@ -89,10 +96,17 @@ export interface EditingBinding {
   sync(): void;
   /** Splits the single selected clip at the playhead, as the S key does. */
   split(): void;
+  /**
+   * The rows or the viewport changed. A drag in progress is worked out again
+   * under its pointer, so its preview stays what a release commits.
+   */
+  viewChanged(): void;
   dispose(): void;
 }
 
 interface Drag {
+  /** The press that began it. */
+  readonly down: PointerEvent;
   readonly pointer: number;
   readonly x: number;
   readonly y: number;
@@ -107,10 +121,15 @@ interface Drag {
   moved: boolean;
   held?: SnapHold | null | undefined;
   dest?: string | undefined;
+  /** Where the pointer was when the preview was last worked out. */
+  at?: ClientPoint & { readonly altKey: boolean };
+  /** The edit the preview shows, which a release commits, or none where it was refused. */
+  command?: PreviewCommand | undefined;
 }
 
 /**
- * The part of a clip's box under `x`. An open clip, whose end follows its
+ * The part of a clip's box under `x`. The handles take at most a quarter of a
+ * narrow clip each, so its middle half still moves it. An open clip, whose end follows its
  * stream, has no right handle: its end is not the user's to drag.
  */
 export function handleAt(
@@ -122,7 +141,7 @@ export function handleAt(
   x: number,
   width: number,
 ): Edge {
-  const inside = Math.min(6, (box.right - box.left) / 2);
+  const inside = Math.min(6, (box.right - box.left) / 4);
   if (box.left >= 0 && box.left < width && Math.abs(x - box.left) <= inside) return "left";
   if (
     box.clip?.open !== true &&
@@ -209,15 +228,26 @@ const placementMatches = (a: Clip, b: Clip | undefined): boolean =>
   a.start === b.start &&
   a.duration === b.duration &&
   a.contentIn === b.contentIn;
+// Inputs that take no text, where the browser has nothing of its own to undo.
+const textless: ReadonlySet<unknown> = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
 // Text entry keeps its native shortcuts.
-function isEntry(node: EventTarget | null): boolean {
+function isTextEntry(node: EventTarget | null): boolean {
   if (!node) return false;
   const tag = tagName(node);
   return (
     Boolean(Reflect.get(node, "isContentEditable")) ||
-    tag === "INPUT" ||
     tag === "TEXTAREA" ||
-    tag === "SELECT"
+    (tag === "INPUT" && !textless.has(Reflect.get(node, "type")))
   );
 }
 
@@ -259,6 +289,7 @@ export function bindEditing({
   transport,
   listen,
   point,
+  touch,
   getView,
   setGhost,
   message,
@@ -318,8 +349,11 @@ export function bindEditing({
     deltaInput.disabled = locked;
     applyButton.disabled = locked || !count || (operation.value !== "move" && count !== 1);
     splitButton.disabled = locked || count !== 1;
+    // A button that turns off loses the focus to the page, and the shortcuts with it.
     undoButton.disabled = locked || !editor.history.canUndo;
     redoButton.disabled = locked || !editor.history.canRedo;
+    if ([undoButton, redoButton].some((button) => button.disabled && button.matches(":focus")))
+      surface.focus({ preventScroll: true, focusVisible: false });
     // The form edits the selection, so it shows only while there is one.
     toolbar.hidden = !chrome().editToolbar || !count;
   }
@@ -406,25 +440,12 @@ export function bindEditing({
     finish();
     message.textContent = reason;
   }
-  function intent(e: PointerEvent, commit: boolean): void {
-    if (!drag || drag.pointer !== e.pointerId) return;
-    const p = point(e);
-    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 3) {
-      if (commit) {
-        const single = drag.anchorId;
-        finish();
-        editor.session.select([single]);
-        events()?.onClipClick?.({
-          hit: hitOf(p),
-          x: p.x,
-          y: p.y,
-          clipId: single,
-          originalEvent: e,
-        });
-      }
-      return;
-    }
-    drag.moved = true;
+  // Works out the edit for a pointer position and previews it.
+  function show(at: NonNullable<Drag["at"]>): void {
+    if (!drag) return;
+    const p = point(at);
+    drag.at = { clientX: at.clientX, clientY: at.clientY, altKey: at.altKey };
+    drag.command = undefined;
     const current = editor.getSnapshot();
     if (current.revision !== drag.revision) {
       const live = new Map(current.clips.map((c) => [c.id, c]));
@@ -436,14 +457,13 @@ export function bindEditing({
     if (drag.edge === "move" && !p.trackId) {
       setGhost([]);
       message.textContent = "Choose a destination track.";
-      if (commit) finish();
       return;
     }
     const dest = drag.edge === "move" && p.trackId !== drag.anchorTrack ? p.trackId : undefined;
     const raw = p.tick - drag.tick;
-    if (dest !== drag.dest || e.altKey) drag.held = null;
+    if (dest !== drag.dest || at.altKey) drag.held = null;
     drag.dest = dest;
-    const snapped = e.altKey
+    const snapped = at.altKey
       ? { delta: raw }
       : snapDelta(
           raw,
@@ -473,16 +493,60 @@ export function bindEditing({
               anchor: drag.edge === "left" ? "end" : "start",
             })
           : commands.trimClip({ clipId: anchor.id, edge: drag.edge, delta: snapped.delta });
-    const options = { expectedRevision: current.revision };
-    const preview = report(editor.preview(cmd, options));
-    if (commit) {
-      finish();
-      if (preview.ok) report(editor.dispatch(cmd, options));
-    } else setGhost(preview.ok ? preview.placements : []);
+    const preview = report(editor.preview(cmd, { expectedRevision: current.revision }));
+    if (preview.ok) drag.command = cmd;
+    setGhost(preview.ok ? preview.placements : []);
+  }
+  function move(e: PointerEvent): void {
+    if (!drag || drag.pointer !== e.pointerId) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 3) return;
+    drag.moved = true;
+    show(e);
+  }
+  // Commits the edit on screen. Only a release somewhere the pointer was never
+  // seen works it out again, so the playhead or the view moving on since the
+  // last move changes nothing.
+  function release(e: PointerEvent): void {
+    if (drag?.at?.clientX !== e.clientX || drag.at.clientY !== e.clientY) move(e);
+    if (!drag || drag.pointer !== e.pointerId) return;
+    const { moved, anchorId, command } = drag;
+    finish();
+    if (moved) {
+      if (command)
+        report(editor.dispatch(command, { expectedRevision: editor.getSnapshot().revision }));
+      return;
+    }
+    editor.session.select([anchorId]);
+    const p = point(e);
+    events()?.onClipClick?.({
+      hit: hitOf(p),
+      x: p.x,
+      y: p.y,
+      clipId: anchorId,
+      originalEvent: e,
+    });
+  }
+  function viewChanged(): void {
+    if (!drag?.moved || !drag.at) return;
+    const { dest, at } = drag;
+    if (dest !== undefined && !editor.getSnapshot().tracks.some((t) => t.id === dest))
+      return cancel("The destination track was removed during the drag.");
+    show(at);
   }
 
   listen(surface, "pointerdown", (e) => {
-    if (e.button !== 0 || drag) return;
+    if (e.button !== 0) return;
+    if (e.pointerType === "touch" && drag?.down.pointerType === "touch" && !drag.moved) {
+      // A second finger makes a press on a clip a pinch, until it has become a drag.
+      const { down } = drag;
+      finish();
+      touch.add(down);
+    }
+    if (drag) return;
+    if (touch.active) {
+      if (e.pointerType === "touch") touch.add(e);
+      return;
+    }
     // Shift-click is an editor selection gesture. Native text selection can
     // otherwise start an HTML drag and cancel the next captured pointer.
     e.preventDefault();
@@ -490,8 +554,13 @@ export function bindEditing({
     const p = point(e),
       b = p.box;
     if (!b) {
-      editor.session.select([]);
-      events()?.onTrackClick?.({ hit: hitOf(p), x: p.x, y: p.y, originalEvent: e });
+      const press = (): void => {
+        editor.session.select([]);
+        events()?.onTrackClick?.({ hit: hitOf(p), x: p.x, y: p.y, originalEvent: e });
+      };
+      // A finger on empty space may be about to pan, which keeps the selection.
+      if (e.pointerType === "touch") touch.add(e, press);
+      else press();
       return;
     }
     const selected = editor.session.getSelection();
@@ -511,14 +580,18 @@ export function bindEditing({
       return;
     }
     if (readOnly()) {
-      editor.session.select([b.clip.id]);
-      events()?.onClipClick?.({
-        hit: hitOf(p),
-        x: p.x,
-        y: p.y,
-        clipId: b.clip.id,
-        originalEvent: e,
-      });
+      const press = (): void => {
+        editor.session.select([b.clip.id]);
+        events()?.onClipClick?.({
+          hit: hitOf(p),
+          x: p.x,
+          y: p.y,
+          clipId: b.clip.id,
+          originalEvent: e,
+        });
+      };
+      if (e.pointerType === "touch") touch.add(e, press);
+      else press();
       return;
     }
     const edge = handleAt(b, p.x, p.width);
@@ -527,6 +600,7 @@ export function bindEditing({
     const ids = new Set(editor.session.getSelection());
     const doc = editor.getSnapshot();
     drag = {
+      down: e,
       pointer: e.pointerId,
       x: e.clientX,
       y: e.clientY,
@@ -544,9 +618,10 @@ export function bindEditing({
   });
   listen(surface, "pointermove", (e) => {
     if (drag) {
-      intent(e, false);
+      move(e);
       return;
     }
+    if (touch.active) return;
     const p = point(e);
     if (!p.box) {
       surface.style.cursor = "";
@@ -558,7 +633,16 @@ export function bindEditing({
         ? "grab"
         : edgeCursor();
   });
-  listen(surface, "pointerup", (e) => intent(e, true));
+  listen(surface, "pointerup", release);
+  // The browser may scroll vertically with a finger, but not with one that drags a clip.
+  listen(
+    surface,
+    "touchmove",
+    (e) => {
+      if (drag && e.cancelable) e.preventDefault();
+    },
+    { passive: false },
+  );
   listen(surface, "dblclick", (e) => {
     const handler = events()?.onClipDoubleClick;
     if (!handler) return;
@@ -582,13 +666,14 @@ export function bindEditing({
     composing = false;
   });
   listen(root, "keydown", (e) => {
-    if (composing || e.isComposing || e.keyCode === 229 || isEntry(e.target)) return;
+    if (composing || e.isComposing || e.keyCode === 229 || isTextEntry(e.target)) return;
     if (e.key === "Escape") {
       cancel();
       return;
     }
-    if (drag || readOnly() || !shortcuts() || tagName(e.target) === "BUTTON") return;
+    if (drag || readOnly() || !shortcuts()) return;
     const key = shortcutKey(e);
+    // From any control of the view, so using the toolbar does not switch history off.
     if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
       e.preventDefault();
       const mode = key === "y" || e.shiftKey ? "redo" : "undo";
@@ -603,6 +688,14 @@ export function bindEditing({
         apply("move", (key === "arrowleft" ? -1 : 1) * (config().gridTicks || 1));
       }
     }
+  });
+  // Safari does not focus a button it clicks, and drops the focus to the page
+  // instead, where the shortcuts do not reach the view.
+  listen(root, "click", (e) => {
+    const button = e.composedPath().find((node) => isTag(node, "button"));
+    if (!isTag(button, "button") || root.matches(":focus-within")) return;
+    // Its own click may have turned it off, as the last redo does.
+    (button.disabled ? surface : button).focus({ preventScroll: true, focusVisible: false });
   });
   // The value field reads seconds, or a speed in percent.
   function valueLabels(): void {
@@ -660,6 +753,7 @@ export function bindEditing({
   return {
     sync,
     split,
+    viewChanged,
     dispose() {
       finish();
       history.replaceChildren();

@@ -2,7 +2,9 @@
 // scheme, the toolbar's history and snapping switches, the selected clip's
 // toolbar, take lanes with their list and audition buttons, the track headers'
 // mute and solo switches, marker flags in the ruler, and the forms that show
-// only while they have something to edit.
+// only while they have something to edit. Then the ways a pointer moves the
+// view and its clips: wheels, pinches, fingers, and drags whose preview is
+// what they commit.
 // Usage: node examples/vanilla/verify-chrome.mjs [chromium|firefox|webkit]   (build first)
 import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright";
@@ -392,6 +394,263 @@ try {
   console.log(
     engine + ": mute and solo switch tracks; read-only and chrome flags turn the controls off",
   );
+
+  // Wheels, fingers and drags, on a project longer and taller than the view.
+  await run(async () => {
+    const { createEditor } = await import("@lumen-timeline/core");
+    const { mountTimeline } = await import("@lumen-timeline/timeline");
+    const { hz, transport, view } = window.lab;
+    view.dispose();
+    const clip = (id, trackId, start, duration) => ({
+      id,
+      trackId,
+      kind: "audio",
+      start: start * hz,
+      duration: duration * hz,
+      contentIn: 0,
+    });
+    const base = createEditor({
+      project: {
+        schemaVersion: 2,
+        duration: 120 * hz,
+        tracks: Array.from({ length: 8 }, (_, i) => ({ id: "t" + i })),
+        clips: [clip("line", "t0", 2, 3), clip("other", "t1", 8, 3), clip("sliver", "t2", 2, 0.2)],
+      },
+    });
+    const lab = window.lab;
+    // The last placement a drag previewed, which a release must commit.
+    const editor = {
+      ...base,
+      preview(...args) {
+        const result = base.preview(...args);
+        lab.previewed = result.ok ? result.placements[0] : null;
+        return result;
+      },
+    };
+    document.querySelector("#lab").style.paddingBottom = "1000px";
+    const mounted = mountTimeline(document.querySelector("#lab"), {
+      editor,
+      transport,
+      renderer: "canvas2d",
+      pixelsPerSecond: 40,
+      snap: { gridTicks: 0, tolerancePx: 0 },
+    });
+    Object.assign(lab, { editor, view: mounted });
+  });
+  const position = () =>
+    run(() => ({
+      start: window.lab.view.getViewport().startTick / window.lab.hz,
+      zoom: window.lab.view.getViewport().pixelsPerSecond,
+      tracks: document.querySelector(".lt-scroll").scrollTop,
+      page: window.scrollY,
+    }));
+  const home = () =>
+    run(() => {
+      document.querySelector(".lt-scroll").scrollTop = 0;
+      window.scrollTo(0, 0);
+      window.lab.view.setViewport({ startTick: 0, pixelsPerSecond: 40 });
+    });
+  const near = (found, expected, message, within = 0.03) =>
+    assert.ok(Math.abs(found - expected) <= within, `${message}: ${found}, not ${expected}`);
+  const undoAll = () =>
+    run(() => {
+      while (window.lab.editor.history.canUndo) window.lab.editor.history.undo();
+    });
+
+  // A pinch zooms by how far the fingers move; a notch of a mouse wheel by one step.
+  const wheelZoom = (deltas) =>
+    run((deltas) => {
+      const target = document.querySelector(".lt-surface");
+      for (const deltaY of deltas)
+        target.dispatchEvent(
+          new WheelEvent("wheel", { ctrlKey: true, deltaY, bubbles: true, cancelable: true }),
+        );
+    }, deltas);
+  await wheelZoom(Array.from({ length: 10 }, () => -1));
+  near((await position()).zoom, 40 * Math.exp(0.1), "ten pixels of pinch");
+  await home();
+  await wheelZoom([-100]);
+  near((await position()).zoom, 40 * Math.exp(0.18), "one wheel notch");
+  await home();
+  // A slanted wheel scrolls along its longer side.
+  const over = await at(6, 180);
+  await page.mouse.move(over.x, over.y);
+  await page.mouse.wheel(2, 60);
+  await page.waitForFunction(() => document.querySelector(".lt-scroll").scrollTop > 0);
+  assert.equal((await position()).start, 0, "a mostly vertical wheel leaves time alone");
+  await home();
+  await page.mouse.wheel(80, 2);
+  await page.waitForFunction(() => window.lab.view.getViewport().startTick > 0);
+  near((await position()).start, 2, "80 px of horizontal wheel");
+  assert.equal((await position()).tracks, 0);
+  await home();
+  console.log(engine + ": pinches zoom smoothly, and a slanted wheel keeps to one axis");
+
+  // What a release commits is what the drag last previewed.
+  const previewed = () =>
+    run(() => window.lab.previewed && window.lab.previewed.start / window.lab.hz);
+  const hold = async (from, to) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 4 });
+  };
+  await hold(await at(3, 30), await at(5, 30));
+  near(await previewed(), 4, "the drag previews two seconds on");
+  await page.mouse.wheel(160, 0);
+  await page.waitForFunction(() => window.lab.view.getViewport().startTick > 0);
+  near(await previewed(), 8, "panning under a held drag moves its preview");
+  await page.mouse.up();
+  near((await clip("line")).start, 8, "and the release commits it");
+  await undoAll();
+  await home();
+  // The playhead a clip snapped to can move on before the release.
+  await run(() => {
+    window.lab.view.update({ snap: { gridTicks: 0, tolerancePx: 10 } });
+    window.lab.transport.seek(6 * window.lab.hz);
+  });
+  await hold(await at(3, 30), await at(7.1, 30));
+  assert.equal(await previewed(), 6, "the clip snaps to the playhead");
+  await run(() => window.lab.transport.seek(6.2 * window.lab.hz));
+  await page.mouse.up();
+  assert.equal((await clip("line")).start, 6);
+  await undoAll();
+  await run(() => window.lab.view.update({ snap: { gridTicks: 0, tolerancePx: 0 } }));
+  // A destination that goes away ends the drag rather than handing it to the next track.
+  await hold(await at(3, 30), await at(3, 97));
+  await run(async () => {
+    const { commands } = await import("@lumen-timeline/core");
+    const command = commands.removeTrack({ trackId: "t1", removeClips: true });
+    window.lab.editor.dispatch(command, { history: "ignore" });
+  });
+  assert.equal(await run(() => window.lab.view.getDiagnostics().previewClipCount), 0);
+  assert.match(await page.locator(".lt-message").textContent(), /destination track was removed/);
+  await page.mouse.up();
+  assert.deepEqual(await clip("line"), { start: 2, take: null, track: "t0" });
+  // The middle of an 8 px clip moves it.
+  await hold(await at(2.1, 97), await at(4.1, 97));
+  await page.mouse.up();
+  near((await clip("sliver")).start, 4, "a narrow clip moves");
+  console.log(engine + ": a release commits the preview, and a narrow clip moves by its middle");
+
+  // Undo works from the toolbar, and from the clip list, which takes no text.
+  await button("Snap").click();
+  await page.keyboard.press("ControlOrMeta+z");
+  near((await clip("sliver")).start, 2, "undone with the focus on Snap");
+  await button("Redo").click();
+  near((await clip("sliver")).start, 4, "redone by the button, which has nothing left to redo");
+  await page.keyboard.press("ControlOrMeta+z");
+  near((await clip("sliver")).start, 2, "undone from where that button left the focus");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await page.getByLabel("Clip navigator").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  near((await clip("sliver")).start, 2, "undone from the clip list");
+  console.log(engine + ": undo and redo answer after the toolbar was used");
+
+  // Fingers. Chromium takes real touches; elsewhere pointer events stand in for them.
+  await home();
+  await run(() => window.lab.editor.session.select(["line"]));
+  const cdp =
+    engine === "chromium"
+      ? await page
+          .context()
+          .newCDPSession(page)
+          .catch(() => null)
+      : null;
+  if (cdp) await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  else
+    await run(() => {
+      const target = document.querySelector(".lt-surface");
+      target.setPointerCapture = () => {};
+      target.hasPointerCapture = () => false;
+    });
+  const down = new Map();
+  const touch = async (type, points) => {
+    if (cdp) {
+      for (const [id, x, y] of points)
+        if (type === "End") down.delete(id);
+        else down.set(id, { id, x, y });
+      const kind = type === "End" && down.size ? "Move" : type;
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touch" + kind,
+        touchPoints: [...down.values()],
+      });
+      return;
+    }
+    await run(
+      ([type, points]) => {
+        for (const [pointerId, clientX, clientY] of points)
+          document.querySelector(".lt-surface").dispatchEvent(
+            new PointerEvent("pointer" + { Start: "down", Move: "move", End: "up" }[type], {
+              pointerId: pointerId + 10,
+              pointerType: "touch",
+              isPrimary: pointerId === 0,
+              clientX,
+              clientY,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+      },
+      [type, points],
+    );
+  };
+  const swipe = async (from, to) => {
+    await touch("Start", [[0, from.x, from.y]]);
+    for (let i = 1; i <= 8; i++)
+      await touch("Move", [
+        [0, from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8],
+      ]);
+    await touch("End", [[0, to.x, to.y]]);
+    await frame();
+  };
+  await swipe(await at(16, 200), await at(11, 140));
+  let now = await position();
+  near(now.start, 5, "a finger pans time");
+  near(now.tracks, 60, "and tracks", 1);
+  assert.equal(now.page, 0);
+  assert.deepEqual(
+    await run(() => window.lab.editor.session.getSelection()),
+    ["line"],
+    "a pan keeps the selection",
+  );
+  await home();
+  const tap = await at(12, 200);
+  await touch("Start", [[0, tap.x, tap.y]]);
+  await touch("End", [[0, tap.x, tap.y]]);
+  assert.deepEqual(await run(() => window.lab.editor.session.getSelection()), []);
+  // Two fingers, the first of them on a clip, zoom about the point between them.
+  const [left, right] = [await at(4, 30), await at(8, 200)];
+  await touch("Start", [[0, left.x, left.y]]);
+  await touch("Start", [[1, right.x, right.y]]);
+  const spread = 1.5;
+  const middle = { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 };
+  const out = (p) => [middle.x + (p.x - middle.x) * spread, middle.y + (p.y - middle.y) * spread];
+  await touch("Move", [
+    [0, ...out(left)],
+    [1, ...out(right)],
+  ]);
+  now = await position();
+  near(now.zoom, 60, "a pinch zooms", 0.5);
+  near(now.start, 2, "about its middle", 0.05);
+  await touch("End", [[1, ...out(right)]]);
+  await touch("End", [[0, ...out(left)]]);
+  assert.equal((await clip("line")).start, 2, "and drags nothing");
+  await home();
+  // A finger on a clip drags it, down to another track too.
+  await swipe(await at(3, 30), await at(5, 97));
+  assert.equal((await clip("line")).track, "t2");
+  near((await clip("line")).start, 4, "a finger drags a clip");
+  if (cdp) {
+    // At the end of the track list, a swipe further on scrolls the page.
+    await run(() => {
+      document.querySelector(".lt-scroll").scrollTop = 1e6;
+    });
+    const end = (await position()).tracks;
+    await swipe(await at(12, 250), await at(12, 50));
+    await page.waitForFunction(() => window.scrollY > 0);
+    assert.equal((await position()).tracks, end);
+  }
+  console.log(engine + ": fingers pan, pinch and drag, and leave the page its scroll");
 
   assert.deepEqual(errors, []);
   console.log(engine + ": chrome verification passed");

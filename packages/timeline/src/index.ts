@@ -12,7 +12,7 @@ import {
   sameUiLabels,
 } from "./config.ts";
 import { bindEditing, handleAt, snapConfig } from "./gestures.ts";
-import type { PointerInfo } from "./gestures.ts";
+import type { ClientPoint, PointerInfo } from "./gestures.ts";
 import {
   clipRadius,
   layoutRow,
@@ -27,6 +27,7 @@ import type { TrackSummary } from "./lod.ts";
 import type { RowQuads } from "./renderer.ts";
 import { createRendererHost } from "./renderers.ts";
 import { registerReader } from "./probe.ts";
+import { createTouchPan } from "./touch.ts";
 import { createTrackHeaders } from "./track-headers.ts";
 import { TICKS_PER_SECOND as hz, reachedDuration, sequenceDuration } from "@lumen-timeline/core";
 import { commands } from "@lumen-timeline/core";
@@ -75,6 +76,8 @@ import {
   rowRule,
   tickAt,
   viewport,
+  wheelPixels,
+  wheelZoom,
   zoomAt,
 } from "./geometry.ts";
 
@@ -1124,6 +1127,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     scrollTop = scroll.scrollTop;
     place();
     paint();
+    editing.viewChanged();
   }
   function notifyViewport(): void {
     if (!mountedReady) {
@@ -1162,6 +1166,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     if (zoomValue.textContent !== zoomText) zoomValue.textContent = zoomText;
     paintRuler();
     paint();
+    editing.viewChanged();
     notifyViewport();
   }
   let rasterized = 0;
@@ -1481,10 +1486,10 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     const only = ids.length === 1 ? ids[0] : undefined;
     if (only !== undefined) setTakeLanes(openTakes === only ? null : only);
   });
-  function point(event: MouseEvent | PointerEvent | WheelEvent): PointerInfo {
+  function point(at: ClientPoint): PointerInfo {
     const rect = surface.getBoundingClientRect();
-    const x = event.clientX - rect.left,
-      y = event.clientY - rect.top;
+    const x = at.clientX - rect.left,
+      y = at.clientY - rect.top;
     const top = y + scrollTop;
     const row = visible.find((r) => y >= 0 && y < height && r.top <= top && top < r.top + r.height);
     const box = hit(boxes, x, y);
@@ -1583,6 +1588,19 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     report: reportEdit,
     announce,
   });
+  const touch = createTouchPan({
+    surface,
+    scroll,
+    listen,
+    getView: () => view,
+    size: () => ({ width, duration }),
+    moveTo(next, top) {
+      setFollowing(false);
+      scroll.scrollTop = top;
+      if (scroll.scrollTop !== scrollTop) scrolled();
+      setViewport(next);
+    },
+  });
   const editing = bindEditing({
     root,
     surface,
@@ -1590,6 +1608,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     transport,
     listen,
     point,
+    touch,
     getView: () => view,
     setGhost: (next: readonly Clip[]) => {
       ghosts = next;
@@ -1678,13 +1697,15 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     "wheel",
     (e) => {
       const x = Math.max(0, Math.min(width, e.clientX - surface.getBoundingClientRect().left));
+      const delta = wheelPixels(e);
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        zoom(x, Math.exp(-Math.sign(e.deltaY) * 0.18));
-      } else if (e.shiftKey || e.deltaX) {
+        zoom(x, wheelZoom(delta.y));
+      } else if (e.shiftKey || Math.abs(delta.x) > Math.abs(delta.y)) {
+        // A mostly vertical move scrolls the tracks, or the page, however slanted.
         e.preventDefault();
         setFollowing(false);
-        setViewport({ startTick: tickAt(e.deltaX || e.deltaY, view) });
+        setViewport({ startTick: tickAt(delta.x || delta.y, view) });
       }
     },
     { passive: false },
@@ -1694,6 +1715,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     (s: ProjectSnapshot) => s,
     (next: ProjectSnapshot, change: EditCommit) => {
       committed(next, change);
+      editing.viewChanged();
       // The take list and the clip toolbar name the clip's candidates.
       if (openTakes !== null && !disposed) placeTakeList();
     },

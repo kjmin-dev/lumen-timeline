@@ -134,3 +134,23 @@ test("a panel without provideTimeline says what it needs", async () => {
   app.config.warnHandler = () => {};
   await assert.rejects(renderToString(app), /useTimelineContext needs provideTimeline/);
 });
+
+test("a boolean option takes the attribute shorthand, and one left out stays unset", async () => {
+  const { editor, transport } = host("Line one");
+  const read = async (attrs: Record<string, unknown>): Promise<unknown[]> => {
+    let seen: unknown[] = [];
+    const app = createSSRApp({ render: () => h(Timeline, { editor, transport, ...attrs }) });
+    app.mixin({
+      created() {
+        if (this.$options.name === "LumenTimeline")
+          seen = [this.$props.readOnly, this.$props.shortcuts];
+      },
+    });
+    await renderToString(app);
+    return seen;
+  };
+  // A template passes `<Timeline read-only>` as an empty string.
+  assert.deepEqual(await read({ "read-only": "", shortcuts: "" }), [true, true]);
+  assert.deepEqual(await read({}), [undefined, undefined]);
+  assert.deepEqual(await read({ readOnly: false, shortcuts: false }), [false, false]);
+});
