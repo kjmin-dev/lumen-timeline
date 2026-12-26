@@ -14,7 +14,7 @@ Monitor, dialogue list, DX/M&E stems, and per-speaker dub tracks. Rows are read-
 
 <Demo name="dubbing" title="AI dubbing studio example" height="56rem" />
 
-- **Measured timing.** Overrun beyond the next line's slot is computed from clip length, shown in seconds, and hatched via `renderOverlay`.
+- **Measured timing.** Overrun beyond the next line's slot is computed from clip length, shown in seconds, and hatched via `renderOverlay`. `onEditPreview` keeps both current while a clip is dragged.
 - **Solo audition.** Play button runs `transport.audition` on the active take alone, then restores the playhead.
 - **Takes as voices.** **Regenerate** adds and activates a candidate take; long lines offer fitting recorded takes by name and length.
 - **Retime to fit.** **Fit** runs one `retime` command through the pitch-preserving stretch engine, previewing the speed factor.

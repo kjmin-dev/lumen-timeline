@@ -26,6 +26,7 @@ import type {
   EdgeMode,
   SnapConfig,
   SnapOptions,
+  TimelineEditPreview,
   TimelineEvents,
   TimelineHit,
   TimelineTransport,
@@ -145,7 +146,7 @@ interface Drag {
   /** Where the pointer was when the preview was last worked out. */
   at?: ClientPoint & { readonly altKey: boolean };
   /** The edit the preview shows, which a release commits, or none where it was refused. */
-  command?: PreviewCommand | undefined;
+  commands?: readonly PreviewCommand[] | undefined;
 }
 
 /** A selection dragged open from empty lane space. */
@@ -370,6 +371,8 @@ export function bindEditing({
   // Set while the marquee itself changes the selection.
   let selecting = false;
   let scrollFrame = 0;
+  // Names the preview the host was last told of, so it hears of each one once and of its end once.
+  let told: string | null = null;
   const playhead = (): Tick =>
     transport.snapshot().requestedTick ?? transport.snapshot().presentedTick;
 
@@ -472,16 +475,34 @@ export function bindEditing({
   }
   // Stretching shows a column cursor, trimming the plain resize arrows.
   const edgeCursor = (): string => (edgeMode() === "stretch" ? "col-resize" : "ew-resize");
-  function finish(): void {
+  function tell(key: string | null, preview: TimelineEditPreview | null): void {
+    if (key === told) return;
+    told = key;
+    events()?.onEditPreview?.(preview);
+  }
+  // Takes the preview away. The host hears first, so what it draws over the
+  // clips from the preview is gone in the same paint.
+  function clearPreview(): void {
+    try {
+      tell(null, null);
+    } finally {
+      setGhost([]);
+    }
+  }
+  // Ends the drag or the marquee and lets go of the pointer. The preview still shows.
+  function letGo(): void {
     const old = drag ?? marquee;
-    const swept = marquee?.at !== undefined;
     drag = marquee = null;
     win.cancelAnimationFrame(scrollFrame);
     scrollFrame = 0;
     if (old && surface.hasPointerCapture(old.pointer)) surface.releasePointerCapture(old.pointer);
-    setGhost([]);
-    if (swept) setMarquee(null);
     surface.style.cursor = "";
+  }
+  function finish(): void {
+    const swept = marquee?.at !== undefined;
+    letGo();
+    if (swept) setMarquee(null);
+    clearPreview();
   }
   function cancel(reason = ""): void {
     if (!drag) return;
@@ -562,9 +583,10 @@ export function bindEditing({
   // Works out the edit for a pointer position and previews it.
   function show(at: NonNullable<Drag["at"]>): void {
     if (!drag) return;
+    const shown = drag;
     const p = point(at);
     drag.at = { clientX: at.clientX, clientY: at.clientY, altKey: at.altKey };
-    drag.command = undefined;
+    drag.commands = undefined;
     const current = editor.getSnapshot();
     if (current.revision !== drag.revision) {
       const live = new Map(current.clips.map((c) => [c.id, c]));
@@ -574,8 +596,8 @@ export function bindEditing({
       drag.held = null;
     }
     if (drag.edge === "move" && !p.trackId) {
-      setGhost([]);
       message.textContent = "Choose a destination track.";
+      clearPreview();
       scrollAtEdge();
       return;
     }
@@ -599,23 +621,29 @@ export function bindEditing({
     drag.held = snapped.held;
     const anchor = drag.clips[0];
     if (anchor === undefined) return;
-    const cmd =
+    // How far the drag goes: all that tells its previews at one revision apart, with the track.
+    const amount =
+      drag.stretch && drag.edge !== "move"
+        ? stretchLength(anchor, drag.edge, snapped.delta)
+        : snapped.delta;
+    const edit = [
       drag.edge === "move"
-        ? commands.moveClips({
-            clipIds: drag.clips.map((c) => c.id),
-            delta: snapped.delta,
-            trackId: dest,
-          })
+        ? commands.moveClips({ clipIds: drag.clips.map((c) => c.id), delta: amount, trackId: dest })
         : drag.stretch
           ? commands.retimeClip({
               clipId: anchor.id,
-              duration: stretchLength(anchor, drag.edge, snapped.delta),
+              duration: amount,
               anchor: drag.edge === "left" ? "end" : "start",
             })
-          : commands.trimClip({ clipId: anchor.id, edge: drag.edge, delta: snapped.delta });
-    const preview = report(editor.preview(cmd, { expectedRevision: current.revision }));
-    if (preview.ok) drag.command = cmd;
-    setGhost(preview.ok ? preview.placements : []);
+          : commands.trimClip({ clipId: anchor.id, edge: drag.edge, delta: amount }),
+    ];
+    const result = report(editor.preview(edit, { expectedRevision: current.revision }));
+    if (result.ok) drag.commands = edit;
+    // Before the ghosts are painted, so an overlay the host draws from the preview is in step.
+    tell([current.revision, amount, dest ?? ""].join(" "), { commands: edit, result });
+    // The host may have ended the drag, as by making the view read-only.
+    if (drag !== shown) return;
+    setGhost(result.ok ? result.placements : []);
     scrollAtEdge();
   }
   function move(e: PointerEvent): void {
@@ -640,13 +668,19 @@ export function bindEditing({
     }
     if (drag?.at?.clientX !== e.clientX || drag.at.clientY !== e.clientY) move(e);
     if (!drag || drag.pointer !== e.pointerId) return;
-    const { moved, anchorId, command } = drag;
-    finish();
+    const { moved, anchorId, commands: edit } = drag;
     if (moved) {
-      if (command)
-        report(editor.dispatch(command, { expectedRevision: editor.getSnapshot().revision }));
+      // Committed before the preview ends, so the host never sees the clips back where they were.
+      letGo();
+      try {
+        if (edit)
+          report(editor.dispatch(edit, { expectedRevision: editor.getSnapshot().revision }));
+      } finally {
+        clearPreview();
+      }
       return;
     }
+    finish();
     editor.session.select([anchorId]);
     const p = point(e);
     events()?.onClipClick?.({
@@ -934,11 +968,11 @@ export function bindEditing({
       return drag !== null || marquee !== null;
     },
     dispose() {
-      finish();
       history.replaceChildren();
       offSelection();
       offDoc();
       offHistory();
+      finish();
     },
   };
 }

@@ -332,6 +332,25 @@ A dashed overlay previews moves/trims; release commits exactly that preview as o
 
 **Edges.** Dragging a clip, trim, or marquee into the last 32 px of the surface scrolls it, faster near the edge. The preview scrolls along, so release still commits what it shows.
 
+**Preview events.** `events.onEditPreview(preview)` reports what a drag would commit, before it does: use it to show a length, a cost, or a conflict while the pointer is still down. It runs each time the outcome changes, not on every pointer move.
+
+```js
+const events = {
+  onEditPreview(preview) {
+    // `result` is what `editor.preview` returns: the changed clips, or why they are refused.
+    const moved = preview?.result.ok ? preview.result.placements : [];
+    const clips = editor.getSnapshot().clips;
+    showTotals(clips.map((clip) => moved.find((next) => next.id === clip.id) ?? clip));
+    showConflict(preview && !preview.result.ok ? preview.result.reason : "");
+  },
+};
+```
+
+- **`preview.commands`** lists what a release dispatches as one transaction: a `move`, `trim`, or `retime`.
+- **`null`** means nothing is previewed any more: once after the release's commit, after a cancel (including `readOnly`, a remote change to a dragged clip, and `dispose()`), and while a move points at no track. The commit comes first, so the clips never appear to jump back.
+- **Overlay.** The event runs before the view paints that preview, so a `renderOverlay` that reads the state it sets is in step without a `repaint`.
+- **Not reported.** Keyboard and form edits, take choices, and marquees commit at once or change no clip. The editor's snapshot, history, and subscribers see nothing until the release.
+
 **Stretch mode** changes [speed](headless-editing.md#clip-speed) instead of trimming: one `retimeClip` by duration keeps the opposite edge anchored and content intact. Toggle via the toolbar's **Stretch** switch (`chrome.stretchToggle`) or `R` on the focused clip surface; `events.onEdgeModeChange` reports changes, and `edgeMode: "stretch"` sets the initial mode. Stretch drags show a column cursor and stop where rate leaves `0.25–4` or start passes `0`. Retimed clips append their rate (e.g. `125%`).
 
 Snapping options: `snap: { gridTicks, tolerancePx, neighbors, playhead, markers }`. Nearest target within `tolerancePx` wins (tie order: playhead, marker, neighboring boundary, grid). Hold `Alt` to bypass; set `gridTicks` or `tolerancePx` to `0` to disable grid or all snapping.
@@ -368,7 +387,7 @@ Drag across empty lane space with a mouse or pen to select every clip the marque
 
 `followPlayhead: true` pages the view during playback: past 90% of the width, the playhead returns to 10% from the left. It is off by default, so the viewport moves only when the user or host moves it. Panning, `setViewport` with `startTick`, or `reveal` stops following until playback starts again or the host calls `view.followEdge()`; `events.onFollowChange(following)` reports both. A drag holds the page until it ends. [Live transports](#a-live-transport) follow their edge regardless of this option.
 
-`npm run verify:editing` (pass `firefox` or `webkit` to `node examples/vanilla/verify-editing.mjs`) checks these keys and methods, marquees, `Space`, following, and edge scrolling, and that text entry, selected text, `readOnly`, and `shortcuts: false` are left alone.
+`npm run verify:editing` (pass `firefox` or `webkit` to `node examples/vanilla/verify-editing.mjs`) checks these keys and methods, marquees, `Space`, following, edge scrolling, and [preview events](#edit-clips), and that text entry, selected text, `readOnly`, and `shortcuts: false` are left alone.
 
 ### Screen readers and input methods
 
@@ -428,6 +447,6 @@ Customize or strip down built-in UI without replacing layout or GPU rendering:
 - **Theming and layout (`theme`, `layout`, CSS variables).** Set `theme.scheme` (see [Appearance](#appearance)), override canvas/overlay fields (`rowEven`, `rowOdd`, `grid`, `selectionStroke`, `handleFill`, `ghostFill`, `ghostStroke`, `marker`, `rulerText`, `rulerMarkerBackground`, `labelColor`, `nameFont`, `captionFont`, `rulerFont`, `markerFont`, `palette`, `locked`), and style DOM chrome with `--lt-*` variables in `@lumen-timeline/timeline/style.css`. `layout: { laneHeight, rowInset }` defaults to `47` and `10` (44 px clip with name above waveform; clips under 30 px use full height for waveforms). `layout.aggregateBelow` configures [coverage](#level-of-detail).
 - **Time and grids (`formatTime`, `gridSpacing`).** `formatTime(tick)` formats ruler labels, time readouts, and ARIA labels (e.g. SMPTE timecode, bars/beats, frames). `gridSpacing(pixelsPerSecond)` sets grid intervals dynamically.
 - **Hooks (`clipStyle`, `renderTrackHeader`, `renderOverlay`).** `clipStyle(clip, track, trackIndex)` overrides colors, label, or caption (projects also support static `color` on clips and tracks). `renderTrackHeader(track, context)` populates virtualized header rows with custom DOM controls. `renderOverlay({ ctx, width, height, scrollTop, view, snapshot, selection, pixelAt, tickAt, boxOf })` draws 2D graphics above clips; call `view.repaint("overlay")` or `view.repaint("all")` when external state changes.
-- **Read-only, shortcuts, events (`readOnly`, `shortcuts`, `events`).** `readOnly: true` disables drag, keyboard, and form mutations while preserving selection, seek, zoom, and pan; it defaults to `true` when the editor's `readOnly` gives a reason (e.g. a [later schema](plugins-and-persistence.md#schema-versions)). `shortcuts: false` delegates all keybindings to the host. `events` accepts `onClipClick`, `onClipDoubleClick`, `onContextMenu`, `onTrackClick`, `onViewportChange`, `onTakeAudition`, `onEdgeModeChange`, and `onFollowChange`.
+- **Read-only, shortcuts, events (`readOnly`, `shortcuts`, `events`).** `readOnly: true` disables drag, keyboard, and form mutations while preserving selection, seek, zoom, and pan; it defaults to `true` when the editor's `readOnly` gives a reason (e.g. a [later schema](plugins-and-persistence.md#schema-versions)). `shortcuts: false` delegates all keybindings to the host. `events` accepts `onClipClick`, `onClipDoubleClick`, `onContextMenu`, `onTrackClick`, `onViewportChange`, `onTakeAudition`, [`onEditPreview`](#edit-clips), `onEdgeModeChange`, and `onFollowChange`.
 
 `npm run verify:reusability` tests chrome presets, dynamic theme/layout/i18n updates, custom `renderTrackHeader` (mute/solo/gain), `clipStyle`, `renderOverlay`, `readOnly`, `events`, region markers, direct `clip.source` waveforms, and live `addTrack`/`reorderTracks`/`removeTrack`/`addClip`/`removeClip` edits on GPU and Canvas 2D.

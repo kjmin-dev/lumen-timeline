@@ -769,7 +769,16 @@ function Studio({
   const [editing, setEditing] = useState<string | null>(null);
   const list = useRef<HTMLOListElement>(null);
 
-  const lines = useMemo(() => linesOf(snapshot, rows), [snapshot, rows]);
+  // Where a drag would leave the clips it holds: a line is measured there while it is dragged.
+  const [dragged, setDragged] = useState<readonly Clip[]>([]);
+  const lines = useMemo(() => {
+    const committed = linesOf(snapshot, rows);
+    if (dragged.length === 0) return committed;
+    return committed.map((line) => {
+      const clip = dragged.find((item) => item.id === line.clip.id);
+      return clip && !line.kept ? { ...line, over: overrun(clip) } : line;
+    });
+  }, [snapshot, rows, dragged]);
   const keyOf = (clipId: string | null) =>
     snapshot.clips.find((clip) => clip.id === clipId)?.name ?? null;
   const selectedKey = keyOf(selectedId);
@@ -922,7 +931,10 @@ function Studio({
     };
   }, [scheme, dub]);
 
-  // Where a dub runs past its slot, the part that is over is hatched on the clip itself.
+  // Where a dub runs past its slot, the part that is over is hatched on the clip itself, or on
+  // the outline of where a drag would leave it. The view paints right after it reports a drag,
+  // before React renders, so the overlay reads the drag from a ref.
+  const draggedNow = useRef<readonly Clip[]>([]);
   const renderOverlay = useMemo<OverlayRenderer>(
     () =>
       ({ ctx, width, snapshot: shown, pixelAt, boxOf }) => {
@@ -931,24 +943,33 @@ function Studio({
         ctx.save();
         ctx.strokeStyle = OVERRUN[scheme];
         ctx.fillStyle = OVERRUN[scheme];
-        for (const clip of shown.clips) {
+        for (const committed of shown.clips) {
+          const clip = draggedNow.current.find((item) => item.id === committed.id) ?? committed;
           if (!isDubTrack(clip.trackId) || overrun(clip) === 0) continue;
           const box = boxOf(clip.id);
           const line = LINE_BY_KEY.get(clip.name ?? "");
-          if (!box || !line) continue;
-          const from = Math.max(box.x, pixelAt(sec(line.start + slotOf(line.key))));
-          const width = box.endX - from;
-          if (width <= 0) continue;
+          // On its way to another speaker's track, a clip has no box there yet.
+          if (!box || !line || clip.trackId !== committed.trackId) continue;
+          const [start, end] =
+            clip === committed
+              ? [box.x, box.endX]
+              : [
+                  Math.max(0, pixelAt(clip.start)),
+                  Math.min(width, pixelAt(clip.start + clip.duration)),
+                ];
+          const from = Math.max(start, pixelAt(sec(line.start + slotOf(line.key))));
+          const over = end - from;
+          if (over <= 0) continue;
           ctx.save();
           ctx.beginPath();
-          ctx.rect(from, box.y, width, box.height);
+          ctx.rect(from, box.y, over, box.height);
           ctx.clip();
           ctx.globalAlpha = 0.16;
-          ctx.fillRect(from, box.y, width, box.height);
+          ctx.fillRect(from, box.y, over, box.height);
           ctx.globalAlpha = 0.55;
           ctx.lineWidth = 1;
           ctx.beginPath();
-          for (let x = from - box.height; x < box.endX; x += 5) {
+          for (let x = from - box.height; x < end; x += 5) {
             ctx.moveTo(x, box.y + box.height);
             ctx.lineTo(x + box.height, box.y);
           }
@@ -968,6 +989,10 @@ function Studio({
   const events = useMemo<TimelineEvents>(
     () => ({
       ...viewportEvents,
+      onEditPreview(preview) {
+        draggedNow.current = preview?.result.ok ? preview.result.placements : [];
+        setDragged(draggedNow.current);
+      },
       onClipDoubleClick({ clipId }) {
         const key = editor.getSnapshot().clips.find((clip) => clip.id === clipId);
         if (key && isDubTrack(key.trackId) && key.name) openEditor(key.name);

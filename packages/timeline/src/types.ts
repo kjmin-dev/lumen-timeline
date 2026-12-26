@@ -1,4 +1,12 @@
-import type { Clip, Editor, ProjectSnapshot, Tick, Track } from "@lumen-timeline/core";
+import type {
+  Clip,
+  Editor,
+  PreviewCommand,
+  PreviewResult,
+  ProjectSnapshot,
+  Tick,
+  Track,
+} from "@lumen-timeline/core";
 import type { Viewport } from "./geometry.ts";
 
 /** What the view reads from a transport snapshot. */
@@ -395,6 +403,14 @@ export interface TimelineEvents {
    * transport.
    */
   readonly onTakeAudition?: ((event: TimelineTakeEvent) => void) | undefined;
+  /**
+   * A drag of clips, or of a clip's edge, shows what a release would commit.
+   * Called each time that changes, before anything is committed, and with
+   * `null` once nothing is previewed any more: after the release's commit,
+   * after a cancel, and while a move points at no track. The editor's
+   * snapshot stays as it was until the release.
+   */
+  readonly onEditPreview?: ((preview: TimelineEditPreview | null) => void) | undefined;
   /** The user switched edge drags between trimming and stretching. */
   readonly onEdgeModeChange?: ((mode: EdgeMode) => void) | undefined;
   /**
@@ -404,6 +420,18 @@ export interface TimelineEvents {
    * or when playback starts.
    */
   readonly onFollowChange?: ((following: boolean) => void) | undefined;
+}
+
+/** The edit a drag would commit, as the editor judges it now. */
+export interface TimelineEditPreview {
+  /** What a release dispatches, as one transaction. */
+  readonly commands: readonly PreviewCommand[];
+  /**
+   * The clips the commands change, as they would be, in `placements`; none
+   * while the drag is back where it began. Or why the editor refuses them, in
+   * which case a release changes nothing.
+   */
+  readonly result: PreviewResult;
 }
 
 /** A candidate of a clip, as a take lane names it. */
