@@ -170,6 +170,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
   // What an edge drag does, and the mode the host last gave.
   let edgeMode: EdgeMode = options.edgeMode ?? "trim";
   let givenEdgeMode = options.edgeMode;
+  let followPlayhead = options.followPlayhead ?? false;
   const doc = container.ownerDocument;
   const win = windowOf(container);
   const root = doc.createElement("section");
@@ -319,9 +320,11 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     for (const clip of snapshot.clips) if (clip.open === true) found.add(clip.trackId);
     return found;
   };
-  // Whether the view keeps a live transport's edge in sight, and the edge state last seen.
+  // Whether the view keeps a live transport's edge, or with `followPlayhead` the
+  // playhead of any other, in sight, and the edge and play state last seen.
   let following = true;
   let wasAtEdge = transport.snapshot().live?.atEdge ?? false;
+  let wasPlaying = transport.snapshot().playing;
   function setFollowing(next: boolean): void {
     if (following === next) return;
     following = next;
@@ -823,31 +826,45 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     clipTools.style.transform = "translate(" + Math.round(left) + "px," + Math.round(top) + "px)";
   }
   let shownDuration = "";
+  /** The viewport that shows `tick` a tenth in from the left, as a followed page does. */
+  const pageAt = (tick: Tick): Viewport =>
+    viewport(
+      Math.round(tick - (width * 0.1 * hz) / view.pixelsPerSecond),
+      view.pixelsPerSecond,
+      width,
+      duration,
+    );
+  /** What the view follows now, or `undefined` while nothing moves it. */
+  function followed(state: TransportState): Tick | undefined {
+    if (state.live) return state.live.atEdge ? state.presentedTick : undefined;
+    if (!followPlayhead || !state.playing) return undefined;
+    return state.requestedTick ?? state.presentedTick;
+  }
   /**
-   * Extends the ruler to a live transport's edge and, while following it,
-   * pages forward once the playhead passes nine tenths of the view, leaving
-   * it a tenth in from the left.
+   * Extends the ruler to a live transport's edge and, while following, pages
+   * forward once the playhead passes nine tenths of the view. A drag holds the
+   * page, which turns when it ends.
    */
-  function followLive(state: TransportState): void {
+  function follow(state: TransportState): void {
+    if (disposed) return;
     const live = state.live;
-    if (!live || disposed) return;
-    if (live.atEdge && !wasAtEdge) setFollowing(true);
-    wasAtEdge = live.atEdge;
+    if (live ? live.atEdge && !wasAtEdge : followPlayhead && state.playing && !wasPlaying)
+      setFollowing(true);
+    wasAtEdge = live?.atEdge ?? false;
+    wasPlaying = state.playing;
     let moved = false;
-    const needed = extent();
-    if (needed > duration) {
-      duration = needed;
-      moved = true;
+    if (live) {
+      const needed = extent();
+      if (needed > duration) {
+        duration = needed;
+        moved = true;
+      }
     }
-    if (following && live.atEdge && width > 0) {
-      const x = pixelAt(state.presentedTick, view);
+    const tick = following ? followed(state) : undefined;
+    if (tick !== undefined && width > 0 && !editing.dragging && !touch.active) {
+      const x = pixelAt(tick, view);
       if (x > width * 0.9 || x < 0) {
-        const next = viewport(
-          state.presentedTick - Math.round((width * 0.1 * hz) / view.pixelsPerSecond),
-          view.pixelsPerSecond,
-          width,
-          duration,
-        );
+        const next = pageAt(tick);
         if (next.startTick !== view.startTick) {
           view = next;
           return redraw();
@@ -863,7 +880,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     }
   }
   function frame(state: TransportState = transport.snapshot()): void {
-    followLive(state);
+    follow(state);
     const t = state.requestedTick ?? state.presentedTick;
     const x = pixelAt(t, view);
     head.hidden = headCap.hidden = x < 0 || x >= width;
@@ -1957,6 +1974,10 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       config = nextConfig;
       freeConfig = { ...config, tolerancePx: 0 };
     }
+    if (has("followPlayhead") && (next.followPlayhead ?? false) !== followPlayhead) {
+      followPlayhead = !followPlayhead;
+      if (followPlayhead) setFollowing(true);
+    }
     const shortcutsChanged = nextShortcuts !== shortcuts;
     shortcuts = nextShortcuts;
     // Take lanes show an audition button only while the host listens for it.
@@ -2140,15 +2161,10 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     followEdge() {
       if (disposed) return;
       setFollowing(true);
-      const state = transport.snapshot();
-      if (!state.live?.atEdge) return;
-      // Bring the edge into view at once rather than on the next frame.
-      view = viewport(
-        state.presentedTick - Math.round((width * 0.1 * hz) / view.pixelsPerSecond),
-        view.pixelsPerSecond,
-        width,
-        duration,
-      );
+      const tick = followed(transport.snapshot());
+      if (tick === undefined) return;
+      // Bring it into view at once rather than on the next frame.
+      view = pageAt(tick);
       redraw();
     },
     deleteClips: () => !disposed && actions.remove(),

@@ -51,6 +51,7 @@ export function Timeline(props: TimelineProps): ReactElement {
     renderOverlay,
     events,
     edgeMode,
+    followPlayhead,
   } = props;
   const element = useRef<HTMLDivElement>(null);
   const view = useRef<TimelineView | null>(null);
@@ -80,6 +81,7 @@ export function Timeline(props: TimelineProps): ReactElement {
       renderOverlay,
       events,
       edgeMode,
+      followPlayhead,
     });
     view.current = mounted;
     return () => {
@@ -107,6 +109,7 @@ export function Timeline(props: TimelineProps): ReactElement {
       renderOverlay,
       events,
       edgeMode,
+      followPlayhead,
     });
   });
   useImperativeHandle<TimelineView | null, TimelineView | null>(ref, () => view.current, [

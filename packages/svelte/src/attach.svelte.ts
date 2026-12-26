@@ -56,6 +56,7 @@ export function timeline(options: () => TimelineAttachmentOptions): Attachment<H
         renderOverlay,
         events,
         edgeMode,
+        followPlayhead,
       } = options();
       untrack(() =>
         view?.update({
@@ -76,6 +77,7 @@ export function timeline(options: () => TimelineAttachmentOptions): Attachment<H
           renderOverlay,
           events,
           edgeMode,
+          followPlayhead,
         }),
       );
     });

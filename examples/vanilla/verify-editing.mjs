@@ -1,6 +1,7 @@
 // Editing whole clips with a real pointer and keyboard: delete, copy, cut,
-// paste and duplicate, marquee selection, playing with the space bar, and
-// drags that scroll at the view's edges. Each check also covers where the keys must do nothing: text entry, selected page
+// paste and duplicate, marquee selection, playing with the space bar, a view
+// that follows the playhead, and drags that scroll at the view's edges. Each
+// check also covers where the keys must do nothing: text entry, selected page
 // text, read-only views and hosts that take the shortcuts themselves.
 // Usage: node examples/vanilla/verify-editing.mjs [chromium|firefox|webkit]   (build first)
 import assert from "node:assert/strict";
@@ -54,7 +55,7 @@ try {
         clip("low", "t7", 2),
       ],
     };
-    const lab = { hz, commands };
+    const lab = { hz, commands, following: [] };
     window.lab = lab;
     lab.mount = (options = {}) => {
       lab.view?.dispose();
@@ -75,6 +76,7 @@ try {
         pause: () => lab.set({ playing: false }),
         seek: (tick) => lab.set({ presentedTick: tick }),
       };
+      lab.following.length = 0;
       // The last placement a drag previewed, which a release must commit.
       lab.editor = {
         ...base,
@@ -90,6 +92,7 @@ try {
         renderer: "canvas2d",
         pixelsPerSecond: 40,
         snap: { gridTicks: 0, tolerancePx: 0 },
+        events: { onFollowChange: (following) => lab.following.push(following) },
         ...options,
       });
     };
@@ -316,8 +319,51 @@ try {
   assert.equal((await state()).playing, false);
   console.log(engine + ": Space plays and pauses from the surface and the ruler alone");
 
+  // Following the playhead.
+  const width = (await surface.boundingBox()).width / 40;
+  const play = (seconds) =>
+    run((s) => window.lab.set({ playing: true, presentedTick: s * window.lab.hz }), seconds);
+  await mount();
+  await play(0);
+  await play(width + 5);
+  assert.equal((await state()).start, 0, "the viewport stays put by default");
+  await mount({ followPlayhead: true });
+  await play(0);
+  await play(width * 0.85);
+  assert.equal((await state()).start, 0);
   const near = (found, expected, message) =>
     assert.ok(Math.abs(found - expected) < 0.05, `${message}: ${found}, not ${expected}`);
+  await play(width * 0.91);
+  near((await state()).start, width * 0.81, "a page leaves the playhead a tenth in");
+  // A drag holds the page until it ends.
+  const turn = width * 1.9;
+  await run(() => window.lab.view.setViewport({ pixelsPerSecond: 40 }));
+  const held = (await state()).start;
+  await drag(await at(10, 1), await at(12, 1), false);
+  await play(turn);
+  assert.equal((await state()).start, held);
+  await page.mouse.up();
+  await play(turn);
+  near((await state()).start, turn - width * 0.1, "the page turns after the drag");
+  // A pan stops following until playback starts again, or the host asks.
+  await page.mouse.wheel(-200, 0);
+  await page.waitForFunction(() => window.lab.following.at(-1) === false);
+  const panned = (await state()).start;
+  await play(turn + width);
+  assert.equal((await state()).start, panned);
+  await run(() => window.lab.view.followEdge());
+  near((await state()).start, turn + width * 0.9, "followEdge returns to the playhead");
+  await run(() => {
+    window.lab.view.setViewport({ startTick: 0 });
+    window.lab.set({ playing: false });
+  });
+  await seek(50);
+  assert.equal((await state()).start, 0, "a paused playhead moves nothing");
+  await play(50);
+  near((await state()).start, 50 - width * 0.1, "starting playback follows again");
+  assert.deepEqual(await run(() => window.lab.following), [false, true, false, true]);
+  console.log(engine + ": the view pages with the playhead until a pan, and holds during a drag");
+
   // Drags scroll at the edges, and the preview stays what a release commits.
   await mount();
   const settle = (condition) => page.waitForFunction(condition, null, { timeout: 10_000 });

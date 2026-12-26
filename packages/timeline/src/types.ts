@@ -398,9 +398,10 @@ export interface TimelineEvents {
   /** The user switched edge drags between trimming and stretching. */
   readonly onEdgeModeChange?: ((mode: EdgeMode) => void) | undefined;
   /**
-   * The view started or stopped keeping a live transport's edge in sight. It
-   * stops when the user pans away and starts again on `followEdge()` or when
-   * the transport returns to the edge.
+   * The view started or stopped keeping a live transport's edge, or with
+   * `followPlayhead` the playhead, in sight. It stops when the user pans away
+   * and starts again on `followEdge()`, when the transport returns to the edge,
+   * or when playback starts.
    */
   readonly onFollowChange?: ((following: boolean) => void) | undefined;
 }
@@ -494,6 +495,13 @@ export interface TimelineOptions {
    */
   readonly edgeMode?: EdgeMode | undefined;
   /**
+   * Pages the view along with the playhead during playback. A pan stops it
+   * until playback starts again or `followEdge()` is called. Defaults to
+   * `false`: the viewport moves only when the user or the host moves it. A
+   * live transport's edge is followed either way.
+   */
+  readonly followPlayhead?: boolean | undefined;
+  /**
    * The drawing backend. `auto`, the default, draws through WebGL2 on a
    * hardware GPU and through Canvas 2D where WebGL2 is missing or would run on
    * a software rasterizer. `webgl2` uses WebGL2 wherever it exists. `webgpu`
@@ -532,6 +540,7 @@ export type TimelineUpdate = Pick<
   | "renderOverlay"
   | "events"
   | "edgeMode"
+  | "followPlayhead"
 >;
 
 export interface TimelineDiagnostics {
@@ -565,7 +574,7 @@ export interface TimelineDiagnostics {
   readonly aggregatedClips: number;
   /** Labels rasterized into the label atlas since the view mounted. */
   readonly labelsRasterized: number;
-  /** Whether the view keeps a live transport's edge in sight. */
+  /** Whether the view keeps a live transport's edge, or a followed playhead, in sight. */
   readonly following: boolean;
 }
 
@@ -637,7 +646,8 @@ export interface TimelineView {
   getDiagnostics(): TimelineDiagnostics;
   /**
    * Keeps a live transport's edge in sight again, after the user panned away:
-   * the view pages forward as the edge moves past its right side.
+   * the view pages forward as the edge moves past its right side. With
+   * `followPlayhead` it does the same for the playhead of any other transport.
    */
   followEdge(): void;
   /**

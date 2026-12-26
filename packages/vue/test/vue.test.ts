@@ -143,14 +143,15 @@ test("a boolean option takes the attribute shorthand, and one left out stays uns
     app.mixin({
       created() {
         if (this.$options.name === "LumenTimeline")
-          seen = [this.$props.readOnly, this.$props.shortcuts];
+          seen = [this.$props.readOnly, this.$props.shortcuts, this.$props.followPlayhead];
       },
     });
     await renderToString(app);
     return seen;
   };
   // A template passes `<Timeline read-only>` as an empty string.
-  assert.deepEqual(await read({ "read-only": "", shortcuts: "" }), [true, true]);
-  assert.deepEqual(await read({}), [undefined, undefined]);
-  assert.deepEqual(await read({ readOnly: false, shortcuts: false }), [false, false]);
+  const bare = { "read-only": "", shortcuts: "", "follow-playhead": "" };
+  assert.deepEqual(await read(bare), [true, true, true]);
+  assert.deepEqual(await read({}), [undefined, undefined, undefined]);
+  assert.deepEqual(await read({ readOnly: false, shortcuts: false }), [false, false, undefined]);
 });

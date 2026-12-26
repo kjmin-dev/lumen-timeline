@@ -13,7 +13,7 @@ Any media transport or player adapter reporting project ticks qualifies. The exa
 Mount methods:
 
 - `view.setViewport({startTick, pixelsPerSecond})` updates one mount.
-- `view.update(options)` updates `snap`, `labels`, `waveforms`, `chrome`, `theme`, `layout`, `readOnly`, `shortcuts`, `formatTime`, `gridSpacing`, `clipStyle`, `renderTrackHeader`, `renderOverlay`, `events`, `edgeMode`, `pixelsPerSecond`, and `startTick` without remounting (framework wrappers call this on every render). Equal config objects no-op; omitted keys persist. `pixelsPerSecond`, `startTick`, and `edgeMode` apply only when different from the last passed value, keeping user pan, zoom, and edge mode. `editor`, `transport`, and `renderer` are fixed per mount.
+- `view.update(options)` updates `snap`, `labels`, `waveforms`, `chrome`, `theme`, `layout`, `readOnly`, `shortcuts`, `formatTime`, `gridSpacing`, `clipStyle`, `renderTrackHeader`, `renderOverlay`, `events`, `edgeMode`, `followPlayhead`, `pixelsPerSecond`, and `startTick` without remounting (framework wrappers call this on every render). Equal config objects no-op; omitted keys persist. `pixelsPerSecond`, `startTick`, and `edgeMode` apply only when different from the last passed value, keeping user pan, zoom, and edge mode. `editor`, `transport`, and `renderer` are fixed per mount.
 - `view.reveal(clipId)` scrolls a clip's lane into view and pans to its start if offscreen.
 - `view.scrollToTrack(trackId)` scrolls a track row into view.
 - `view.renameTrack(trackId)` opens the header's inline rename field.
@@ -364,7 +364,11 @@ Drag across empty lane space with a mouse or pen to select every clip the marque
 - **Clipboard.** Held in memory per editor and shared by its views; the system clipboard is untouched. `Ctrl/Command-C` and `X` stay native while page text is selected.
 - **Limits.** `readOnly` keeps selecting and copying. `shortcuts: false` leaves the keys to the host, which can call the `view` methods.
 
-`npm run verify:editing` (pass `firefox` or `webkit` to `node examples/vanilla/verify-editing.mjs`) checks these keys and methods, marquees, `Space`, and edge scrolling, and that text entry, selected text, `readOnly`, and `shortcuts: false` are left alone.
+### Follow the playhead
+
+`followPlayhead: true` pages the view during playback: past 90% of the width, the playhead returns to 10% from the left. It is off by default, so the viewport moves only when the user or host moves it. Panning, `setViewport` with `startTick`, or `reveal` stops following until playback starts again or the host calls `view.followEdge()`; `events.onFollowChange(following)` reports both. A drag holds the page until it ends. [Live transports](#a-live-transport) follow their edge regardless of this option.
+
+`npm run verify:editing` (pass `firefox` or `webkit` to `node examples/vanilla/verify-editing.mjs`) checks these keys and methods, marquees, `Space`, following, and edge scrolling, and that text entry, selected text, `readOnly`, and `shortcuts: false` are left alone.
 
 ### Screen readers and input methods
 

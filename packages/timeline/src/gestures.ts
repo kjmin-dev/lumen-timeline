@@ -120,6 +120,8 @@ export interface EditingBinding {
    * under its pointer, so its preview stays what a release commits.
    */
   viewChanged(): void;
+  /** Whether a pointer drags a clip or a marquee, which holds the view still. */
+  readonly dragging: boolean;
   dispose(): void;
 }
 
@@ -928,6 +930,9 @@ export function bindEditing({
     sync,
     split,
     viewChanged,
+    get dragging() {
+      return drag !== null || marquee !== null;
+    },
     dispose() {
       finish();
       history.replaceChildren();

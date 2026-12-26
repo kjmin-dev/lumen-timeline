@@ -226,8 +226,12 @@ async function lifecycle(name) {
     await page.evaluate(() => {
       window.root = document.querySelector(".lt");
     });
-    // Every option changes; the view stays.
+    // Every option changes; the view stays. Turning `followPlayhead` on follows again after a pan.
+    const following = () => page.evaluate(() => window.consumer.view.getDiagnostics().following);
+    await page.evaluate(() => window.consumer.view.setViewport({ startTick: 0 }));
+    assert.equal(await following(), false);
     await setOptions(page, {
+      followPlayhead: true,
       pixelsPerSecond: 60,
       snap: { gridTicks: 0.25 },
       labels: { take: "line" },
@@ -237,9 +241,11 @@ async function lifecycle(name) {
     assert.equal(updated.views, views, `${name}: an option update keeps the view`);
     assert.ok(await page.evaluate(() => document.querySelector(".lt") === window.root));
     assert.equal(updated.pixelsPerSecond, 60);
+    assert.equal(await following(), true, `${name}: followPlayhead reaches the view`);
     assert.ok(updated.builds > mounted.builds, `${name}: new options repaint`);
     assert.equal((await counts(page)).subscriptions.waveforms, undefined);
     await setOptions(page, {
+      followPlayhead: undefined,
       pixelsPerSecond: 40,
       snap: { gridTicks: 0.1 },
       labels: { take: "take" },

@@ -76,6 +76,7 @@ export function createTimeline(
         renderOverlay,
         events,
         edgeMode,
+        followPlayhead,
       } = options();
       return {
         pixelsPerSecond,
@@ -95,6 +96,7 @@ export function createTimeline(
         renderOverlay,
         events,
         edgeMode,
+        followPlayhead,
       };
     },
     (next) => untrack(view)?.update(next),
