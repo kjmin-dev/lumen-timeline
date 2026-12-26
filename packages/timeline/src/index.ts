@@ -1680,11 +1680,11 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     getView: () => view,
     setGhost: (next: readonly Clip[]) => {
       ghosts = next;
-      paintOverlay();
+      if (!disposed) paintOverlay();
     },
     setMarquee: (next) => {
       marquee = next;
-      paintOverlay();
+      if (!disposed) paintOverlay();
     },
     clipsUnder,
     scrollBy,
@@ -2175,21 +2175,25 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     dispose() {
       if (disposed) return;
       disposed = true;
-      editing.dispose();
-      events.abort();
-      resize.disconnect();
-      offDoc();
-      offSelection();
-      offFrame();
-      offStreams?.();
-      offWaveforms();
-      if (waveFrame) win.cancelAnimationFrame(waveFrame);
-      renderers.dispose();
-      atlas?.dispose();
-      atlas = null;
-      scenes.clear();
-      trackHeaders.dispose();
-      root.remove();
+      try {
+        // Tells the host that a preview ended, so what the host throws must not keep the rest.
+        editing.dispose();
+      } finally {
+        events.abort();
+        resize.disconnect();
+        offDoc();
+        offSelection();
+        offFrame();
+        offStreams?.();
+        offWaveforms();
+        if (waveFrame) win.cancelAnimationFrame(waveFrame);
+        renderers.dispose();
+        atlas?.dispose();
+        atlas = null;
+        scenes.clear();
+        trackHeaders.dispose();
+        root.remove();
+      }
     },
   };
   registerReader(mounted, (rect) => renderers.read(rect));

@@ -1,8 +1,9 @@
 // Editing whole clips with a real pointer and keyboard: delete, copy, cut,
 // paste and duplicate, marquee selection, playing with the space bar, a view
-// that follows the playhead, and drags that scroll at the view's edges. Each
-// check also covers where the keys must do nothing: text entry, selected page
-// text, read-only views and hosts that take the shortcuts themselves.
+// that follows the playhead, drags that scroll at the view's edges, and what a
+// host hears of a drag before it commits. Each check also covers where the keys
+// must do nothing: text entry, selected page text, read-only views and hosts
+// that take the shortcuts themselves.
 // Usage: node examples/vanilla/verify-editing.mjs [chromium|firefox|webkit]   (build first)
 import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright";
@@ -429,6 +430,159 @@ try {
   await page.waitForTimeout(100);
   await page.mouse.up();
   console.log(engine + ": drags and marquees scroll at the edges and commit what they show");
+
+  // The host hears what a drag would commit, each time it changes, and when it is over.
+  const listen = (options = {}) =>
+    run((options) => {
+      const { lab } = window;
+      const log = (lab.log = []);
+      let told = null;
+      lab.mount({
+        ...options,
+        events: {
+          onEditPreview(preview) {
+            told = preview;
+            const start = lab.editor.getSnapshot().clips.find((c) => c.id === "b").start / lab.hz;
+            log.push(
+              preview && {
+                does: preview.commands.map((c) => c.type).join(),
+                revision: preview.result.revision,
+                code: preview.result.ok ? undefined : preview.result.code,
+                to: preview.result.ok
+                  ? preview.result.placements.map((c) =>
+                      [c.id, c.trackId, c.start / lab.hz, c.duration / lab.hz].join(" "),
+                    )
+                  : undefined,
+                start,
+              },
+            );
+            lab.heard?.(preview);
+          },
+        },
+        // The host's overlay is painted from the same preview as the view's own.
+        renderOverlay() {
+          const drawn = lab.view?.getDiagnostics().previewClipCount ?? 0;
+          const expected = told?.result.ok ? told.result.placements.length : 0;
+          if (drawn !== expected) log.push(`painted ${drawn} clips, told of ${expected}`);
+        },
+      });
+      lab.heard = undefined;
+      lab.editor.subscribe(
+        (snapshot) => snapshot.revision,
+        () => log.push("commit"),
+      );
+    }, options);
+  const heard = () => run(() => window.lab.log.splice(0));
+  const second = { snap: { gridTicks: 282240000, tolerancePx: 10 } };
+  await listen(second);
+  await drag(await at(6, 1), await at(8.1, 1), false);
+  let log = await heard();
+  const last = { does: "move", revision: 0, code: undefined, to: ["b t1 7 2"], start: 5 };
+  assert.deepEqual(log.at(-1), last, "the snapshot keeps the clip where it was");
+  assert.equal(new Set(log.map((entry) => JSON.stringify(entry))).size, log.length);
+  await page.mouse.move(...(await at(8.2, 1)));
+  assert.deepEqual(await heard(), [], "nothing new to hear while the snap holds");
+  // Someone else's edit keeps the drag, at the new revision. The view subscribed first.
+  await run(() => {
+    const { editor, commands, hz } = window.lab;
+    editor.dispatch(commands.moveClips({ clipIds: ["c"], delta: hz }), { history: "ignore" });
+  });
+  assert.deepEqual(await heard(), [{ ...last, revision: 1 }, "commit"]);
+  await page.mouse.up();
+  assert.deepEqual(await heard(), ["commit", null], "the commit comes before the end");
+  assert.equal((await state()).clips.includes("b t1 7"), true);
+
+  // A refused edit says why, a move that points at no track previews nothing, and Escape ends it.
+  await listen(second);
+  await drag(await at(6, 1), await at(6, 3), false);
+  log = await heard();
+  assert.deepEqual(log.at(-1), {
+    does: "move",
+    revision: 0,
+    code: "locked-track",
+    to: undefined,
+    start: 5,
+  });
+  await page.mouse.move(box.x + 6 * 40, box.y - 60);
+  assert.equal((await state()).message, "Choose a destination track.");
+  assert.deepEqual(await heard(), [null]);
+  await page.mouse.move(...(await at(7, 1)));
+  assert.deepEqual((await heard()).at(-1).to, ["b t1 6 2"]);
+  await press("Escape");
+  assert.deepEqual(await heard(), [null]);
+  await page.mouse.move(...(await at(9, 1)));
+  await page.mouse.up();
+  assert.deepEqual(await heard(), []);
+  await untouched();
+  await drag(await at(6, 1), await at(6, 3));
+  assert.deepEqual((await heard()).at(-1), null, "a refused release ends the preview too");
+  await untouched();
+
+  // An edge trims or stretches, and says which.
+  await listen(second);
+  const end = (await at(7, 1)).map((value, axis) => value - (axis ? 0 : 2));
+  await drag(end, await at(9, 1), false);
+  assert.deepEqual((await heard()).at(-1), { ...last, does: "trim", to: ["b t1 5 4"] });
+  await press("Escape");
+  await page.mouse.up();
+  await run(() => window.lab.view.update({ edgeMode: "stretch" }));
+  await heard();
+  await drag(end, await at(9, 1), false);
+  assert.deepEqual((await heard()).at(-1), { ...last, does: "retime", to: ["b t1 5 4"] });
+  await page.mouse.up();
+  assert.deepEqual(await heard(), ["commit", null]);
+  // A click, a marquee and the keys preview nothing.
+  await page.mouse.click(...(await at(6, 1)));
+  await drag(await at(11, 0), await at(6, 1));
+  await surface.focus();
+  await press("ArrowRight");
+  assert.deepEqual(await heard(), ["commit"]);
+
+  // A host may end the drag from its own handler, or take the view away under it.
+  await listen(second);
+  await run(() => {
+    window.lab.heard = (preview) => preview && window.lab.view.update({ readOnly: true });
+  });
+  await drag(await at(6, 1), await at(8, 1));
+  log = await heard();
+  assert.deepEqual([log.length, log.at(-1)], [2, null]);
+  await untouched();
+  await listen(second);
+  await drag(await at(6, 1), await at(8, 1), false);
+  await heard();
+  await run(() => window.lab.view.dispose());
+  assert.deepEqual(await heard(), [null]);
+  await page.mouse.up();
+  assert.deepEqual(await heard(), []);
+  // Disposed by the commit itself.
+  await listen(second);
+  await drag(await at(6, 1), await at(8, 1), false);
+  await heard();
+  await run(() => {
+    const { editor, view } = window.lab;
+    editor.subscribe(
+      (snapshot) => snapshot.revision,
+      () => view.dispose(),
+    );
+  });
+  await page.mouse.up();
+  assert.deepEqual(await heard(), ["commit", null]);
+  // What a host throws leaves the view working.
+  await listen(second);
+  await run(() => {
+    window.lab.heard = (preview) => {
+      if (!preview) throw new Error("host");
+    };
+  });
+  await drag(await at(6, 1), await at(8, 1));
+  if (!errors.length) await page.waitForEvent("pageerror");
+  assert.deepEqual(errors.splice(0), ["host"]);
+  assert.deepEqual((await heard()).slice(-2), ["commit", null]);
+  await run(() => (window.lab.heard = undefined));
+  assert.equal(await run(() => window.lab.view.getDiagnostics().previewClipCount), 0);
+  await drag(await at(8, 1), await at(9, 1));
+  assert.equal((await state()).clips.includes("b t1 8"), true);
+  console.log(engine + ": the host hears each preview before its commit, and its end once");
 
   assert.deepEqual(errors, []);
   console.log(engine + ": editing verification passed");
