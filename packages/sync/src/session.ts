@@ -91,6 +91,8 @@ export function connectSession({
   const log: AcceptedMessage[] = [];
   // Set while the session itself edits the visible editor.
   let replaying = false;
+  // Names the entry that made the confirmed revision, if its sequencer names entries.
+  let last: string | undefined;
   // Ask for a snapshot rather than the entries after this revision.
   let refresh = false;
   // Set when entries went missing, until a `joined` answer says none are.
@@ -297,6 +299,7 @@ export function connectSession({
       history: { maxEntries: 0 },
       plugins,
     });
+    last = message.last;
     actors.clear();
     for (const [name, n] of Object.entries(message.actors)) actors.set(name, n);
     log.length = 0;
@@ -319,7 +322,8 @@ export function connectSession({
     connected(message.n);
   }
   function joined(message: JoinedMessage): void {
-    if (message.actor !== actor || !confirmed) return;
+    // While it waits for a snapshot, no other answer says anything about this document.
+    if (message.actor !== actor || !confirmed || refresh) return;
     // The entries before this answer are still on their way, or were lost. The
     // session is joined: it sends what the sequencer has not seen at once. What
     // happened to the numbers it has seen waits for those entries, and the
@@ -328,6 +332,14 @@ export function connectSession({
       if (!awaiting || awaiting.revision < message.revision) awaiting = message;
       behind = true;
       connected(message.n);
+      return;
+    }
+    if (
+      confirmed.getSnapshot().revision === message.revision &&
+      message.last !== undefined &&
+      message.last !== last
+    ) {
+      startOver();
       return;
     }
     // At or past its revision, every entry it follows has arrived.
@@ -340,7 +352,7 @@ export function connectSession({
   // applies once the missing one arrives.
   const early = new Map<number, AcceptedMessage>();
   function accepted(message: AcceptedMessage): void {
-    if (!confirmed || !visible) return;
+    if (!confirmed || !visible || refresh) return;
     let revision = confirmed.getSnapshot().revision;
     if (message.revision <= revision) return;
     if (message.revision !== revision + 1) {
@@ -362,22 +374,32 @@ export function connectSession({
       arm();
     }
   }
+  // The confirmed document is not the sequencer's: start over from its snapshot. Pending
+  // transactions stay, and those it has not processed are sent again.
+  function startOver(): void {
+    refresh = true;
+    behind = true;
+    awaiting = null;
+    early.clear();
+    hello();
+  }
   // Applies the entry after the confirmed revision. False when the confirmed
   // document no longer matches the sequencer's and the session starts over.
   function apply(message: AcceptedMessage): boolean {
     if (!confirmed || !visible) return false;
+    if (message.after !== undefined && message.after !== last) {
+      startOver();
+      return false;
+    }
     const pendingCommits = pending.flatMap((candidate) =>
       !candidate.held && candidate.commit ? [candidate.commit] : [],
     );
     const result = confirmed.dispatch(message.commands, { history: "ignore" });
     if (!result.ok || result.unchanged || result.revision !== message.revision) {
-      // The confirmed document no longer matches the sequencer's: start over from its snapshot.
-      refresh = true;
-      awaiting = null;
-      early.clear();
-      hello();
+      startOver();
       return false;
     }
+    last = message.id;
     log.push(message);
     while (log.length > retain) log.shift();
     actors.set(message.actor, Math.max(actors.get(message.actor) ?? 0, message.n));
@@ -556,6 +578,7 @@ export function connectSession({
         project: confirmed.getSnapshot(),
         actors: Object.fromEntries(actors),
         log: [...log],
+        last,
       };
     },
     dispose() {

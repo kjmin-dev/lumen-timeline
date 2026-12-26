@@ -301,6 +301,12 @@ const next = createSequencer({ id, project: best.state() });
 
 Sessions resend pending transactions; the actor table prevents double application.
 
+A sequencer may also start from older stored state, or while the most advanced session is away. Each `accepted` entry carries a random `id` and the `after` ID of the entry before it; `joined`, `snapshot`, and `state()` name the newest as `last`. A session holding a different entry at the same revision requests a snapshot and starts over from it:
+
+- **Unconfirmed edits stay.** They replay on the new document and are sent again. One that no longer fits is rejected or dropped, and reported.
+- **Confirmed edits the stored state lacks are gone.** They leave every document and are not sent again.
+- **Older versions.** The names are optional. If either side omits them, only revision numbers are compared, as before, so a restored sequencer needs every session and itself on a version that names entries.
+
 ## Reports
 
 `session.subscribe(listener)` emits `status`, `pending` count, `text` (moved `TextEdit` lists for caret mapping), `rejected` (code and reason), `dropped` (never sent), `settled` (accepted while disconnected), `rolled-back`, `discarded`, peer `presence`, and `refused` (mismatched project `hello`). `session.presence(state)` broadcasts unordered, unstored host state (e.g., selection, playhead); last value wins.
