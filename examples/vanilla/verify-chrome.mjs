@@ -532,6 +532,20 @@ try {
   near((await clip("sliver")).start, 4, "a narrow clip moves");
   console.log(engine + ": a release commits the preview, and a narrow clip moves by its middle");
 
+  // Undo works from the toolbar, and from the clip list, which takes no text.
+  await button("Snap").click();
+  await page.keyboard.press("ControlOrMeta+z");
+  near((await clip("sliver")).start, 2, "undone with the focus on Snap");
+  await button("Redo").click();
+  near((await clip("sliver")).start, 4, "redone by the button, which has nothing left to redo");
+  await page.keyboard.press("ControlOrMeta+z");
+  near((await clip("sliver")).start, 2, "undone from where that button left the focus");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await page.getByLabel("Clip navigator").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  near((await clip("sliver")).start, 2, "undone from the clip list");
+  console.log(engine + ": undo and redo answer after the toolbar was used");
+
   assert.deepEqual(errors, []);
   console.log(engine + ": chrome verification passed");
 } finally {

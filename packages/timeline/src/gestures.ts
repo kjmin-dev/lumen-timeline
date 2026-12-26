@@ -15,7 +15,7 @@ import type {
   TickRange,
 } from "@lumen-timeline/core";
 import type { ResolvedChrome, ResolvedUiLabels } from "./config.ts";
-import { element, shortcutKey, tagName } from "./dom.ts";
+import { element, isTag, shortcutKey, tagName } from "./dom.ts";
 import { fillTemplate } from "./track-headers.ts";
 import type { Listen } from "./dom.ts";
 import type { Box, Span, Viewport } from "./geometry.ts";
@@ -223,15 +223,26 @@ const placementMatches = (a: Clip, b: Clip | undefined): boolean =>
   a.start === b.start &&
   a.duration === b.duration &&
   a.contentIn === b.contentIn;
+// Inputs that take no text, where the browser has nothing of its own to undo.
+const textless: ReadonlySet<unknown> = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
 // Text entry keeps its native shortcuts.
-function isEntry(node: EventTarget | null): boolean {
+function isTextEntry(node: EventTarget | null): boolean {
   if (!node) return false;
   const tag = tagName(node);
   return (
     Boolean(Reflect.get(node, "isContentEditable")) ||
-    tag === "INPUT" ||
     tag === "TEXTAREA" ||
-    tag === "SELECT"
+    (tag === "INPUT" && !textless.has(Reflect.get(node, "type")))
   );
 }
 
@@ -332,8 +343,11 @@ export function bindEditing({
     deltaInput.disabled = locked;
     applyButton.disabled = locked || !count || (operation.value !== "move" && count !== 1);
     splitButton.disabled = locked || count !== 1;
+    // A button that turns off loses the focus to the page, and the shortcuts with it.
     undoButton.disabled = locked || !editor.history.canUndo;
     redoButton.disabled = locked || !editor.history.canRedo;
+    if ([undoButton, redoButton].some((button) => button.disabled && button.matches(":focus")))
+      surface.focus({ preventScroll: true, focusVisible: false });
     // The form edits the selection, so it shows only while there is one.
     toolbar.hidden = !chrome().editToolbar || !count;
   }
@@ -615,13 +629,14 @@ export function bindEditing({
     composing = false;
   });
   listen(root, "keydown", (e) => {
-    if (composing || e.isComposing || e.keyCode === 229 || isEntry(e.target)) return;
+    if (composing || e.isComposing || e.keyCode === 229 || isTextEntry(e.target)) return;
     if (e.key === "Escape") {
       cancel();
       return;
     }
-    if (drag || readOnly() || !shortcuts() || tagName(e.target) === "BUTTON") return;
+    if (drag || readOnly() || !shortcuts()) return;
     const key = shortcutKey(e);
+    // From any control of the view, so using the toolbar does not switch history off.
     if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
       e.preventDefault();
       const mode = key === "y" || e.shiftKey ? "redo" : "undo";
@@ -636,6 +651,14 @@ export function bindEditing({
         apply("move", (key === "arrowleft" ? -1 : 1) * (config().gridTicks || 1));
       }
     }
+  });
+  // Safari does not focus a button it clicks, and drops the focus to the page
+  // instead, where the shortcuts do not reach the view.
+  listen(root, "click", (e) => {
+    const button = e.composedPath().find((node) => isTag(node, "button"));
+    if (!isTag(button, "button") || root.matches(":focus-within")) return;
+    // Its own click may have turned it off, as the last redo does.
+    (button.disabled ? surface : button).focus({ preventScroll: true, focusVisible: false });
   });
   // The value field reads seconds, or a speed in percent.
   function valueLabels(): void {

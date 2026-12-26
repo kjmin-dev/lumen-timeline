@@ -335,7 +335,7 @@ Keyboard and numeric controls:
 
 - Numeric edit: choose **Move**, **Trim start**, or **Trim end**, enter a signed delta in seconds, and activate **Apply**. **Speed** takes a percentage (starting from the clip's own) and applies one `retimeClip` keeping clip start.
 - Clip surface focused: `Left`/`Right` nudges one grid interval; `S` splits at the playhead and selects the new right-hand clip.
-- History: `Ctrl/Command-Z` undoes; `Ctrl/Command-Shift-Z` or `Ctrl-Y` redoes. Text entry and IME composition keep native shortcuts.
+- History: `Ctrl/Command-Z` undoes; `Ctrl/Command-Shift-Z` or `Ctrl-Y` redoes. Both work from any control in the view. Text entry and IME composition keep native shortcuts.
 - Physical-key shortcuts: on non-Latin scripts (e.g. Korean 2-Set `ㄴ`, Russian `ы`), `S`, `M`, `T`, `R`, brackets, and `Ctrl/Command-Z` follow the physical key. Latin layouts (Dvorak, AZERTY) keep their own letters.
 
 A polite live region announces keyboard/button edits: `"Line split at 00:04.000"`, `"Line, 00:05.000 to 00:07.000"`, `"3 clips moved"`, `"Undone"`, and `"Redone"`. Override with `labels.clipSplit` (`{name}`, `{time}`), `labels.clipEdited` (`{name}`, `{start}`, `{end}`), `labels.clipsMoved` (`{count}`), `labels.undone`, and `labels.redone`. Rejected edits speak the status-line reason. The time readout is a timer (read on demand, silent during playback).
