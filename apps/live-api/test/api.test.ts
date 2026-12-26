@@ -5,7 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { boxes, createLiveApi, movieParts, type LiveApiOptions } from "@lumen-timeline/live-api";
+import {
+  boxes,
+  buildClip,
+  createLiveApi,
+  movieParts,
+  type LiveApiOptions,
+} from "@lumen-timeline/live-api";
+import { parseManifest } from "@lumen-timeline/live";
 import { directoryStore } from "@lumen-timeline/live-api/node";
 
 // A recording of the live fixture, four groups of each track, from `fixtures/record.mjs`.
@@ -358,4 +365,49 @@ test("a session names the broadcast on the air, and says when it did not start",
   const failed = await ask("POST");
   assert.equal(failed.status, 503);
   assert.doesNotMatch(await failed.text(), /secret/);
+});
+
+test("fragments that meet are cut across though each time is rounded, and a missing frame is not", async () => {
+  // Times are rounded to the microsecond one by one, as the recorder writes them.
+  const cut = async (frames: number, rate: number, missing: number) => {
+    const micros = (count: number) => Math.round((count * 1_000_000) / rate);
+    const file = (key: string) => readFileSync(join(fixture, key));
+    const { tracks } = JSON.parse(readFileSync(join(fixture, "manifest.json"), "utf8"));
+    const manifest = parseManifest({
+      version: 2,
+      broadcast: "test",
+      origin: 0,
+      started: 0,
+      index: { pageEntries: 256, first: 0 },
+      tracks: { "0.m4s": tracks["0.m4s"] },
+    });
+    const entries = Array.from({ length: 12 }, (_, group) => {
+      const first = group * frames + (group > 6 ? missing : 0);
+      return {
+        seq: group,
+        track: "0.m4s",
+        kind: "video" as const,
+        group,
+        decodeTime: first,
+        timescale: rate,
+        timestamp: micros(first),
+        duration: micros(frames),
+        keyframe: true,
+        key: "media/0.m4s/000000000000.m4s",
+        size: 1,
+      };
+    });
+    const last = entries.at(-1)?.timestamp ?? 0;
+    const read = (key: string) => Promise.resolve(file(key));
+    return buildClip(manifest, entries, read, { start: 0, end: last + 1 });
+  };
+  for (const [frames, rate] of [
+    [25, 30],
+    [250, 30],
+    [250, 24],
+    [7, 240],
+  ] as const) {
+    assert.equal((await cut(frames, rate, 0)).fragments.length, 12, `${frames} at ${rate} fps`);
+    await assert.rejects(cut(frames, rate, 1), /crosses a gap/);
+  }
 });

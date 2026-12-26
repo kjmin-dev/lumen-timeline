@@ -141,7 +141,7 @@ Snapshots include `source` (`"edge"` or `"past"`), `live: { edgeTick, atEdge }`,
 
 Region markers preview the cut in-point via `index.keyframeAtOrBefore`. `POST /api/recordings/<name>/clips` with `{ start, end }` (µs from tick zero) creates `clips/<id>.mp4`:
 
-- Copies video fragments without decoding from the keyframe at or before `start` up to the first fragment starting at or after `end`. Ranges across gaps return 409; out-of-range requests return 416.
+- Copies video fragments without decoding from the keyframe at or before `start` up to the first fragment starting at or after `end`. Ranges across gaps (one frame or more) return 409; out-of-range requests return 416.
 - Copies audio from its first sample at or after the video start (within one AAC frame).
 - Merges init segments into one fMP4 (video track 1, audio track 2), zeroes decode times, renumbers sequences, and interleaves fragments in time order.
 

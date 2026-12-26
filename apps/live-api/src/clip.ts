@@ -85,7 +85,8 @@ export async function buildClip(
   for (const entry of video.slice(video.indexOf(key))) {
     if (entry.timestamp >= until) break;
     const previous = chosen.at(-1);
-    if (previous && entry.timestamp !== previous.timestamp + previous.duration)
+    // Each of the three is rounded to a microsecond, so fragments that meet can be one apart.
+    if (previous && Math.abs(entry.timestamp - previous.timestamp - previous.duration) > 1)
       throw new ClipError(409, "The range crosses a gap in the recording");
     chosen.push(entry);
   }
