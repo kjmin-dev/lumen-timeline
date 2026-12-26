@@ -413,18 +413,18 @@ export class TrackDraft {
     for (let i = 0; i < this.base.length; i++) {
       const before = this.base[i];
       if (!before || this.current.has(before.id)) continue;
-      const previous = i > 0 ? this.base[i - 1]?.id : undefined;
+      const previous = this.base[i - 1]?.id ?? null;
       patches.push(
         Object.freeze({
           id: before.id,
           before,
           after: undefined,
-          ...(previous === undefined ? {} : { follows: previous }),
+          follows: previous,
         }),
       );
     }
     // Updates and additions in current order.
-    let previous: string | undefined;
+    let previous: string | null = null;
     for (const id of this.order) {
       const after = this.current.get(id);
       if (!after) continue;
@@ -435,7 +435,7 @@ export class TrackDraft {
             id,
             before: undefined,
             after,
-            ...(previous === undefined ? {} : { follows: previous }),
+            follows: previous,
           }),
         );
       } else if (!sameRecord(before, after)) {
@@ -488,7 +488,7 @@ export function rebaseTracks(
 
 /**
  * Applies track patches and an optional explicit track order. Additions go after
- * `follows`, or at the end when `follows` is absent.
+ * `follows`, first when it is `null`, or at the end when it is absent.
  */
 export function applyTracks(
   base: readonly Track[],

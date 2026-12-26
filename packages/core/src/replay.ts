@@ -108,7 +108,7 @@ export function parseReplay(
       );
       const follows = isRecord(value) ? value["follows"] : undefined;
       requireEdit(
-        follows === undefined || validId(follows),
+        follows === undefined || follows === null || validId(follows),
         "invalid-replay",
         id,
         "A track patch follows a track ID",
@@ -151,7 +151,7 @@ export function parseReplay(
       const follows = isRecord(value) ? value["follows"] : undefined;
       // An inverted addition keeps the clip it followed.
       requireEdit(
-        follows === undefined || validId(follows),
+        follows === undefined || follows === null || validId(follows),
         "invalid-replay",
         id,
         "A new clip follows a clip ID",

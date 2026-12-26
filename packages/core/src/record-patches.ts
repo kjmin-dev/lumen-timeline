@@ -27,14 +27,15 @@ export function sameRecord(a: Entity, b: Entity): boolean {
   );
 }
 
-/** A patch that adds a record names the one it is placed after. */
+/** A patch that adds a record names the one it is placed after, or `null` for the first place. */
 interface PlacedPatch<T extends Entity> extends RecordPatch<T> {
-  readonly follows?: string;
+  readonly follows?: string | null;
 }
 
 /**
  * Applies the patches of an ordered list. An addition goes after the record it
- * follows, or to the end when it is not named or absent. `touched` tells which places of `list` a patch names or follows;
+ * follows, first when that is `null`, or to the end when it is not named or
+ * absent. `touched` tells which places of `list` a patch names or follows;
  * every other record is copied as it is. A chain of additions, each following
  * the last, can be as long as the project, so nothing here recurses.
  */
@@ -46,10 +47,12 @@ export function placeRecords<T extends Entity>(
   const updated = new Map<string, T>();
   const removed = new Set<string>();
   const followers = new Map<string, T[]>();
+  const first: T[] = [];
   const loose: T[] = [];
   for (const { id, before, after, follows } of patches) {
     if (after === undefined) removed.add(id);
     else if (before !== undefined) updated.set(id, after);
+    else if (follows === null) first.push(after);
     else if (follows === undefined) loose.push(after);
     else {
       const next = followers.get(follows);
@@ -72,6 +75,7 @@ export function placeRecords<T extends Entity>(
       }
     }
   };
+  for (const record of first) place(record);
   for (const [index, record] of list.entries()) {
     if (touched && !touched[index]) result.push(record);
     else if (!removed.has(record.id)) place(updated.get(record.id) ?? record);

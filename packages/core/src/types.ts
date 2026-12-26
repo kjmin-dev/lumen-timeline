@@ -685,9 +685,10 @@ export interface ClipPatch {
   /**
    * For a clip the patch adds: the clip it is placed after in the project's
    * clip array. A split places each new clip after the one it was cut from.
-   * Absent, the clip goes to the end.
+   * `null` puts it first. Absent, the clip goes to the end. A patch that removes
+   * a clip names the one it followed, for its inverse.
    */
-  readonly follows?: string;
+  readonly follows?: string | null;
 }
 
 /** One field's value before and after a change. `undefined` is an absent field. */
@@ -742,8 +743,8 @@ export interface TrackPatch {
   readonly id: string;
   readonly before: Track | undefined;
   readonly after: Track | undefined;
-  /** For an added or removed track: the track it sits after. Absent puts it at the end. */
-  readonly follows?: string;
+  /** For an added or removed track: the track it sits after, or `null` for the first place. Absent puts it at the end. */
+  readonly follows?: string | null;
 }
 
 /** A clip's half-open placement interval in project ticks. */
