@@ -72,6 +72,40 @@ function rewind(
   }
 }
 
+test("a replay may remove a clip its track no longer accepts", () => {
+  const { ana, both } = pair(project({ clips: [clip("film", 0, { kind: "video" })] }));
+  const states = [ana.getSnapshot()];
+  both(
+    commit(
+      ana.dispatch([
+        commands.removeClip({ clipId: "film" }),
+        commands.updateTrack({ trackId: "voice", accepts: ["audio"] }),
+      ]),
+    ),
+  );
+  states.push(ana.getSnapshot());
+  both(
+    commit(
+      ana.dispatch([
+        commands.updateTrack({ trackId: "voice", accepts: null }),
+        commands.addClip({ clip: clip("film", 0, { kind: "video" }) }),
+      ]),
+    ),
+  );
+  states.push(ana.getSnapshot());
+  rewind(ana, states, both);
+  // What a replay leaves is still checked.
+  commit(ana.dispatch(commands.updateClip({ clipId: "film", kind: "audio" })));
+  commit(ana.dispatch(commands.updateTrack({ trackId: "voice", accepts: ["audio"] })));
+  const after = clip("late", 50, { kind: "video" });
+  assert.equal(
+    codeOf(
+      ana.dispatch(commands.replay({ clipPatches: [{ id: "late", before: undefined, after }] })),
+    ),
+    "invalid-replay",
+  );
+});
+
 test("a clip source keeps its other JSON fields", () => {
   const source = { assetId: "x", streamId: "s", channel: 2, map: { left: [0] } };
   const from = project({ clips: [clip("a", 0, { source })] });
