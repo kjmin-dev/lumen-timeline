@@ -406,6 +406,13 @@ class EndingVideo extends FakeVideo {
     this.dispatchEvent(new Event("pause"));
     this.dispatchEvent(new Event("ended"));
   }
+  /** WebKit's second end after a seek back from the first: neither paused nor reported. */
+  async endQuietly(): Promise<void> {
+    this.currentTime = this.duration;
+    this.isEnded = true;
+    this.dispatchEvent(new Event("timeupdate"));
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
   async land(): Promise<void> {
     this.isEnded = false;
     await Promise.resolve();
@@ -413,6 +420,37 @@ class EndingVideo extends FakeVideo {
     for (let i = 0; i < 6; i++) await Promise.resolve();
   }
 }
+
+test("an end the element does not report still loops, or stops", async (t: TestContext) => {
+  const editor = createEditor({ project: baseProject() });
+  const video = new EndingVideo();
+  const player = createVideoTransport({
+    editor,
+    context: new FakeContext(rate),
+    video,
+    catalog,
+    resolveBuffer: () => ({ sampleRate: rate, length: rate * 10 }),
+  });
+  t.after(() => {
+    player.dispose();
+    editor.dispose();
+  });
+  player.setLoop({ start: sec(9), end: sec(12) });
+  video.present(11.8);
+  video.present(11.9);
+  await video.endQuietly();
+  assert.equal(video.currentTime, 9);
+  await video.land();
+  assert.equal(player.snapshot().presentedTick, sec(9));
+  assert.equal(player.snapshot().playing, true);
+
+  player.setLoop(null);
+  video.present(11.8);
+  video.present(11.9);
+  await video.endQuietly();
+  assert.equal(video.currentTime, 12);
+  assert.equal(player.snapshot().playing, false);
+});
 
 test("a loop that ends at the end of the video goes on from its start", async (t: TestContext) => {
   const editor = createEditor({ project: baseProject() });

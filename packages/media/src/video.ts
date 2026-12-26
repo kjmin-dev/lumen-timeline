@@ -131,28 +131,39 @@ export function createVideoTransport({
     rewinding = false;
     if (!events.signal.aborted) update({ playing: !video.paused && !video.ended });
   }
-  for (const name of ["play", "pause", "ended"]) {
-    video.addEventListener(
-      name,
-      () => {
-        const { loop } = state;
-        if (
-          !rewinding &&
-          !audition &&
-          state.until === null &&
-          loop !== null &&
-          loop.start < video.duration * hz &&
-          ((video.ended && state.playing && state.presentedTick < loop.end) ||
-            (name === "ended" && wrapping))
-        )
-          void rewind(loop.start);
-        update({ playing: rewinding || (!video.paused && !video.ended) });
-        if (name === "ended" && audition) void endAudition(finished, true);
-        else if (name === "ended") setStop(null);
-      },
-      { signal: events.signal },
-    );
+  // The element started, paused or, with `ending`, came to its end.
+  function elementChanged(ending: boolean): void {
+    const { loop } = state;
+    if (
+      !rewinding &&
+      !audition &&
+      state.until === null &&
+      loop !== null &&
+      loop.start < video.duration * hz &&
+      ((video.ended && state.playing && state.presentedTick < loop.end) || (ending && wrapping))
+    )
+      void rewind(loop.start);
+    update({ playing: rewinding || (!video.paused && !video.ended) });
+    if (ending && audition) void endAudition(finished, true);
+    else if (ending) setStop(null);
   }
+  for (const name of ["play", "pause", "ended"])
+    video.addEventListener(name, () => elementChanged(name === "ended"), { signal: events.signal });
+  // WebKit reports an element's end once. After a seek back from there it reaches the end again
+  // with a `timeupdate` only, and stays unpaused. Elsewhere it is paused before a timer runs.
+  video.addEventListener(
+    "timeupdate",
+    () => {
+      if (!video.ended) return;
+      setTimeout(() => {
+        if (events.signal.aborted || rewinding || !state.playing) return;
+        if (!video.ended || video.paused) return;
+        driver.stopped();
+        elementChanged(true);
+      });
+    },
+    { signal: events.signal },
+  );
   // Moves the stop. Voices booked past an earlier stop are cut there. A later
   // one lets the next frame book them again.
   function setStop(next: Tick | null): void {

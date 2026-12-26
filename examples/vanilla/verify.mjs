@@ -145,11 +145,31 @@ try {
         clearTimeout(late);
         off();
         const state = transport.snapshot();
-        transport.pause();
+        // Without the loop it ends there. WebKit reports only an element's first end.
+        const ended = Promise.withResolvers();
+        const offEnd = transport.subscribe((next) => {
+          if (!next.playing) ended.resolve(true);
+        });
+        setTimeout(() => ended.resolve(false), 15000);
         transport.setLoop(null);
-        return { wraps, stopped, playing: state.playing, inside: state.presentedTick >= start };
+        const ends = await ended.promise;
+        offEnd();
+        transport.pause();
+        return {
+          wraps,
+          stopped,
+          playing: state.playing,
+          inside: state.presentedTick >= start,
+          ends,
+        };
       });
-      assert.deepEqual(looped, { wraps: 2, stopped: false, playing: true, inside: true });
+      assert.deepEqual(looped, {
+        wraps: 2,
+        stopped: false,
+        playing: true,
+        inside: true,
+        ends: true,
+      });
       console.log(engine + ": a loop to the end of the video goes on");
     }
     if (dpr === 2) {
