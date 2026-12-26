@@ -27,7 +27,7 @@ const rules = [
   [/^apps\/live-api\/(api|test)\//, []],
   [/^scripts\/(api-snapshot|ci-retry|compiler-parity|docs-links|dist-exports|release)\.mjs$/, []],
   [/^(\.oxfmtrc\.json|\.oxlintrc\.json|lefthook\.yml|\.gitignore|\.git-blame-ignore-revs)$/, []],
-  [/^\.github\/(dependabot\.yml|workflows\/(docs|release|retry)\.yml)$/, []],
+  [/^\.github\/(dependabot\.yml|workflows\/(closed|docs|release|retry)\.yml)$/, []],
   [/^examples\/docs\//, []],
   // The peaks kernel.
   [
@@ -56,29 +56,40 @@ export function areasOf(files) {
   return { needed, unmatched };
 }
 
+/**
+ * The jobs of each matrix. A job runs its suites one after another
+ * (scripts/traces.mjs). Suites share a job where that ends no later than the
+ * longest job does anyway: 20 jobs run at once, and five of them on macOS.
+ */
 export function matrices(needed, full) {
+  const linux = "ubuntu-latest";
+  // GitHub often has no macOS runner for a while, and a job without one waits 15 minutes and is
+  // lost, so WebKit uses few jobs, each about as long as its longest suite.
+  const macos = "macos-latest";
   const core = needed.has("browser")
-    ? ["core-media", "core-gpu", "core-ui"].map((suite) => ({ suite }))
+    ? [{ suite: "core-media core-gpu" }, { suite: "core-ui" }]
     : [];
   const engines = needed.has("browser")
     ? [
-        { engine: "firefox", os: "ubuntu-latest" },
-        { engine: "webkit", os: "macos-latest" },
-      ].flatMap((target) => ["engine-media", "engine-gpu"].map((suite) => ({ ...target, suite })))
+        { engine: "firefox", os: linux, suite: "engine-media" },
+        { engine: "firefox", os: linux, suite: "engine-gpu" },
+        { engine: "webkit", os: macos, suite: "engine-media engine-gpu" },
+      ]
     : [];
-  const liveTargets = [
-    { engine: "chromium", os: "ubuntu-latest" },
-    { engine: "firefox", os: "ubuntu-latest" },
-    { engine: "webkit", os: "macos-latest" },
-  ];
+  // On a pull request the recording traces run in Chromium only.
   const live = needed.has("live")
-    ? liveTargets.flatMap((target) =>
-        // On a pull request the recording traces run in Chromium only.
-        (full || target.engine === "chromium"
-          ? ["live-edge", "live-recording"]
-          : ["live-edge"]
-        ).map((suite) => ({ ...target, suite })),
-      )
+    ? [
+        { engine: "chromium", os: linux, suite: "live-edge" },
+        { engine: "chromium", os: linux, suite: "live-recovery" },
+        { engine: "chromium", os: linux, suite: "live-recording" },
+        { engine: "firefox", os: linux, suite: "live-edge" },
+        { engine: "firefox", os: linux, suite: "live-recovery" },
+        { engine: "firefox", os: linux, suite: "live-recording", full: true },
+        { engine: "webkit", os: macos, suite: "live-edge live-recovery" },
+        { engine: "webkit", os: macos, suite: "live-recording", full: true },
+      ]
+        .filter((job) => full || !job.full)
+        .map(({ engine, os, suite }) => ({ engine, os, suite }))
     : [];
   return { core, engines, live };
 }

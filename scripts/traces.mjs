@@ -1,13 +1,13 @@
-// Runs a suite of browser traces one after another, each in its own process
-// with a time limit, and reports every trace's result and duration. CI runs
-// each suite in a job of its own, so suites run side by side on separate
-// machines, and the traces in a job never compete for its CPU.
+// Runs suites of browser traces one trace after another, each in its own
+// process with a time limit, and reports every trace's result and duration. CI
+// runs suites side by side on separate machines (scripts/ci-plan.mjs), and the
+// traces in a job never compete for its CPU.
 //
 // A pull request runs every trace in Chromium and, in Firefox and WebKit, the
 // traces whose behavior depends on the engine: media, audio, rendering and
 // input. `--full`, as on main, runs every trace in every engine.
 //
-// Usage: node scripts/traces.mjs <suite> [--engine chromium|firefox|webkit] [--full]
+// Usage: node scripts/traces.mjs <suite...> [--engine chromium|firefox|webkit] [--full]
 //        node scripts/traces.mjs --list      (build the packages first)
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
@@ -126,17 +126,19 @@ export const suites = {
   ],
 
   // The live timeline over a local relay, in the live job. Following the edge
-  // and recovering from a dropped relay, a fault or a hole go through each engine's media and
-  // transport; the others read the recording, which a pull request checks in
-  // Chromium.
+  // (`live-edge`) and recovering from a dropped relay, a fault or a hole
+  // (`live-recovery`) go through each engine's media and transport; the others
+  // read the recording, which a pull request checks in Chromium.
   "live-edge": [
     live("edge", "verify-edge"),
     live("latency", "verify-latency", { args: ["--seconds", "20"] }),
     live("latency draft 18", "verify-latency", { args: ["--seconds", "20"], env: draft18 }),
+    live("join", "verify-join", { args: ["--minutes", "5"], chromium: true, minutes: 10 }),
+  ],
+  "live-recovery": [
     live("recovery", "verify-recovery", { args: ["--down", "5"] }),
     live("faults", "verify-faults"),
     live("holes", "verify-holes"),
-    live("join", "verify-join", { args: ["--minutes", "5"], chromium: true, minutes: 10 }),
   ],
   "live-recording": [
     live("growth", "verify-growth", { chromium: true }),
@@ -215,11 +217,14 @@ if (argv.includes("--list")) {
           .join(", "),
     );
 } else if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const suite = argv[0];
+  const options = argv.findIndex((arg) => arg.startsWith("--"));
+  const names = options < 0 ? argv : argv.slice(0, options);
+  if (!names.length) throw new Error(`Name a suite; one of ${Object.keys(suites).join(", ")}`);
+  const suite = names.join(" ");
   const engine = option("engine", "chromium");
   const full = argv.includes("--full");
   const ci = process.env.GITHUB_ACTIONS === "true";
-  const traces = tracesOf(suite, engine, full);
+  const traces = names.flatMap((name) => tracesOf(name, engine, full));
   const results = [];
   // Every trace runs even after one fails, so one run reports every failure.
   for (const trace of traces) {

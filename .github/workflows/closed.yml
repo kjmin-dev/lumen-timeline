@@ -1,0 +1,18 @@
+# Stops the Tests run of a pull request that was merged or closed, which would otherwise keep
+# machines that other runs wait for. Joining the run's concurrency group is what cancels it.
+name: Stop closed pull requests
+on:
+  pull_request:
+    types: [closed]
+permissions: {}
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  stop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Pull request ${{ github.event.pull_request.number }} is closed."
