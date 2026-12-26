@@ -1,5 +1,5 @@
-// What the three example screens share: one audio host per screen, an editor and transport per
-// project, and the small controls every screen draws around its timeline.
+// What the example screens share: an audio host for the ones with sound, an editor and transport
+// per project, and the small controls every screen draws around its timeline.
 import {
   commands,
   createEditor,
@@ -18,7 +18,13 @@ import {
   type WaveformTiles,
 } from "@lumen-timeline/media";
 import { useEditorSelector, useTransportSelector } from "@lumen-timeline/react";
-import type { TimelineEvents, TimelineView, Viewport } from "@lumen-timeline/timeline";
+import type {
+  TimelineEvents,
+  TimelineTransport,
+  TimelineView,
+  TransportState,
+  Viewport,
+} from "@lumen-timeline/timeline";
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type AudioHost,
@@ -153,39 +159,54 @@ export function createExampleSession(
       if (window.lumenExample === session) delete window.lumenExample;
     },
   };
-  // For the browser tests and anyone curious in the console: the screen's own editor and
-  // transport, which are public package objects.
   window.lumenExample = session;
   return session;
 }
 
 declare global {
   interface Window {
-    lumenExample?: ExampleSession;
+    /**
+     * For the browser tests and anyone curious in the console: the screen's own editor and
+     * transport, which are public package objects.
+     */
+    lumenExample?: { readonly editor: Editor; readonly transport: TimelineTransport };
   }
 }
 
 // ----------------------------------------------------------------- hooks
 
-export const usePlaying = (transport: AudioTransport): boolean =>
-  useTransportSelector<AudioTransportState, boolean>(transport, (state) => state.playing);
+export const usePlaying = (transport: TimelineTransport): boolean =>
+  useTransportSelector<TransportState, boolean>(transport, (state) => state.playing);
+
+/** The event a page sends an example's frame when it puts the frame out of sight. */
+const HIDDEN = "lumen:hidden";
+
+/** Pauses when the page that embeds the example shows another one in its place. */
+export function usePauseWhenHidden(transport: TimelineTransport): void {
+  useEffect(() => {
+    const pause = () => transport.pause();
+    window.addEventListener(HIDDEN, pause);
+    return () => window.removeEventListener(HIDDEN, pause);
+  }, [transport]);
+}
 
 /**
  * Calls `draw` with the presented tick now and whenever it moves, outside React: a readout or
  * a canvas follows playback without rendering the screen.
  */
-export function usePlayhead(transport: AudioTransport, draw: (tick: Tick) => void): void {
+export function usePlayhead(transport: TimelineTransport, draw: (tick: Tick) => void): void {
   const latest = useRef(draw);
   latest.current = draw;
   useEffect(() => {
     let shown = -1;
-    const show = (state: AudioTransportState) => {
+    const show = (state: TransportState) => {
       if (state.presentedTick === shown) return;
       shown = state.presentedTick;
       latest.current(shown);
     };
     show(transport.snapshot());
-    return transport.subscribe(show);
+    const stop = transport.subscribe(show);
+    return () => void stop();
   }, [transport]);
 }
 
@@ -342,7 +363,7 @@ export function Icon({ name, size = 14 }: { name: IconName; size?: number }): Re
   );
 }
 
-export function PlayButton({ transport }: { transport: AudioTransport }): ReactElement {
+export function PlayButton({ transport }: { transport: TimelineTransport }): ReactElement {
   const playing = usePlaying(transport);
   return (
     <button
@@ -363,7 +384,7 @@ export function Readout({
   format,
   className = "ex-time",
 }: {
-  transport: AudioTransport;
+  transport: TimelineTransport;
   format: (tick: Tick) => string;
   className?: string;
 }): ReactElement {

@@ -41,7 +41,15 @@ import { LIVE_API } from "./live-api.ts";
 import { decibelWaveforms } from "./waveforms.ts";
 import { DEMO_FONTS, useSiteScheme } from "./scheme.ts";
 
-export const DEMO_NAMES = ["studio", "sync", "dubbing", "podcast", "session", "live"] as const;
+export const DEMO_NAMES = [
+  "studio",
+  "sync",
+  "race",
+  "session",
+  "podcast",
+  "dubbing",
+  "live",
+] as const;
 export type DemoName = (typeof DEMO_NAMES)[number];
 
 type RendererChoice = NonNullable<TimelineOptions["renderer"]>;
@@ -490,6 +498,7 @@ function SyncDemo(): ReactElement {
 }
 
 // The example screens load on their own pages, so the docs' inline demos stay small.
+const RaceStrategy = lazy(() => import("./examples/RaceStrategy.tsx"));
 const DubbingStudio = lazy(() => import("./examples/DubbingStudio.tsx"));
 const PodcastEditor = lazy(() => import("./examples/PodcastEditor.tsx"));
 const MusicSession = lazy(() => import("./examples/MusicSession.tsx"));
@@ -502,7 +511,9 @@ export function Demo({ name }: { readonly name: DemoName }): ReactElement {
     return <Suspense fallback={null}>{LIVE_API ? <LiveDemo api={LIVE_API} /> : null}</Suspense>;
   return (
     <Suspense fallback={null}>
-      {name === "dubbing" ? (
+      {name === "race" ? (
+        <RaceStrategy />
+      ) : name === "dubbing" ? (
         <DubbingStudio />
       ) : name === "podcast" ? (
         <PodcastEditor />

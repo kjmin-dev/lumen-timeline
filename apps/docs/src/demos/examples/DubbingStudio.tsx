@@ -64,6 +64,7 @@ import {
   sec,
   splitAtPlayhead,
   useClipsAtPlayhead,
+  usePauseWhenHidden,
   usePlayhead,
   usePlaying,
   useTimelineView,
@@ -750,6 +751,7 @@ function Studio({
   onLang: (lang: View) => void;
 }): ReactElement {
   const { editor, transport } = session;
+  usePauseWhenHidden(transport);
   // The language of the dub on screen, or null for the original.
   const dub = lang === "en" ? null : lang;
   const rows = dub ? DUB_TRACK_IDS : DX_TRACKS;

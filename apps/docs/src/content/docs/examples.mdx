@@ -1,18 +1,82 @@
 ---
 title: Example screens
-description: Live AI dubbing studio, podcast editor, and multitrack music session running the real Lumen Timeline packages.
+description: Live race strategy simulator, podcast editor, multitrack music session, and AI dubbing studio running the real Lumen Timeline packages.
 template: splash
 ---
 
 import Demo from "../../components/Demo.astro";
+import Example from "../../components/Example.astro";
+import Examples from "../../components/Examples.astro";
 
-Three products built with `@lumen-timeline/core`, `@lumen-timeline/media`, `@lumen-timeline/timeline`, and `@lumen-timeline/react`, running live in-page. The voices, the song, the score and the sound effects are recordings made with ElevenLabs; only the podcast's theme is synthesized in-browser. Source: [`apps/docs/src/demos/examples`](https://github.com/kjmin-dev/lumen-timeline/tree/main/apps/docs/src/demos/examples).
+Four products built with `@lumen-timeline/core`, `@lumen-timeline/media`, `@lumen-timeline/timeline`, and `@lumen-timeline/react`, running live in-page. The voices, the song, the score and the sound effects are recordings made with ElevenLabs; only the podcast's theme is synthesized in-browser. Source: [`apps/docs/src/demos/examples`](https://github.com/kjmin-dev/lumen-timeline/tree/main/apps/docs/src/demos/examples).
+
+<Examples
+  label="Example screens"
+  tabs={[
+    { id: "race-strategy-simulator", name: "Race strategy", hint: "Drag a pit stop, rerun the race" },
+    { id: "transcript-driven-podcast-editor", name: "Podcast editor", hint: "Cut words to cut audio" },
+    { id: "multitrack-music-session", name: "Music session", hint: "Comp takes and roll the cuts" },
+    { id: "ai-dubbing-studio", name: "Dubbing studio", hint: "Fit every line to the picture" },
+  ]}
+>
+
+<Example>
+
+## Race strategy simulator
+
+Eight drivers, 28 laps and a safety car. Each driver is a track, each set of tyres a clip, and each stop the cut between two. Drag a stop and the race is run again under the pointer. [Full screen](/demo/race/).
+
+<Demo name="race" title="Race strategy simulator example" height="61rem" lazy />
+
+- **Try this first.** Vane starts from pole and stops on lap 15, two laps after the safety car comes out, and finishes fourth. Drag that stop to lap 13 and Vane wins; let it slip to 16 and it is seventh.
+- **Results before the release.** `onEditPreview` hands over what the drag would commit, a plain function runs the race from it in a fraction of a millisecond, and the cars, the running order, the gaps and the finish follow. Escape brings the old race back.
+- **Stops are cuts.** `edgeMode: "roll"` moves a stop as one edit, so no lap is ever without tyres.
+- **A stop is a split.** **Add stop** splits a stint, and the plugin's `onSplit` fits the tyres that suit the laps left. **Remove** and **Best stops** are one transaction, and one undo, each.
+- **Move the safety car.** It is a clip too: drag it, stretch it over more laps, or call it off, and someone else may win.
+- **Drawn by the host.** `renderOverlay` adds tyre wear, each car in its own race, and the safety car's laps. The chart above shares the timeline's `pixelAt`.
+- **Not media.** The clips have no sound or picture, and the transport is a clock of its own.
+
+</Example>
+
+<Example>
+
+## Transcript-driven podcast editor
+
+Transcript derived word-for-word from two voice tracks—one source of truth with the timeline. [Full screen](/demo/podcast/).
+
+<Demo name="podcast" title="Podcast editor example" height="51rem" lazy />
+
+- **Text cuts audio.** Selecting words and pressing Delete ripple-cuts them in one transaction and marks the splice.
+- **Batch undo.** **Remove** fillers and **Shorten** pauses each emit one command list—one undo restores all cuts.
+- **Overlapping speakers.** Cross-talk cuts remove both tracks, widened to whole words (e.g., _listening?_ with _Pretty much._).
+- **Clip gain.** Click a speaker name or clip to drag gain (dB) live with one-step undo; music plays on its own track.
+- **dB waveforms.** `decibelScale()` reveals quiet speech; clip gain scales waveforms visually without altering audio.
+- **Marker chapters.** Chapter titles and ruler flags share one marker—rename in text, ripple-cut with audio.
+
+</Example>
+
+<Example>
+
+## Multitrack music session
+
+Bars/beats ruler, cycle loop, take-lane vocal comp, and track mixer. [Full screen](/demo/session/).
+
+<Demo name="session" title="Multitrack music session example" height="50rem" lazy />
+
+- **Bars and beats.** `formatTime` and `gridSpacing` render musical time with sixteenth-note snapping.
+- **Comping.** Split the verse and pick per-slice takes from take lanes or the Takes panel. In **Roll** mode, dragging the cut moves it between two takes without a gap, as one undo step.
+- **Synced mix.** Mixer and header mute/solo dispatch identical edits; faders set track gain; meters read live playhead samples.
+- **Cycle & varispeed.** Transport drives `setLoop` over a region marker and `setPlaybackRate`.
+
+</Example>
+
+<Example>
 
 ## AI dubbing studio
 
 Monitor, dialogue list, DX/M&E stems, and per-speaker dub tracks. Rows are read-only; double-click or press Enter to edit inline. [Full screen](/demo/dubbing/).
 
-<Demo name="dubbing" title="AI dubbing studio example" height="56rem" />
+<Demo name="dubbing" title="AI dubbing studio example" height="56rem" lazy />
 
 - **Measured timing.** Overrun beyond the next line's slot is computed from clip length, shown in seconds, and hatched via `renderOverlay`. `onEditPreview` keeps both current while a clip is dragged.
 - **Solo audition.** Play button runs `transport.audition` on the active take alone, then restores the playhead.
@@ -22,26 +86,6 @@ Monitor, dialogue list, DX/M&E stems, and per-speaker dub tracks. Rows are read-
 - **Playback follow.** Playing selects the active line with damped-spring scrolling and a progress bar; narrow viewports page with the playhead.
 - **Language projects.** Korean, Japanese, Spanish, and French keep separate editors and histories over one audio host; **English** plays read-only DX.
 
-## Transcript-driven podcast editor
+</Example>
 
-Transcript derived word-for-word from two voice tracks—one source of truth with the timeline. [Full screen](/demo/podcast/).
-
-<Demo name="podcast" title="Podcast editor example" height="51rem" />
-
-- **Text cuts audio.** Selecting words and pressing Delete ripple-cuts them in one transaction and marks the splice.
-- **Batch undo.** **Remove** fillers and **Shorten** pauses each emit one command list—one undo restores all cuts.
-- **Overlapping speakers.** Cross-talk cuts remove both tracks, widened to whole words (e.g., _listening?_ with _Pretty much._).
-- **Clip gain.** Click a speaker name or clip to drag gain (dB) live with one-step undo; music plays on its own track.
-- **dB waveforms.** `decibelScale()` reveals quiet speech; clip gain scales waveforms visually without altering audio.
-- **Marker chapters.** Chapter titles and ruler flags share one marker—rename in text, ripple-cut with audio.
-
-## Multitrack music session
-
-Bars/beats ruler, cycle loop, take-lane vocal comp, and track mixer. [Full screen](/demo/session/).
-
-<Demo name="session" title="Multitrack music session example" height="50rem" />
-
-- **Bars and beats.** `formatTime` and `gridSpacing` render musical time with sixteenth-note snapping.
-- **Comping.** Split the verse and pick per-slice takes from take lanes or the Takes panel. In **Roll** mode, dragging the cut moves it between two takes without a gap, as one undo step.
-- **Synced mix.** Mixer and header mute/solo dispatch identical edits; faders set track gain; meters read live playhead samples.
-- **Cycle & varispeed.** Transport drives `setLoop` over a region marker and `setPlaybackRate`.
+</Examples>

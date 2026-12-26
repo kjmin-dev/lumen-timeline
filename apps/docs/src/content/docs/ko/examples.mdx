@@ -1,18 +1,82 @@
 ---
 title: 예시 화면
-description: 실제 Lumen Timeline 패키지로 동작하는 AI 더빙 스튜디오, 팟캐스트 에디터, 멀티트랙 음악 세션.
+description: 실제 Lumen Timeline 패키지로 동작하는 레이스 전략 시뮬레이터, 팟캐스트 에디터, 멀티트랙 음악 세션, AI 더빙 스튜디오.
 template: splash
 ---
 
 import Demo from "../../../components/Demo.astro";
+import Example from "../../../components/Example.astro";
+import Examples from "../../../components/Examples.astro";
 
-`@lumen-timeline/core`, `@lumen-timeline/media`, `@lumen-timeline/timeline`, `@lumen-timeline/react`로 만든 제품 화면 3종입니다. 이 페이지에서 바로 동작합니다. 음성·노래·배경음악·효과음은 ElevenLabs로 만든 녹음이며, 팟캐스트 테마만 브라우저에서 합성합니다. 소스: [`apps/docs/src/demos/examples`](https://github.com/kjmin-dev/lumen-timeline/tree/main/apps/docs/src/demos/examples).
+`@lumen-timeline/core`, `@lumen-timeline/media`, `@lumen-timeline/timeline`, `@lumen-timeline/react`로 만든 제품 화면 4종입니다. 이 페이지에서 바로 동작합니다. 음성·노래·배경음악·효과음은 ElevenLabs로 만든 녹음이며, 팟캐스트 테마만 브라우저에서 합성합니다. 소스: [`apps/docs/src/demos/examples`](https://github.com/kjmin-dev/lumen-timeline/tree/main/apps/docs/src/demos/examples).
+
+<Examples
+  label="예시 화면"
+  tabs={[
+    { id: "레이스-전략-시뮬레이터", name: "레이스 전략", hint: "피트 스톱을 끌면 레이스를 다시 계산" },
+    { id: "대본-기반-팟캐스트-에디터", name: "팟캐스트 에디터", hint: "글을 지우면 소리도 컷" },
+    { id: "멀티트랙-음악-세션", name: "음악 세션", hint: "테이크를 고르고 경계를 이동" },
+    { id: "ai-더빙-스튜디오", name: "더빙 스튜디오", hint: "대사 길이를 화면에 맞춤" },
+  ]}
+>
+
+<Example>
+
+## 레이스 전략 시뮬레이터
+
+드라이버 8명, 28랩, 그리고 세이프티카. 드라이버는 트랙, 타이어 한 세트는 클립, 피트 스톱은 두 클립의 경계입니다. 스톱을 끌면 포인터를 따라 레이스를 다시 계산합니다. [전체 화면](/demo/race/).
+
+<Demo name="race" title="레이스 전략 시뮬레이터 예시" height="61rem" lazy />
+
+- **먼저 해 보세요.** Vane은 선두로 출발하지만 세이프티카가 나온 지 두 랩 뒤인 15랩에 서는 바람에 4위로 끝납니다. 그 스톱을 13랩으로 끌면 우승하고, 16랩으로 밀리면 7위입니다.
+- **놓기 전에 나오는 결과.** `onEditPreview`가 드래그 결과를 미리 알려주면, 순수 함수 하나가 1밀리초도 안 걸려 레이스를 다시 계산합니다. 차, 순위, 간격, 최종 결과가 함께 바뀌고, Esc를 누르면 원래 레이스로 돌아옵니다.
+- **스톱은 경계.** `edgeMode: "roll"`이 스톱을 편집 하나로 옮기므로 타이어 없는 랩이 생기지 않습니다.
+- **스톱 추가는 분할.** **Add stop**은 구간을 나누고, 플러그인의 `onSplit`이 남은 랩에 맞는 타이어를 고릅니다. **Remove**와 **Best stops**도 각각 트랜잭션 하나, 실행 취소 1회입니다.
+- **세이프티카도 클립.** 끌어 옮기거나 더 많은 랩으로 늘리거나 없애면 우승자가 바뀔 수 있습니다.
+- **호스트가 그리는 정보.** `renderOverlay`로 타이어 마모, 차마다 자기 레이스에서의 위치, 세이프티카 구간을 그립니다. 위쪽 간격 차트는 타임라인의 `pixelAt`을 함께 씁니다.
+- **미디어가 아닌 타임라인.** 클립에는 소리도 영상도 없고, 트랜스포트는 별도의 시계입니다.
+
+</Example>
+
+<Example>
+
+## 대본 기반 팟캐스트 에디터
+
+두 음성 트랙에서 단어 단위로 생성한 대본이라 타임라인과 항상 일치합니다. [전체 화면](/demo/podcast/).
+
+<Demo name="podcast" title="팟캐스트 에디터 예시" height="51rem" lazy />
+
+- **텍스트로 오디오 편집.** 단어 선택 후 Delete로 단일 트랜잭션 리플 컷하고 절단 지점을 표시합니다.
+- **일괄 실행 취소.** 군더더기 **Remove**와 공백 **Shorten**은 각자 커맨드 목록 하나를 만들어 실행 취소 1회로 복원합니다.
+- **겹치는 화자.** 동시 발화 컷은 양쪽 트랙을 단어 단위로 넓혀 제거합니다(예: _listening?_ + _Pretty much._).
+- **클립 게인.** 화자 이름이나 클립을 클릭해 게인(dB)을 실시간 조절합니다(실행 취소 1회). 음악은 별도 트랙입니다.
+- **dB 파형.** `decibelScale()`로 작은 음성을 드러냅니다. 클립 게인은 파형 높이에만 반영되며 원본 오디오는 바뀌지 않습니다.
+- **마커 챕터.** 대본 제목과 눈금자 깃발은 같은 마커입니다. 대본에서 이름을 바꿀 수 있고 오디오와 함께 리플 컷됩니다.
+
+</Example>
+
+<Example>
+
+## 멀티트랙 음악 세션
+
+마디·박자 눈금자, 반복 구간, 테이크 레인 보컬 컴핑, 트랙 믹서. [전체 화면](/demo/session/).
+
+<Demo name="session" title="멀티트랙 음악 세션 예시" height="50rem" lazy />
+
+- **마디·박자.** `formatTime`과 `gridSpacing`으로 음악 시간과 16분음표 스냅을 렌더링합니다.
+- **컴핑.** 벌스를 분할하고 조각마다 테이크 레인이나 Takes 패널에서 테이크를 고릅니다. **Roll** 모드에서 경계를 끌면 빈틈 없이 두 테이크의 전환 지점만 옮겨지고, 실행 취소 1회로 되돌립니다.
+- **동기화된 믹스.** 믹서와 헤더의 뮤트·솔로는 같은 편집을 디스패치합니다. 페이더는 트랙 게인, 미터는 재생 헤드 샘플을 읽습니다.
+- **사이클·배리스피드.** 트랜스포트가 리전 마커에 `setLoop`, 속도에 `setPlaybackRate`를 적용합니다.
+
+</Example>
+
+<Example>
 
 ## AI 더빙 스튜디오
 
 모니터, 대사 목록, DX/M&E 스템, 화자별 더빙 트랙. 행은 읽기 전용이며 더블클릭 또는 Enter로 인라인 편집합니다. [전체 화면](/demo/dubbing/).
 
-<Demo name="dubbing" title="AI 더빙 스튜디오 예시" height="56rem" />
+<Demo name="dubbing" title="AI 더빙 스튜디오 예시" height="56rem" lazy />
 
 - **측정된 타이밍.** 다음 대사 전까지의 슬롯 초과분을 클립 길이에서 계산해 초 단위로 표시하고 `renderOverlay`로 빗금을 그립니다. 클립을 끄는 동안에도 `onEditPreview`로 둘 다 바로 갱신합니다.
 - **단독 오디션.** 재생 버튼은 `transport.audition`으로 활성 테이크만 재생한 뒤 재생 헤드를 되돌립니다.
@@ -22,26 +86,6 @@ import Demo from "../../../components/Demo.astro";
 - **재생 추적.** 재생 중 활성 대사를 선택하고 감쇠 스프링 스크롤과 진행 막대로 따라갑니다. 좁은 화면에서는 재생 헤드에 맞춰 페이징합니다.
 - **언어별 프로젝트.** 한국어·일본어·스페인어·프랑스어는 오디오 호스트를 공유하되 에디터·히스토리를 분리합니다. **English**는 읽기 전용 DX 원본입니다.
 
-## 대본 기반 팟캐스트 에디터
+</Example>
 
-두 음성 트랙에서 단어 단위로 생성한 대본이라 타임라인과 항상 일치합니다. [전체 화면](/demo/podcast/).
-
-<Demo name="podcast" title="팟캐스트 에디터 예시" height="51rem" />
-
-- **텍스트로 오디오 편집.** 단어 선택 후 Delete로 단일 트랜잭션 리플 컷하고 절단 지점을 표시합니다.
-- **일괄 실행 취소.** 군더더기 **Remove**와 공백 **Shorten**은 각자 커맨드 목록 하나를 만들어 실행 취소 1회로 복원합니다.
-- **겹치는 화자.** 동시 발화 컷은 양쪽 트랙을 단어 단위로 넓혀 제거합니다(예: _listening?_ + _Pretty much._).
-- **클립 게인.** 화자 이름이나 클립을 클릭해 게인(dB)을 실시간 조절합니다(실행 취소 1회). 음악은 별도 트랙입니다.
-- **dB 파형.** `decibelScale()`로 작은 음성을 드러냅니다. 클립 게인은 파형 높이에만 반영되며 원본 오디오는 바뀌지 않습니다.
-- **마커 챕터.** 대본 제목과 눈금자 깃발은 같은 마커입니다. 대본에서 이름을 바꿀 수 있고 오디오와 함께 리플 컷됩니다.
-
-## 멀티트랙 음악 세션
-
-마디·박자 눈금자, 반복 구간, 테이크 레인 보컬 컴핑, 트랙 믹서. [전체 화면](/demo/session/).
-
-<Demo name="session" title="멀티트랙 음악 세션 예시" height="50rem" />
-
-- **마디·박자.** `formatTime`과 `gridSpacing`으로 음악 시간과 16분음표 스냅을 렌더링합니다.
-- **컴핑.** 벌스를 분할하고 조각마다 테이크 레인이나 Takes 패널에서 테이크를 고릅니다. **Roll** 모드에서 경계를 끌면 빈틈 없이 두 테이크의 전환 지점만 옮겨지고, 실행 취소 1회로 되돌립니다.
-- **동기화된 믹스.** 믹서와 헤더의 뮤트·솔로는 같은 편집을 디스패치합니다. 페이더는 트랙 게인, 미터는 재생 헤드 샘플을 읽습니다.
-- **사이클·배리스피드.** 트랜스포트가 리전 마커에 `setLoop`, 속도에 `setPlaybackRate`를 적용합니다.
+</Examples>

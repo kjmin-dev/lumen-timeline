@@ -45,7 +45,13 @@ export default defineConfig({
           // The Korean pages translate the English ones; one language is enough for a model.
           exclude: ["ko/**"],
           customSelectors: {
-            all: [".demo", ".pkg-matrix__filter", ".pkg-matrix__count", ".arch-diagram"],
+            all: [
+              ".demo",
+              ".examples-tabs",
+              ".pkg-matrix__filter",
+              ".pkg-matrix__count",
+              ".arch-diagram",
+            ],
           },
         }),
       ],
