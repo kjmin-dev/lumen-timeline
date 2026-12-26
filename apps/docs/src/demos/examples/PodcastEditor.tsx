@@ -41,6 +41,7 @@ import {
   PlayButton,
   Readout,
   sec,
+  usePauseWhenHidden,
   usePlayhead,
   useTimelineView,
   ZoomButtons,
@@ -321,6 +322,7 @@ function Editor({
   paragraphs: ReadonlyMap<string, Paragraph>;
 }): ReactElement {
   const { editor, transport } = session;
+  usePauseWhenHidden(transport);
   const scheme = useSiteScheme();
   const { attach, zoom, zoomBy, viewportEvents } = useTimelineView(BASE_ZOOM);
   const snapshot = useEditorSelector(editor, (state) => state.snapshot);

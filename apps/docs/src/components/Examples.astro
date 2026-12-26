@@ -1,0 +1,173 @@
+---
+// The example screens, one at a time: a bar of tabs over `Example` panels. Without scripts the
+// tabs are links to the panels, which then follow each other down the page.
+interface Tab {
+  /** The ID of the heading its panel opens with, which links to the panel use. */
+  id: string;
+  name: string;
+  hint: string;
+}
+interface Props {
+  label: string;
+  tabs: Tab[];
+}
+const { label, tabs } = Astro.props;
+---
+
+<div class="examples" data-examples>
+  <nav class="examples-tabs not-content" aria-label={label}>
+    {
+      tabs.map(({ id, name, hint }) => (
+        <a href={`#${id}`}>
+          <strong>{name}</strong>
+          <small>{hint}</small>
+        </a>
+      ))
+    }
+  </nav>
+  <slot />
+</div>
+
+<script is:inline>
+  // Runs as soon as the panels are parsed, so the page never shows them all.
+  for (const root of document.querySelectorAll("[data-examples]")) {
+    const bar = root.querySelector("nav");
+    const tabs = [...bar.querySelectorAll("a")];
+    const panels = tabs.map(({ hash }) =>
+      document.getElementById(decodeURIComponent(hash.slice(1))).closest("section"),
+    );
+    // Browsers load a lazy frame that is hidden all the same, so a frame waits outside the page
+    // until its tab is opened. From then on it stays, with whatever was edited in it.
+    const frames = panels.map((panel) => {
+      const frame = panel.querySelector("iframe");
+      const home = frame.parentElement;
+      frame.remove();
+      return { frame, home };
+    });
+    let shown = -1;
+    const show = (index) => {
+      if (index === shown) return;
+      tabs.forEach((tab, i) => {
+        tab.setAttribute("aria-selected", String(i === index));
+        tab.tabIndex = i === index ? 0 : -1;
+        panels[i].hidden = i !== index;
+      });
+      const { frame, home } = frames[index];
+      if (!frame.isConnected) home.append(frame);
+      // A screen that is put away stops playing (`usePauseWhenHidden`).
+      frames[shown]?.frame.contentWindow?.dispatchEvent(new Event("lumen:hidden"));
+      shown = index;
+    };
+    const named = () => {
+      const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      return target ? panels.findIndex((panel) => panel.contains(target)) : -1;
+    };
+
+    root.dataset.examples = "tabs";
+    bar.setAttribute("role", "tablist");
+    tabs.forEach((tab, i) => {
+      tab.id = `example-tab-${i + 1}`;
+      panels[i].id = `example-panel-${i + 1}`;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-controls", panels[i].id);
+      panels[i].setAttribute("role", "tabpanel");
+      panels[i].setAttribute("aria-labelledby", tab.id);
+      tab.addEventListener("click", (event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        show(i);
+        // The address names the screen, and the page stays where it is.
+        history.replaceState(history.state, "", tab.hash);
+      });
+    });
+    bar.addEventListener("keydown", (event) => {
+      const last = tabs.length - 1;
+      const next = {
+        ArrowRight: shown === last ? 0 : shown + 1,
+        ArrowLeft: shown === 0 ? last : shown - 1,
+        Home: 0,
+        End: last,
+      }[event.key];
+      if (event.key === " ") tabs[shown].click();
+      else if (next === undefined) return;
+      else {
+        tabs[next].focus();
+        tabs[next].click();
+      }
+      event.preventDefault();
+    });
+    // A link to a screen opens it, from another page or from this one.
+    addEventListener("hashchange", () => {
+      const index = named();
+      if (index >= 0) show(index);
+    });
+    show(Math.max(0, named()));
+  }
+</script>
+
+<style>
+  .examples-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.25rem;
+    margin-block: 1.5rem 1rem;
+    padding: 0.25rem;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 0.875rem;
+    background: var(--lt-bg-surface);
+  }
+  .examples-tabs a {
+    display: grid;
+    gap: 0.125rem;
+    align-content: start;
+    padding: 0.625rem 0.875rem;
+    border-radius: 0.625rem;
+    color: var(--lt-text-muted);
+    line-height: 1.35;
+    text-decoration: none;
+  }
+  .examples-tabs strong {
+    color: var(--lt-text);
+    font-size: var(--sl-text-sm);
+    font-weight: 600;
+  }
+  .examples-tabs small {
+    font-size: var(--sl-text-xs);
+  }
+  .examples-tabs a:hover {
+    background: color-mix(in srgb, var(--lt-bg-elevated) 60%, transparent);
+  }
+  .examples-tabs a[aria-selected="true"] {
+    background: var(--lt-bg-elevated);
+    box-shadow: inset 0 -2px 0 var(--lt-accent);
+  }
+  .examples-tabs a:focus-visible {
+    outline: 2px solid var(--lt-accent);
+    outline-offset: 1px;
+  }
+
+  /* The tab names the screen, so its heading is left to links and screen readers. */
+  .examples[data-examples="tabs"] :global(section > .sl-heading-wrapper:first-child),
+  .examples[data-examples="tabs"] :global(section > h2:first-child) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .examples :global(section > :first-child),
+  .examples :global(section > :first-child :is(h2)) {
+    scroll-margin-top: calc(var(--sl-nav-height) + 8rem);
+  }
+  .examples :global(section[role="tabpanel"]) {
+    position: relative;
+  }
+
+  @media (max-width: 50rem) {
+    .examples-tabs {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>

@@ -6,12 +6,14 @@ interface Props {
   name: string;
   title: string;
   height?: string;
+  /** Loads the demo only once it comes near the view. */
+  lazy?: boolean;
 }
-const { name, title, height = "28rem" } = Astro.props;
+const { name, title, height = "28rem", lazy = false } = Astro.props;
 ---
 
 <div class="demo not-content">
-  <iframe data-demo={name} title={title} src={`/demo/${name}/`} style={`height: ${height}`}></iframe>
+  <iframe data-demo={name} title={title} src={`/demo/${name}/`} loading={lazy ? "lazy" : undefined} style={`height: ${height}`}></iframe>
 </div>
 
 <style>

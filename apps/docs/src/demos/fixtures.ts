@@ -531,14 +531,19 @@ export function createAudioHost(
   };
 }
 
-/** Lightweight requestAnimationFrame playhead transport for the shared-session demo. */
-export function createClockTransport(durationTicks: number): TimelineTransport & {
+/** A playhead that runs on animation frames, for the demos that play no media. */
+export interface ClockTransport extends TimelineTransport {
+  /** Plays at `rate` times normal speed from here on. */
+  setRate(rate: number): void;
   dispose(): void;
-} {
+}
+
+export function createClockTransport(durationTicks: number): ClockTransport {
   let state: TransportState = { playing: false, presentedTick: 0, requestedTick: null };
   let frame = 0;
   let anchorTime = 0;
   let anchorTick = 0;
+  let rate = 1;
   const listeners = new Set<(next: TransportState) => void>();
 
   const emit = (next: TransportState) => {
@@ -549,7 +554,7 @@ export function createClockTransport(durationTicks: number): TimelineTransport &
   const step = (now: number) => {
     if (!state.playing) return;
     const elapsedSec = Math.max(0, (now - anchorTime) / 1000);
-    const tick = Math.min(durationTicks, anchorTick + Math.round(elapsedSec * hz));
+    const tick = Math.min(durationTicks, anchorTick + Math.round(elapsedSec * rate * hz));
     if (tick >= durationTicks) {
       emit({ playing: false, presentedTick: durationTicks, requestedTick: null });
       return;
@@ -581,6 +586,11 @@ export function createClockTransport(durationTicks: number): TimelineTransport &
       anchorTick = clamped;
       anchorTime = performance.now();
       emit({ playing: state.playing, presentedTick: clamped, requestedTick: null });
+    },
+    setRate(next) {
+      anchorTick = state.presentedTick;
+      anchorTime = performance.now();
+      rate = next;
     },
     dispose() {
       cancelAnimationFrame(frame);

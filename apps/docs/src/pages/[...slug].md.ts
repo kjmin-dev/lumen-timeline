@@ -58,6 +58,7 @@ function toPlainMarkdown(body: string): string {
       .replace(/^\{\/\*[\s\S]*?\*\/\}$/gm, "")
       .replace(/^<!--[\s\S]*?-->$/gm, "")
       .replace(/^<Demo .*\/>$/gm, "")
+      .replace(/^<\/?Examples?\b[^>]*>$/gm, "")
       .replace(/^The live (?:timeline|example) above .*$/gm, "")
       .replace(/^<PackageMatrix \/>$/gm, () => packagesMarkdown(PACKAGE_LIST))
       .replace(/<figure class="arch-diagram[\s\S]*?<\/figure>/g, ARCH_MERMAID)

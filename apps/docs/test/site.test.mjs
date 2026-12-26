@@ -49,6 +49,7 @@ describe("built documentation site", () => {
       "ko/live/index.html",
       "demo/studio/index.html",
       "demo/sync/index.html",
+      "demo/race/index.html",
       "demo/dubbing/index.html",
       "demo/podcast/index.html",
       "demo/session/index.html",
@@ -92,6 +93,19 @@ describe("built documentation site", () => {
     );
     assert.match(timelineMd, /^import \{ Timeline \} from "@lumen-timeline\/react";$/m);
 
+    // The example screens' tabs leave their headings and words.
+    const examplesMd = await readFile(join(dist, "examples.md"), "utf8");
+    assert.doesNotMatch(examplesMd, /<\/?(?:Examples?|Demo)\b/);
+    assert.deepEqual(
+      [...examplesMd.matchAll(/^## (.*)$/gm)].map((match) => match[1]),
+      [
+        "Race strategy simulator",
+        "Transcript-driven podcast editor",
+        "Multitrack music session",
+        "AI dubbing studio",
+      ],
+    );
+
     // Framework tabs: synced Starlight tabs on the page, labelled code blocks in plain Markdown.
     const tabLabels = ["Vanilla", "React", "Svelte", "SolidJS", "Vue"];
     for (const page of [
@@ -118,7 +132,7 @@ describe("built documentation site", () => {
   });
 
   it("inlines demo frames with srcdoc and preloads island modules", async () => {
-    for (const name of ["studio", "sync", "dubbing", "podcast", "session"]) {
+    for (const name of ["studio", "sync", "race", "dubbing", "podcast", "session"]) {
       const demoHtml = await readFile(join(dist, "demo", name, "index.html"), "utf8");
       assert.match(demoHtml, /<link rel="modulepreload" href="\/_astro\//);
     }
@@ -133,7 +147,7 @@ describe("built documentation site", () => {
     }
     for (const page of ["examples/index.html", "ko/examples/index.html"]) {
       const html = await readFile(join(dist, page), "utf8");
-      for (const name of ["dubbing", "podcast", "session"]) {
+      for (const name of ["race", "podcast", "session", "dubbing"]) {
         assert.ok(html.includes(`<iframe data-demo="${name}" srcdoc="`), `${page}: ${name}`);
       }
     }
@@ -296,8 +310,41 @@ describe("built documentation site", () => {
           timeout: 5000,
         });
 
-      // 4. The three example screens on /examples/: an edit in each reaches its panels
+      // 4. The example screens on /examples/, one tab at a time: an edit in each reaches its panels
+      const requested = [];
+      page.on("request", (request) => requested.push(request.url()));
       await page.goto(`${server.url}/examples/`, { waitUntil: "domcontentloaded" });
+      const tab = (name) => page.getByRole("tab", { name });
+      const shown = () =>
+        page.locator(".examples section").evaluateAll((all) => all.map((one) => !one.hidden));
+      assert.deepEqual(await page.getByRole("tab").locator("strong").allTextContents(), [
+        "Race strategy",
+        "Podcast editor",
+        "Music session",
+        "Dubbing studio",
+      ]);
+      assert.deepEqual(await shown(), [true, false, false, false]);
+      const race = page.frameLocator('iframe[data-demo="race"]');
+      await race.locator('[data-demo-ready="race"]').waitFor({ timeout: 20000 });
+      // Only the tab in sight has loaded its screen.
+      assert.deepEqual(
+        await page.locator(".examples iframe").evaluateAll((all) => all.map((f) => f.dataset.demo)),
+        ["race"],
+      );
+      const screens = () =>
+        requested.filter((url) => /\/(?:PodcastEditor|MusicSession|DubbingStudio)\b/.test(url));
+      assert.deepEqual(screens(), []);
+      await race.locator("[data-example-play]").click();
+      await race.locator('[data-example-play][aria-label="Pause"]').waitFor({ timeout: 5000 });
+      // Leaving the tab pauses it, and coming back finds it as it was.
+      await tab("Dubbing studio").click();
+      assert.deepEqual(await shown(), [false, false, false, true]);
+      assert.equal(new URL(page.url()).hash, "#ai-dubbing-studio");
+      assert.equal(
+        await race.locator("[data-example-play]").getAttribute("aria-label"),
+        "Play",
+        "a screen out of sight is paused",
+      );
       const dubbing = page.frameLocator('iframe[data-demo="dubbing"]');
       await dubbing.locator('[data-demo-ready="dubbing"]').waitFor({ timeout: 20000 });
       assert.equal(await dubbing.locator("[data-dub-count]").textContent(), "9 lines");
@@ -319,6 +366,11 @@ describe("built documentation site", () => {
       await dubbing.locator('[data-dub-lang="ko"]').click();
       assert.equal(await dubbing.locator("[data-dub-count]").textContent(), "9 lines");
 
+      // The arrow keys go round the tabs.
+      await tab("Dubbing studio").press("ArrowRight");
+      assert.deepEqual(await shown(), [true, false, false, false]);
+      await page.keyboard.press("ArrowRight");
+      assert.equal(await tab("Podcast editor").getAttribute("aria-selected"), "true");
       const podcast = page.frameLocator('iframe[data-demo="podcast"]');
       await podcast.locator('[data-demo-ready="podcast"]').waitFor({ timeout: 20000 });
       const words = await podcast.locator("[data-word]").count();
@@ -328,6 +380,11 @@ describe("built documentation site", () => {
       await podcast.locator('button[aria-label="Undo"]').click();
       assert.equal(await podcast.locator("[data-word]").count(), words);
 
+      // A link names a screen, in either language, and the landing page's cards use it.
+      await page.goto(`${server.url}/ko/`, { waitUntil: "domcontentloaded" });
+      await page.locator('a[href="/ko/examples/#멀티트랙-음악-세션"]').click();
+      await page.waitForURL("**/ko/examples/**");
+      assert.equal(await tab("음악 세션").getAttribute("aria-selected"), "true");
       const session = page.frameLocator('iframe[data-demo="session"]');
       await session.locator('[data-demo-ready="session"]').waitFor({ timeout: 20000 });
       assert.equal(await session.locator(".lt-take").count(), 3);

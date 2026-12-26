@@ -1676,3 +1676,254 @@
     min-width: 40px;
   }
 }
+
+/* ------------------------------------------------------------- race strategy */
+
+.race {
+  --race-gutter: 124px;
+}
+
+.race-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 336px;
+  height: 328px;
+}
+
+/* The race is run at night, whatever the page's scheme. */
+.race-circuit {
+  position: relative;
+  min-width: 0;
+  background: #07090f;
+}
+
+.race-circuit canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.race-tower {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-left: 1px solid var(--ex-line);
+}
+
+.race-tower header,
+.race-tower li button {
+  display: grid;
+  grid-template-columns: 18px 3px minmax(0, 1fr) 58px 62px;
+  gap: 10px;
+  align-items: center;
+  padding: 0 16px;
+}
+
+.race-tower header {
+  height: 34px;
+  color: var(--ex-faint);
+  font-size: 11.5px;
+}
+
+.race-tower header span:first-child {
+  grid-column: 1 / 4;
+}
+
+.race-tower header span:not(:first-child) {
+  text-align: right;
+}
+
+.race-tower ol {
+  position: relative;
+  display: grid;
+  flex: 1;
+  grid-auto-rows: 1fr;
+  margin: 0;
+  padding: 0 0 6px;
+  list-style: none;
+}
+
+.race-tower li {
+  min-height: 0;
+}
+
+.race-tower li button {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.race-tower li button:hover {
+  background: var(--ex-raise);
+}
+
+.race-tower li[data-selected] button {
+  background: var(--ex-hover);
+}
+
+.race-tower li b {
+  color: var(--ex-faint);
+  font-weight: 600;
+  text-align: right;
+}
+
+.race-tower li i {
+  align-self: center;
+  height: 15px;
+  border-radius: 2px;
+}
+
+.race-tower li strong {
+  overflow: hidden;
+  font-weight: 600;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+.race-tower li span {
+  color: var(--demo-muted);
+  text-align: right;
+}
+
+.race-tower li em {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.race-tower li em[data-first] {
+  color: var(--demo-accent);
+}
+
+.race-tower li small {
+  color: var(--tone-ok);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.race-tower li small[data-gain="false"] {
+  color: var(--tone-danger);
+}
+
+.race-lcd {
+  min-width: 112px;
+}
+
+.race-lap {
+  display: inline-block;
+  min-width: 1.2em;
+}
+
+.race-neutral[aria-pressed="true"],
+.race-neutral[aria-pressed="true"]:hover:not(:disabled) {
+  background: #ffab1f;
+  color: #1d1200 !important;
+}
+
+.race-tyres i {
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--tyre);
+  border-radius: 50%;
+}
+
+.race-tyres [data-tyre="soft"] {
+  --tyre: #f2555a;
+}
+
+.race-tyres [data-tyre="medium"] {
+  --tyre: #dca92f;
+}
+
+.race-tyres [data-tyre="hard"] {
+  --tyre: #a3a8b3;
+}
+
+.race-tyres button:disabled {
+  opacity: 0.5;
+}
+
+[data-pointer] > .race-timeline .lt-surface:focus-visible {
+  outline: 0;
+}
+
+/* The chart runs over the same laps as the timeline, and is drawn with it. */
+.race-gaps {
+  display: block;
+  width: 100%;
+  height: 124px;
+  border-top: 1px solid var(--ex-line);
+}
+
+.race-timeline .lt {
+  --gutter: var(--race-gutter);
+}
+
+/* All nine rows show, and their room is there before they are laid out. */
+.race-timeline .lt-scroll {
+  height: auto;
+  min-height: 315px;
+  max-height: none;
+}
+
+.race-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding-left: 14px;
+  font-weight: 600;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.race-head::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--driver, transparent);
+}
+
+@media (max-width: 900px) {
+  .race-body {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+
+  .race-circuit {
+    height: clamp(168px, 43vw, 328px);
+  }
+
+  .race-tower {
+    border-top: 1px solid var(--ex-line);
+    border-left: 0;
+  }
+
+  .race-tower ol {
+    grid-auto-rows: 32px;
+  }
+
+  .race-keys {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .race {
+    --race-gutter: 98px;
+  }
+
+  .race-head {
+    gap: 6px;
+    padding-left: 8px;
+    font-size: 11px;
+  }
+}

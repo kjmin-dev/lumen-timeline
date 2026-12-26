@@ -38,6 +38,7 @@ import {
   sec,
   sourceAt,
   splitAtPlayhead,
+  usePauseWhenHidden,
   useTimelineView,
   ZoomButtons,
 } from "./shared.tsx";
@@ -229,6 +230,7 @@ function useMeters(host: ExampleHost, session: ExampleSession) {
 
 function Session({ host, session }: { host: ExampleHost; session: ExampleSession }): ReactElement {
   const { editor, transport } = session;
+  usePauseWhenHidden(transport);
   const scheme = useSiteScheme();
   const { view, attach, zoom, zoomBy, viewportEvents } = useTimelineView(BASE_ZOOM);
   const snapshot = useEditorSelector(editor, (state) => state.snapshot);
