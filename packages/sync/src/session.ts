@@ -542,6 +542,10 @@ export function connectSession({
       if (disposed) return;
       off();
       transport = next;
+      // Entries and answers that wait here came from the last connection. Its sequencer may be
+      // gone, and what it said past the confirmed revision with it.
+      early.clear();
+      awaiting = null;
       off = transport.onMessage(receive);
       setStatus("connecting");
       hello();

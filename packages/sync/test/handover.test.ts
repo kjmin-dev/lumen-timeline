@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { commands } from "@lumen-timeline/core";
 import { createSequencer } from "@lumen-timeline/sync";
-import type { AcceptedMessage } from "@lumen-timeline/sync";
+import type { AcceptedMessage, SequencerState } from "@lumen-timeline/sync";
 import { documentOf, editorOf, network, randomEdit } from "./fixtures.ts";
+import type { Peer } from "./fixtures.ts";
 
 test("a successor sequencer resumes from the longest confirmed log and keeps every accepted entry", () => {
   const net = network({ size: 3, seed: 5, chaos: { loss: 0.1, reorder: true } });
@@ -62,6 +64,52 @@ test("a successor sequencer resumes from the longest confirmed log and keeps eve
   assert.ok(final.revision > start);
   for (const peer of net.peers)
     assert.deepEqual(documentOf(editorOf(peer).getSnapshot()), documentOf(final));
+});
+
+const mark = (peer: Peer, label: string) =>
+  editorOf(peer).dispatch(commands.addMarker({ start: 5, label }));
+const labels = (peer: Peer) =>
+  editorOf(peer)
+    .getSnapshot()
+    .markers?.map((marker) => marker.label)
+    .sort();
+/** A state as storage gives it back. */
+const stored = (state: SequencerState | null): SequencerState => {
+  assert.ok(state);
+  return structuredClone(state);
+};
+
+test("an entry still waiting for the one before it goes with the sequencer that sent it", () => {
+  const net = network({ size: 3 });
+  net.settle();
+  const [ana, ben, cat] = net.peers;
+  assert.ok(ana && ben && cat);
+  mark(cat, "first");
+  cat.link.flush();
+  ana.link.flush();
+  ben.link.configure({ loss: 1 });
+  ben.link.flush();
+  ben.link.configure({ loss: 0 });
+  // Only Ben hears of the second, which he cannot apply without the first.
+  mark(cat, "lost");
+  cat.link.flush();
+  ben.link.flush();
+  assert.deepEqual([ana.session.revision, ben.session.revision], [1, 0]);
+  for (const peer of [ana, ben, cat]) {
+    peer.session.disconnect();
+    peer.close();
+  }
+  cat.session.dispose();
+  net.peers.pop();
+  net.setSequencer(createSequencer({ id: "tidal", project: stored(ana.session.state()) }));
+  for (const peer of net.peers) net.relink(peer);
+  // Ben has the first entry before the new sequencer has a second of its own.
+  for (const peer of [ana, ben, ana, ben]) peer.link.flush();
+  mark(ana, "second");
+  ana.link.flush();
+  net.settle();
+  assert.deepEqual(labels(ana), ["first", "second"]);
+  assert.deepEqual(labels(ben), ["first", "second"]);
 });
 
 test("the core neither depends on nor imports the sync package", () => {
