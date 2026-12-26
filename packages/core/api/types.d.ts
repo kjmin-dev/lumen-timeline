@@ -35,7 +35,8 @@ export type ContentBounds = {
 };
 /**
  * A direct media stream binding for a clip that does not list candidate takes.
- * `sourceAtContentZero` defaults to zero.
+ * `sourceAtContentZero` defaults to zero. The editor preserves additional JSON
+ * fields without interpreting them.
  */
 export interface ClipSource {
     readonly assetId: string;

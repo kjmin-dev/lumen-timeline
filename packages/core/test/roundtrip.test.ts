@@ -2,7 +2,7 @@
 // included, and what each commit forwards does the same in a second editor.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { commands, createEditor } from "@lumen-timeline/core";
+import { commands, createEditor, migrateProject } from "@lumen-timeline/core";
 import type { Clip, Editor, Project } from "@lumen-timeline/core";
 import { commit } from "./support.ts";
 
@@ -23,6 +23,24 @@ const project = (more: Partial<Project> = {}): Project => ({
   ...more,
 });
 const saved = (e: Editor): Project => JSON.parse(JSON.stringify(e.getSnapshot()));
+test("a clip source keeps its other JSON fields", () => {
+  const source = { assetId: "x", streamId: "s", channel: 2, map: { left: [0] } };
+  const from = project({ clips: [clip("a", 0, { source })] });
+  const e = createEditor({ project: from });
+  assert.deepEqual(e.getSnapshot().clips[0]?.source, source);
+  assert.deepEqual(migrateProject(from).project.clips[0]?.source, source);
+  // A later schema opens read-only with its fields as written.
+  const later = createEditor({ project: { ...from, schemaVersion: 4 } });
+  assert.deepEqual(later.getSnapshot().clips[0]?.source, source);
+  // A command's source is copied, so the host's object stays its own.
+  const own = { assetId: "y", streamId: "s", map: { left: [1] } };
+  commit(e.dispatch(commands.updateClip({ clipId: "a", source: own })));
+  own.map.left[0] = 9;
+  assert.deepEqual(e.getSnapshot().clips[0]?.source, { ...own, map: { left: [1] } });
+  commit(e.history.undo());
+  assert.deepEqual(e.getSnapshot().clips[0]?.source, source);
+});
+
 test("undo reads keys named like object members as ordinary fields", () => {
   const plugins = [{ namespace: "note", version: 1, fields: { text: { type: "text" } } }] as const;
   for (const key of ["constructor", "toString", "__proto__"]) {
