@@ -1689,14 +1689,23 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     editor.session.select(clip ? [clip.id] : []);
     if (clip) reveal(clip.id);
   });
-  listen(play, "click", async () => {
+  async function togglePlay(): Promise<void> {
     try {
       if (transport.snapshot().playing) transport.pause();
       else await transport.play();
     } catch (error) {
       message.textContent = errorMessage(error);
     }
-  });
+  }
+  listen(play, "click", togglePlay);
+  // Space plays from the surface and the ruler, which have no use of their own for it.
+  for (const target of [surface, ruler])
+    listen(target, "keydown", (e) => {
+      if (!shortcuts || e.key !== " " || e.target !== target || e.isComposing) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      if (!e.repeat) void togglePlay();
+    });
   listen(zoomIn, "click", () => zoom(width / 2, 1.5));
   listen(zoomOut, "click", () => zoom(width / 2, 1 / 1.5));
   listen(pan, "input", () => {

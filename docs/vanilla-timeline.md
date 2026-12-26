@@ -337,6 +337,7 @@ Snapping options: `snap: { gridTicks, tolerancePx, neighbors, playhead, markers 
 Keyboard and numeric controls:
 
 - Numeric edit: choose **Move**, **Trim start**, or **Trim end**, enter a signed delta in seconds, and activate **Apply**. **Speed** takes a percentage (starting from the clip's own) and applies one `retimeClip` keeping clip start.
+- `Space` plays or pauses while the clip surface or ruler is focused. Buttons and fields keep their own `Space`.
 - Clip surface focused: `Left`/`Right` nudges one grid interval; `S` splits at the playhead and selects the new right-hand clip.
 - History: `Ctrl/Command-Z` undoes; `Ctrl/Command-Shift-Z` or `Ctrl-Y` redoes. Both work from any control in the view. Text entry and IME composition keep native shortcuts.
 - Physical-key shortcuts: on non-Latin scripts (e.g. Korean 2-Set `ㄴ`, Russian `ы`), `S`, `M`, `T`, `R`, brackets, and `Ctrl/Command` with `Z`, `A`, `C`, `X`, `V`, or `D` follow the physical key. Latin layouts (Dvorak, AZERTY) keep their own letters.
@@ -361,7 +362,7 @@ With the clip surface focused:
 - **Clipboard.** Held in memory per editor and shared by its views; the system clipboard is untouched. `Ctrl/Command-C` and `X` stay native while page text is selected.
 - **Limits.** `readOnly` keeps selecting and copying. `shortcuts: false` leaves the keys to the host, which can call the `view` methods.
 
-`npm run verify:editing` (pass `firefox` or `webkit` to `node examples/vanilla/verify-editing.mjs`) checks these keys and methods, and that text entry, selected text, `readOnly`, and `shortcuts: false` are left alone.
+`npm run verify:editing` (pass `firefox` or `webkit` to `node examples/vanilla/verify-editing.mjs`) checks these keys and methods and `Space`, and that text entry, selected text, `readOnly`, and `shortcuts: false` are left alone.
 
 ### Screen readers and input methods
 

@@ -1,5 +1,5 @@
 // Editing whole clips from the keyboard: delete, copy, cut,
-// paste and duplicate. Each check also covers where the keys must do nothing: text entry, selected page
+// paste and duplicate, and playing with the space bar. Each check also covers where the keys must do nothing: text entry, selected page
 // text, read-only views and hosts that take the shortcuts themselves.
 // Usage: node examples/vanilla/verify-editing.mjs [chromium|firefox|webkit]   (build first)
 import assert from "node:assert/strict";
@@ -240,6 +240,22 @@ try {
   now = await state();
   assert.deepEqual([now.selected.length, now.undo], [original.length, 0]);
   console.log(engine + ": select all takes every clip");
+
+  // Space.
+  await surface.focus();
+  await press("Space");
+  assert.equal((await state()).playing, true);
+  await page.locator(".lt-ruler").focus();
+  await press("Space");
+  assert.equal((await state()).playing, false);
+  const snap = page.getByRole("button", { name: "Snap", exact: true });
+  await snap.focus();
+  await press("Space");
+  assert.equal(await snap.getAttribute("aria-pressed"), "false", "a button keeps its Space");
+  await page.locator('.lt-label[data-track-id="t0"]').focus();
+  await press("Space");
+  assert.equal((await state()).playing, false);
+  console.log(engine + ": Space plays and pauses from the surface and the ruler alone");
 
   assert.deepEqual(errors, []);
   console.log(engine + ": editing verification passed");
