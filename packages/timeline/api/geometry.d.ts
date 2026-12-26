@@ -40,7 +40,22 @@ export declare const tickAt: (x: number, view: Viewport) => Tick;
 export declare const pixelAt: (tick: Tick, view: Viewport) => number;
 export declare function viewport(startTick: Tick, pixelsPerSecond: number, width: number, duration: Tick): Viewport;
 export declare function zoomAt(view: Viewport, x: number, factor: number, width: number, duration: Tick): Viewport;
+/** The zoom by `factor` that takes the tick at `x` to `to`, as a pinch that also moves does. */
+export declare function pinchAt(view: Viewport, x: number, to: number, factor: number, width: number, duration: Tick): Viewport;
+type Wheel = Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode">;
+/** A wheel event's movement in CSS pixels, whichever unit the browser reports. */
+export declare function wheelPixels(event: Wheel): {
+    readonly x: number;
+    readonly y: number;
+};
+/**
+ * The zoom one wheel event asks for. A trackpad pinch arrives as many small
+ * deltas and follows the fingers; a notch of a mouse wheel is one large delta,
+ * held to a fixed step.
+ */
+export declare function wheelZoom(pixels: number): number;
 export declare function pack(clips: readonly Span[], laneH?: number, inset?: number): Packed;
 export declare function rectangle<C extends Span>(clip: C, lane: number, rowTop: number, view: Viewport, width: number, laneH?: number, inset?: number): Box<C>;
 export declare function hit<C extends Span>(boxes: readonly Box<C>[], x: number, y: number): Box<C> | undefined;
 export declare function formatTime(tick: Tick): string;
+export {};
