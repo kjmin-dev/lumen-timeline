@@ -14,7 +14,7 @@ Packages compile to plain JavaScript with no JSX or template compiler.
 Shared rules:
 
 - **After client mount.** Mounts once the framework attaches its element, never on the server. SSR renders the element and panels with no view and no subscriptions.
-- **Options.** Options (`chrome`, `theme`, `layout`, `labels`, `readOnly`, `shortcuts`, `formatTime`, `gridSpacing`, `clipStyle`, `renderTrackHeader`, `renderOverlay`, `events`, `edgeMode`, `snap`, `waveforms`, `pixelsPerSecond`, `startTick`) reach [`view.update`](vanilla-timeline.md), which skips equal values—inline object literals are free. Changing `editor`, `transport`, `renderer`, or `streams` disposes and remounts the view, so keep `streams` stable rather than creating it inline. `pixelsPerSecond`, `startTick`, and `edgeMode` apply only when changed by the host, preserving user pan, zoom, and edge mode.
+- **Options.** Options (`chrome`, `theme`, `layout`, `labels`, `readOnly`, `shortcuts`, `formatTime`, `gridSpacing`, `clipStyle`, `renderTrackHeader`, `renderOverlay`, `events`, `edgeMode`, `followPlayhead`, `snap`, `waveforms`, `pixelsPerSecond`, `startTick`) reach [`view.update`](vanilla-timeline.md), which skips equal values—inline object literals are free. Changing `editor`, `transport`, `renderer`, or `streams` disposes and remounts the view, so keep `streams` stable rather than creating it inline. `pixelsPerSecond`, `startTick`, and `edgeMode` apply only when changed by the host, preserving user pan, zoom, and edge mode.
 - **Fields.** Selectors read editor [watched state](headless-editing.md#watching-state) (`{ snapshot, selection, history }`) or the transport snapshot, updating only when `Object.is` or a custom comparator (such as `shallowEqual` from `@lumen-timeline/core`) detects a change. Editor-only panels stay idle during playback.
 - **Unmount.** Releases DOM, observers, animation-frame callbacks, GPU context, and all view/selector subscriptions. Leaves editor document, selection, and history untouched.
 
@@ -69,7 +69,7 @@ export function Workspace({ editor, transport, tiles }) {
 }
 ```
 
-- **`<Timeline {...options}>`** renders a `div` and mounts the view in a layout effect. Accepts every `mountTimeline` option plus `className` and `style`. `ref` receives `TimelineView` (`reveal`, `setViewport`, `hitTest`), or `null` on disposal.
+- **`<Timeline {...options}>`** renders a `div` and mounts the view in a layout effect. Accepts every `mountTimeline` option plus `className` and `style`. `ref` receives `TimelineView` (`reveal`, `setViewport`, `pasteClips`), or `null` on disposal.
 - **`useEditorSelector(editor, select, isEqual)`** subscribes via `useSyncExternalStore`. Inline selectors are safe; equal results keep the previous identity and skip re-renders.
 - **`useTransportSelector(transport, select, isEqual)`** works the same for any `{ snapshot(), subscribe() }` source. Transports notify every playback frame, so select only what the panel shows.
 - **`<TimelineProvider editor transport>`** / **`useTimelineContext()`** pass the host's editor and transport to descendants. `useTimelineContext` throws outside a provider.

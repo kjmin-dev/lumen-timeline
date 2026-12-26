@@ -16,6 +16,13 @@ export function isTag<K extends keyof HTMLElementTagNameMap>(
   );
 }
 
+/** The window of a node's document, which may be another frame's. */
+export function windowOf(node: Node): Window & typeof globalThis {
+  const win = node.ownerDocument?.defaultView;
+  if (!win) throw new Error("Mount the timeline in a document with a window");
+  return win;
+}
+
 /** Finds an element of the view's own template, which always contains it. */
 export function element<K extends keyof HTMLElementTagNameMap>(
   root: ParentNode,

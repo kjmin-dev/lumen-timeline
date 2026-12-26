@@ -1,7 +1,8 @@
 import { commands } from "@lumen-timeline/core";
 import type { EditResult, Editor, Track } from "@lumen-timeline/core";
 import type { ResolvedChrome, ResolvedUiLabels } from "./config.ts";
-import { shortcutKey } from "./dom.ts";
+import { shortcutKey, windowOf } from "./dom.ts";
+import { edgeStep } from "./geometry.ts";
 import type { TrackHeaderRenderer } from "./types.ts";
 
 /** A track row as the header list needs it, in content CSS pixels. */
@@ -151,8 +152,6 @@ interface Drag {
 
 /** Below this distance in CSS pixels a press stays a click or double-click. */
 const dragThreshold = 4;
-/** The fastest auto-scroll, in CSS pixels per frame. */
-const maxScrollStep = 14;
 
 /**
  * The track header list: one virtualized header per visible row, inline rename,
@@ -163,9 +162,7 @@ export function createTrackHeaders(options: TrackHeaderOptions): TrackHeaders {
   const { root, list, pin, scroll, editor, signal } = options;
   const { rows, chrome, readOnly, shortcuts, uiLabels, renderer, report, announce } = options;
   const doc = list.ownerDocument;
-  const windowProxy = doc.defaultView;
-  if (!windowProxy) throw new Error("Mount the timeline in a document with a window");
-  const win = windowProxy;
+  const win = windowOf(list);
   // One header per visible row, kept by row index at its place in the scrolled
   // content. A vertical scroll moves the list and changes a header only where a
   // row comes into view or leaves it.
@@ -574,9 +571,7 @@ export function createTrackHeaders(options: TrackHeaderOptions): TrackHeaders {
       dropLine.hidden = !moves;
       if (moves) dropLine.style.transform = "translateY(" + (boundaryOf(slot, all) - top) + "px)";
     }
-    const edge = Math.min(32, height / 4);
-    const depth = y < edge ? y - edge : y > height - edge ? y - (height - edge) : 0;
-    scrollStep = edge > 0 ? Math.max(-1, Math.min(1, depth / edge)) * maxScrollStep : 0;
+    scrollStep = edgeStep(y, height);
     if (scrollStep && !scrollFrame) scrollFrame = win.requestAnimationFrame(autoScroll);
   }
 

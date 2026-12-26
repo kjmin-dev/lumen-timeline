@@ -123,6 +123,23 @@ export interface TimelineLabels {
   readonly clipEdited?: string | undefined;
   /** Announced after several clips move at once. `{count}` is filled in. Defaults to "{count} clips moved". */
   readonly clipsMoved?: string | undefined;
+  /**
+   * How the announcements below name several clips, in place of `{clips}`; a
+   * single clip goes by its name. `{count}` is filled in. Defaults to "{count} clips".
+   */
+  readonly clipCount?: string | undefined;
+  /** Announced after clips are deleted. Defaults to "{clips} deleted". */
+  readonly clipsDeleted?: string | undefined;
+  /** Announced after clips are copied. Defaults to "{clips} copied". */
+  readonly clipsCopied?: string | undefined;
+  /** Announced after clips are cut. Defaults to "{clips} cut". */
+  readonly clipsCut?: string | undefined;
+  /** Announced after clips are pasted. Defaults to "{clips} pasted". */
+  readonly clipsPasted?: string | undefined;
+  /** Announced after clips are duplicated. Defaults to "{clips} duplicated". */
+  readonly clipsDuplicated?: string | undefined;
+  /** Announced after every clip is selected at once. Defaults to "{clips} selected". */
+  readonly clipsSelected?: string | undefined;
   /** Announced after an undo from the view. Defaults to "Undone". */
   readonly undone?: string | undefined;
   /** Announced after a redo from the view. Defaults to "Redone". */
@@ -381,9 +398,10 @@ export interface TimelineEvents {
   /** The user switched edge drags between trimming and stretching. */
   readonly onEdgeModeChange?: ((mode: EdgeMode) => void) | undefined;
   /**
-   * The view started or stopped keeping a live transport's edge in sight. It
-   * stops when the user pans away and starts again on `followEdge()` or when
-   * the transport returns to the edge.
+   * The view started or stopped keeping a live transport's edge, or with
+   * `followPlayhead` the playhead, in sight. It stops when the user pans away
+   * and starts again on `followEdge()`, when the transport returns to the edge,
+   * or when playback starts.
    */
   readonly onFollowChange?: ((following: boolean) => void) | undefined;
 }
@@ -477,6 +495,13 @@ export interface TimelineOptions {
    */
   readonly edgeMode?: EdgeMode | undefined;
   /**
+   * Pages the view along with the playhead during playback. A pan stops it
+   * until playback starts again or `followEdge()` is called. Defaults to
+   * `false`: the viewport moves only when the user or the host moves it. A
+   * live transport's edge is followed either way.
+   */
+  readonly followPlayhead?: boolean | undefined;
+  /**
    * The drawing backend. `auto`, the default, draws through WebGL2 on a
    * hardware GPU and through Canvas 2D where WebGL2 is missing or would run on
    * a software rasterizer. `webgl2` uses WebGL2 wherever it exists. `webgpu`
@@ -515,6 +540,7 @@ export type TimelineUpdate = Pick<
   | "renderOverlay"
   | "events"
   | "edgeMode"
+  | "followPlayhead"
 >;
 
 export interface TimelineDiagnostics {
@@ -548,7 +574,7 @@ export interface TimelineDiagnostics {
   readonly aggregatedClips: number;
   /** Labels rasterized into the label atlas since the view mounted. */
   readonly labelsRasterized: number;
-  /** Whether the view keeps a live transport's edge in sight. */
+  /** Whether the view keeps a live transport's edge, or a followed playhead, in sight. */
   readonly following: boolean;
 }
 
@@ -620,9 +646,31 @@ export interface TimelineView {
   getDiagnostics(): TimelineDiagnostics;
   /**
    * Keeps a live transport's edge in sight again, after the user panned away:
-   * the view pages forward as the edge moves past its right side.
+   * the view pages forward as the edge moves past its right side. With
+   * `followPlayhead` it does the same for the playhead of any other transport.
    */
   followEdge(): void;
+  /**
+   * Deletes the selected clips in one undoable edit, as Delete does. This and
+   * the next four return whether they did anything: not without clips to act
+   * on, not for a refused edit, whose reason shows in the status line, and
+   * apart from `copyClips` not in `readOnly`.
+   */
+  deleteClips(): boolean;
+  /**
+   * Copies the selected clips for `pasteClips`, in this page and for views of
+   * the same editor. An open clip is copied closed, as long as it is now.
+   */
+  copyClips(): boolean;
+  /** Copies the selected clips and deletes them in one undoable edit. */
+  cutClips(): boolean;
+  /**
+   * Adds the copied clips in one undoable edit and selects them: the earliest
+   * starts at the playhead, and the others keep their distance and tracks.
+   */
+  pasteClips(): boolean;
+  /** Adds copies of the selected clips right after them, and selects the copies. */
+  duplicateClips(): boolean;
   /** Releases this mount's DOM, observers and subscriptions. The host owns the editor and transport. */
   dispose(): void;
 }

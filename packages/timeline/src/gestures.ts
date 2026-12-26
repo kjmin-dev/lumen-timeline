@@ -15,10 +15,12 @@ import type {
   TickRange,
 } from "@lumen-timeline/core";
 import type { ResolvedChrome, ResolvedUiLabels } from "./config.ts";
-import { element, isTag, shortcutKey, tagName } from "./dom.ts";
+import { element, isTag, shortcutKey, tagName, windowOf } from "./dom.ts";
 import { fillTemplate } from "./track-headers.ts";
 import type { Listen } from "./dom.ts";
 import type { TouchPan } from "./touch.ts";
+import type { ClipActions } from "./clip-actions.ts";
+import { edgeStep } from "./geometry.ts";
 import type { Box, Span, Viewport } from "./geometry.ts";
 import type {
   EdgeMode,
@@ -56,11 +58,22 @@ export interface PointerInfo {
   readonly x: number;
   readonly y: number;
   readonly width: number;
+  readonly height: number;
   readonly tick: Tick;
+  /** The height in the scrolled rows, in CSS pixels. */
+  readonly top: number;
   readonly box: Box<Clip> | undefined;
   readonly trackId: string | undefined;
   /** Whether the point lies on a lane drawn as coverage. */
   readonly aggregated: boolean;
+}
+
+/** The part of the rows a marquee covers, in ticks and in CSS pixels of the scrolled rows. */
+export interface MarqueeArea {
+  readonly start: Tick;
+  readonly end: Tick;
+  readonly top: number;
+  readonly bottom: number;
 }
 
 export interface EditingOptions {
@@ -74,6 +87,12 @@ export interface EditingOptions {
   readonly touch: TouchPan;
   readonly getView: () => Viewport;
   readonly setGhost: (clips: readonly Clip[]) => void;
+  readonly setMarquee: (area: MarqueeArea | null) => void;
+  /** The clips a marquee touches, in track order. */
+  readonly clipsUnder: (area: MarqueeArea) => readonly string[];
+  /** Scrolls the view by CSS pixels. Returns false when it cannot go further. */
+  readonly scrollBy: (x: number, y: number) => boolean;
+  readonly actions: ClipActions;
   readonly message: HTMLElement;
   /** Speaks a result through the view's live region. */
   readonly announce: (text: string) => void;
@@ -101,6 +120,8 @@ export interface EditingBinding {
    * under its pointer, so its preview stays what a release commits.
    */
   viewChanged(): void;
+  /** Whether a pointer drags a clip or a marquee, which holds the view still. */
+  readonly dragging: boolean;
   dispose(): void;
 }
 
@@ -125,6 +146,20 @@ interface Drag {
   at?: ClientPoint & { readonly altKey: boolean };
   /** The edit the preview shows, which a release commits, or none where it was refused. */
   command?: PreviewCommand | undefined;
+}
+
+/** A selection dragged open from empty lane space. */
+interface Marquee {
+  readonly pointer: number;
+  readonly x: number;
+  readonly y: number;
+  readonly tick: Tick;
+  readonly top: number;
+  /** The selection before the press, which a cancel brings back. */
+  readonly before: readonly string[];
+  /** The clips it adds to. */
+  readonly base: readonly string[];
+  at?: ClientPoint;
 }
 
 /**
@@ -292,6 +327,10 @@ export function bindEditing({
   touch,
   getView,
   setGhost,
+  setMarquee,
+  clipsUnder,
+  scrollBy,
+  actions,
   message,
   announce,
   formatTick,
@@ -304,6 +343,7 @@ export function bindEditing({
   events,
   edgeMode,
 }: EditingOptions): EditingBinding {
+  const win = windowOf(root);
   const toolbar = root.ownerDocument.createElement("form");
   toolbar.className = "lt-edit";
   toolbar.innerHTML = `<label><span data-op-label>Operation</span> <select aria-label="Edit operation"><option value="move">Move</option>
@@ -325,7 +365,11 @@ export function bindEditing({
   const undoButton = element(history, "[data-undo]", "button");
   const redoButton = element(history, "[data-redo]", "button");
   let drag: Drag | null = null,
+    marquee: Marquee | null = null,
     composing = false;
+  // Set while the marquee itself changes the selection.
+  let selecting = false;
+  let scrollFrame = 0;
   const playhead = (): Tick =>
     transport.snapshot().requestedTick ?? transport.snapshot().presentedTick;
 
@@ -429,16 +473,91 @@ export function bindEditing({
   // Stretching shows a column cursor, trimming the plain resize arrows.
   const edgeCursor = (): string => (edgeMode() === "stretch" ? "col-resize" : "ew-resize");
   function finish(): void {
-    const old = drag;
-    drag = null;
+    const old = drag ?? marquee;
+    const swept = marquee?.at !== undefined;
+    drag = marquee = null;
+    win.cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
     if (old && surface.hasPointerCapture(old.pointer)) surface.releasePointerCapture(old.pointer);
     setGhost([]);
+    if (swept) setMarquee(null);
     surface.style.cursor = "";
   }
   function cancel(reason = ""): void {
     if (!drag) return;
     finish();
     message.textContent = reason;
+  }
+  /** The IDs of clips that are still there, as a remote edit may have removed some. */
+  function present(ids: readonly string[]): readonly string[] {
+    if (!ids.length) return ids;
+    const live = new Set(editor.getSnapshot().clips.map((c) => c.id));
+    return ids.filter((id) => live.has(id));
+  }
+  function selectSwept(ids: readonly string[]): void {
+    const now = editor.session.getSelection();
+    if (ids.length === now.length && ids.every((id, i) => id === now[i])) return;
+    selecting = true;
+    try {
+      editor.session.select(ids);
+    } finally {
+      selecting = false;
+    }
+  }
+  // Ends a marquee and brings back the selection it replaced.
+  function cancelMarquee(): void {
+    if (!marquee) return;
+    const { before } = marquee;
+    finish();
+    selectSwept(present(before));
+  }
+  // Selects what the marquee covers while it is dragged, so a release changes nothing more.
+  function sweep(at: ClientPoint): void {
+    if (!marquee) return;
+    marquee.at = { clientX: at.clientX, clientY: at.clientY };
+    const p = point(at);
+    // Within the view: what lies past its edges is reached by scrolling.
+    const top = p.top - p.y + Math.max(0, Math.min(p.height, p.y));
+    const tick = point({
+      clientX: at.clientX - p.x + Math.max(0, Math.min(p.width, p.x)),
+      clientY: at.clientY,
+    }).tick;
+    const area = {
+      start: Math.min(marquee.tick, tick),
+      end: Math.max(marquee.tick, tick),
+      top: Math.min(marquee.top, top),
+      bottom: Math.max(marquee.top, top),
+    };
+    const base = present(marquee.base);
+    const held = new Set(base);
+    setMarquee(area);
+    selectSwept([...base, ...clipsUnder(area).filter((id) => !held.has(id))]);
+    scrollAtEdge();
+  }
+  // Scrolls while a drag holds the pointer at an edge it moved towards. The
+  // scroll itself works the drag out again, which asks for the next frame.
+  function edgeSteps(): { readonly x: number; readonly y: number } {
+    const held = drag ?? marquee;
+    if (!held?.at) return { x: 0, y: 0 };
+    const p = point(held.at);
+    const towards = (step: number, moved: number): number => (step * moved > 0 ? step : 0);
+    return {
+      x: towards(edgeStep(p.x, p.width), held.at.clientX - held.x),
+      // A trim stays on its track.
+      y:
+        drag && drag.edge !== "move"
+          ? 0
+          : towards(edgeStep(p.y, p.height), held.at.clientY - held.y),
+    };
+  }
+  function scrollAtEdge(): void {
+    const { x, y } = edgeSteps();
+    if ((!x && !y) || scrollFrame) return;
+    scrollFrame = win.requestAnimationFrame(() => {
+      scrollFrame = 0;
+      const step = edgeSteps();
+      if ((step.x || step.y) && scrollBy(step.x, step.y)) scrollAtEdge();
+    });
   }
   // Works out the edit for a pointer position and previews it.
   function show(at: NonNullable<Drag["at"]>): void {
@@ -457,6 +576,7 @@ export function bindEditing({
     if (drag.edge === "move" && !p.trackId) {
       setGhost([]);
       message.textContent = "Choose a destination track.";
+      scrollAtEdge();
       return;
     }
     const dest = drag.edge === "move" && p.trackId !== drag.anchorTrack ? p.trackId : undefined;
@@ -496,8 +616,15 @@ export function bindEditing({
     const preview = report(editor.preview(cmd, { expectedRevision: current.revision }));
     if (preview.ok) drag.command = cmd;
     setGhost(preview.ok ? preview.placements : []);
+    scrollAtEdge();
   }
   function move(e: PointerEvent): void {
+    if (marquee?.pointer === e.pointerId) {
+      // A native menu can take the release, and the pointer then comes back with no button down.
+      if (e.type === "pointermove" && !(e.buttons & 1)) return cancelMarquee();
+      if (marquee.at || Math.hypot(e.clientX - marquee.x, e.clientY - marquee.y) >= 3) sweep(e);
+      return;
+    }
     if (!drag || drag.pointer !== e.pointerId) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 3) return;
     drag.moved = true;
@@ -507,6 +634,10 @@ export function bindEditing({
   // seen works it out again, so the playhead or the view moving on since the
   // last move changes nothing.
   function release(e: PointerEvent): void {
+    if (marquee?.pointer === e.pointerId) {
+      if (marquee.at?.clientX !== e.clientX || marquee.at.clientY !== e.clientY) move(e);
+      return finish();
+    }
     if (drag?.at?.clientX !== e.clientX || drag.at.clientY !== e.clientY) move(e);
     if (!drag || drag.pointer !== e.pointerId) return;
     const { moved, anchorId, command } = drag;
@@ -527,6 +658,7 @@ export function bindEditing({
     });
   }
   function viewChanged(): void {
+    if (marquee?.at) return sweep(marquee.at);
     if (!drag?.moved || !drag.at) return;
     const { dest, at } = drag;
     if (dest !== undefined && !editor.getSnapshot().tracks.some((t) => t.id === dest))
@@ -542,7 +674,7 @@ export function bindEditing({
       finish();
       touch.add(down);
     }
-    if (drag) return;
+    if (drag || marquee) return;
     if (touch.active) {
       if (e.pointerType === "touch") touch.add(e);
       return;
@@ -554,13 +686,26 @@ export function bindEditing({
     const p = point(e),
       b = p.box;
     if (!b) {
+      const before = editor.session.getSelection();
       const press = (): void => {
-        editor.session.select([]);
+        if (!e.shiftKey) editor.session.select([]);
         events()?.onTrackClick?.({ hit: hitOf(p), x: p.x, y: p.y, originalEvent: e });
       };
       // A finger on empty space may be about to pan, which keeps the selection.
-      if (e.pointerType === "touch") touch.add(e, press);
-      else press();
+      if (e.pointerType === "touch") {
+        touch.add(e, press);
+        return;
+      }
+      press();
+      const { clientX: x, clientY: y } = e;
+      const base = e.shiftKey ? before : [];
+      try {
+        surface.setPointerCapture(e.pointerId);
+      } catch {
+        // The pointer is already gone, so there is nothing to drag.
+        return;
+      }
+      marquee = { pointer: e.pointerId, x, y, tick: p.tick, top: p.top, before, base };
       return;
     }
     const selected = editor.session.getSelection();
@@ -617,7 +762,7 @@ export function bindEditing({
     surface.style.cursor = edge === "move" ? "grabbing" : edgeCursor();
   });
   listen(surface, "pointermove", (e) => {
-    if (drag) {
+    if (drag || marquee) {
       move(e);
       return;
     }
@@ -658,6 +803,7 @@ export function bindEditing({
   for (const type of ["pointercancel", "lostpointercapture"] as const)
     listen(surface, type, (e) => {
       if (drag?.pointer === e.pointerId) cancel();
+      if (marquee?.pointer === e.pointerId) cancelMarquee();
     });
   listen(root, "compositionstart", () => {
     composing = true;
@@ -665,14 +811,42 @@ export function bindEditing({
   listen(root, "compositionend", () => {
     composing = false;
   });
+  // Text selected in the page is what a copy means, wherever the focus is.
+  const textSelected = (): boolean => {
+    const selection = root.ownerDocument.getSelection();
+    return selection?.type === "Range" && selection.toString() !== "";
+  };
+  // The keys that act on whole clips. Returns whether the key was one of them.
+  function clipKey(e: KeyboardEvent, key: string): boolean {
+    if (e.altKey || e.shiftKey) return false;
+    const edits = !readOnly();
+    if (!e.ctrlKey && !e.metaKey) {
+      if ((key !== "delete" && key !== "backspace") || !edits) return false;
+      actions.remove();
+      return true;
+    }
+    if (key === "a") actions.selectAll();
+    else if (key === "c" && !textSelected()) actions.copy();
+    else if (key === "x" && edits && !textSelected()) actions.cut();
+    else if (key === "v" && edits) actions.paste();
+    else if (key === "d" && edits) actions.duplicate();
+    else return false;
+    return true;
+  }
   listen(root, "keydown", (e) => {
     if (composing || e.isComposing || e.keyCode === 229 || isTextEntry(e.target)) return;
     if (e.key === "Escape") {
       cancel();
+      cancelMarquee();
       return;
     }
-    if (drag || readOnly() || !shortcuts()) return;
+    if (drag || marquee || !shortcuts()) return;
     const key = shortcutKey(e);
+    if (e.target === surface && clipKey(e, key)) {
+      e.preventDefault();
+      return;
+    }
+    if (readOnly()) return;
     // From any control of the view, so using the toolbar does not switch history off.
     if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
       e.preventDefault();
@@ -737,6 +911,8 @@ export function bindEditing({
   });
   const offSelection = editor.session.subscribeSelection(() => {
     cancel();
+    // Someone else's selection wins over the marquee's.
+    if (marquee && !selecting) finish();
     buttons();
   });
   const offDoc = editor.subscribe(
@@ -754,6 +930,9 @@ export function bindEditing({
     sync,
     split,
     viewChanged,
+    get dragging() {
+      return drag !== null || marquee !== null;
+    },
     dispose() {
       finish();
       history.replaceChildren();

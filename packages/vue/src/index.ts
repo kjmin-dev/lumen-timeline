@@ -61,6 +61,7 @@ const options = {
   renderOverlay: null,
   events: null,
   edgeMode: null,
+  followPlayhead: flag,
 } satisfies Record<keyof TimelineProps, unknown>;
 
 /**
@@ -93,6 +94,7 @@ export const Timeline: DefineSetupFnComponent<TimelineProps> = defineComponent(
       renderOverlay: props.renderOverlay,
       events: toRaw(props.events),
       edgeMode: props.edgeMode,
+      followPlayhead: props.followPlayhead,
     });
     function mount(): void {
       const container = element.value;
@@ -138,6 +140,7 @@ export const Timeline: DefineSetupFnComponent<TimelineProps> = defineComponent(
         () => props.renderOverlay,
         () => props.events,
         () => props.edgeMode,
+        () => props.followPlayhead,
       ],
       () => view.value?.update(update()),
     );

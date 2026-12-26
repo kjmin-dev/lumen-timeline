@@ -42,6 +42,12 @@ export declare function viewport(startTick: Tick, pixelsPerSecond: number, width
 export declare function zoomAt(view: Viewport, x: number, factor: number, width: number, duration: Tick): Viewport;
 /** The zoom by `factor` that takes the tick at `x` to `to`, as a pinch that also moves does. */
 export declare function pinchAt(view: Viewport, x: number, to: number, factor: number, width: number, duration: Tick): Viewport;
+/**
+ * How far a drag at `at`, in a view `size` CSS pixels long, scrolls it each
+ * frame: nothing away from the ends, and faster the deeper the pointer is in
+ * the last 32 pixels, or past them.
+ */
+export declare function edgeStep(at: number, size: number): number;
 type Wheel = Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode">;
 /** A wheel event's movement in CSS pixels, whichever unit the browser reports. */
 export declare function wheelPixels(event: Wheel): {

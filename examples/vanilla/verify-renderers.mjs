@@ -95,6 +95,8 @@ async function mount(renderer, expected = renderer) {
       }
     });
     const editor = createEditor({
+      // Named, so the clip a split adds has the same ID on every backend.
+      actor: "trace",
       project: {
         schemaVersion: 2,
         duration: 60 * hz,
@@ -342,7 +344,8 @@ try {
     // One edit trace through pointer and keyboard.
     await page.mouse.click((await at(page, 6, 1)).x, (await at(page, 6, 1)).y);
     await drag(page, await at(page, 6, 1), await at(page, 6.5, 1));
-    await drag(page, await at(page, 8, 1, 15), await at(page, 7.5, 1, 15));
+    // By the handle just inside the clip's end; past it lies empty lane space.
+    await drag(page, await at(page, 7.95, 1, 15), await at(page, 7.45, 1, 15));
     await run(page, () => window.fixture.transport.seek(6 * 282240000));
     await page.locator(".lt-surface").focus();
     await page.keyboard.press("s");

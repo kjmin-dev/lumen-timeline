@@ -66,6 +66,7 @@
     "verify:reusability": "node examples/vanilla/verify-reusability.mjs",
     "verify:tracks": "node examples/vanilla/verify-tracks.mjs",
     "verify:chrome": "node examples/vanilla/verify-chrome.mjs",
+    "verify:editing": "node examples/vanilla/verify-editing.mjs",
     "verify:stretch": "node examples/vanilla/verify-stretch.mjs",
     "verify:external": "node examples/vanilla/verify-external.mjs",
     "moq:tools": "node scripts/moq-tools.mjs",
