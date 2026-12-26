@@ -124,7 +124,7 @@ const transport = createLiveTransport({
 - **One source audible.** The outgoing source is muted and paused before the incoming one unmutes. Interrupted `play()` calls resolve instead of rejecting.
 - **Buffering first.** Appends fragments ahead of the playhead (nearest first) and keeps recent seconds behind it. Missing history behind the playhead is not backfilled (WebKit can paint those frames right after a seek); seeking back fetches it. `prepare(tick)` buffers target fragments before moving the element, since infinite-duration MSE clamps seeks to buffered ranges. Superseded seeks never move the element. Buffers freeze until the target frame presents (or 500 ms post-seek), dropping superseded in-flight fragments.
 - **The element's time.** Element `0` equals tick zero: `timestampOffset` is `-origin` plus 1 µs so rounding cannot push the first frame negative and drop its group.
-- **Holes.** Playback hitting a recording hole skips to the next fragment.
+- **Holes.** Playback hitting a recording hole buffers what follows and skips to it, or waits for recording to resume. Seeking into a hole lands where every track is recorded again, so the presented tick can lie past the requested one.
 - **Pausing and failing.** Pausing or playing while a seek buffers decides whether playback continues when it lands. A failed seek rejects and returns to the source shown before it.
 
 Snapshots include `source` (`"edge"` or `"past"`), `live: { edgeTick, atEdge }`, and `recorded`. The [timeline view](vanilla-timeline.md#a-live-transport) uses `live` to extend its ruler and follow the edge until the user pans.
@@ -169,7 +169,7 @@ Cloudflare's relay speaks `moq-transport`, not `moq-lite`. Set `MOQ_LISTEN_VERSI
 
 ## Verify it
 
-Each trace spawns its own relay, fixture, recorder, and server and accepts `chromium`, `firefox`, or `webkit`. CI runs all traces on all engines on `main`; PRs run all in Chromium plus `live-edge`, `live-recovery`, and `live-faults` in Firefox and WebKit.
+Each trace spawns its own relay, fixture, recorder, and server and accepts `chromium`, `firefox`, or `webkit`. CI runs all traces on all engines on `main`; PRs run all in Chromium plus `live-edge`, `live-recovery`, `live-faults`, and `live-holes` in Firefox and WebKit.
 
 | Command                        | Checks                                                                                                                                                                                                                                                    |
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -178,6 +178,7 @@ Each trace spawns its own relay, fixture, recorder, and server and accepts `chro
 | `npm run verify:live-past`     | 100 seeded seeks + 40 seeks to evicted media show only prior or target frame; 40 bursts of 5 seeks settle on the last; 100 seeded source/seek switches with stalled requests never double-play audio and keep the presented source audible while playing. |
 | `npm run verify:live-recovery` | Relay drops and restarts while following and after panning: keeps selection/position, resumes live, and matches recording holes 1:1 with index gaps.                                                                                                      |
 | `npm run verify:live-faults`   | Silent and failed decoders recover in a few seconds with one restart each; WebSocket survives 3 dropped connections without `WebSocketStream`.                                                                                                            |
+| `npm run verify:live-holes`    | Playback crosses 3 s and 11 s holes, seeks into them land after them, and playback resumes when recording does, with and without sound.                                                                                                                   |
 | `npm run verify:live-clips`    | 3 marked ranges: cut aligns to keyframe, clip starts on that frame, duration matches fragment sum, audio aligns within 1 AAC frame, clip mounts on timeline.                                                                                              |
 | `npm run verify:live-latency`  | Publish-to-draw latency and catalog clock vs. publisher hand-over (CI also tests `moq-transport-18`).                                                                                                                                                     |
 | `npm run verify:live-demo`     | Full demo stack (Chromium): idle before viewer joins, 403 on unsigned URLs, live edge, recording, clip cut, shutdown when idle.                                                                                                                           |
