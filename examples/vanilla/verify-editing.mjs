@@ -1,6 +1,6 @@
 // Editing whole clips with a real pointer and keyboard: delete, copy, cut,
-// paste and duplicate, marquee selection, and playing with the space
-// bar. Each check also covers where the keys must do nothing: text entry, selected page
+// paste and duplicate, marquee selection, playing with the space bar, and
+// drags that scroll at the view's edges. Each check also covers where the keys must do nothing: text entry, selected page
 // text, read-only views and hosts that take the shortcuts themselves.
 // Usage: node examples/vanilla/verify-editing.mjs [chromium|firefox|webkit]   (build first)
 import assert from "node:assert/strict";
@@ -75,7 +75,15 @@ try {
         pause: () => lab.set({ playing: false }),
         seek: (tick) => lab.set({ presentedTick: tick }),
       };
-      lab.editor = base;
+      // The last placement a drag previewed, which a release must commit.
+      lab.editor = {
+        ...base,
+        preview(...args) {
+          const result = base.preview(...args);
+          lab.previewed = result.ok ? result.placements[0] : null;
+          return result;
+        },
+      };
       lab.view = mountTimeline(document.querySelector("#lab"), {
         editor: lab.editor,
         transport: lab.transport,
@@ -307,6 +315,74 @@ try {
   await press("Space");
   assert.equal((await state()).playing, false);
   console.log(engine + ": Space plays and pauses from the surface and the ruler alone");
+
+  const near = (found, expected, message) =>
+    assert.ok(Math.abs(found - expected) < 0.05, `${message}: ${found}, not ${expected}`);
+  // Drags scroll at the edges, and the preview stays what a release commits.
+  await mount();
+  const settle = (condition) => page.waitForFunction(condition, null, { timeout: 10_000 });
+  const box = await surface.boundingBox();
+  const right = box.x + box.width - 4;
+  await drag(await at(6, 1), [right, box.y + 100], false);
+  await settle(() => window.lab.view.getViewport().startTick > 10 * window.lab.hz);
+  // The clip can only go so far to the right, so the pointer leaves the edge to stop.
+  await page.mouse.move(right - 200, box.y + 100);
+  const still = (await state()).start;
+  await page.evaluate(
+    () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+  );
+  assert.equal((await state()).start, still, "away from the edge the view stands still");
+  await page.mouse.up();
+  let [committed, previewed] = await run(() => [
+    window.lab.editor.getSnapshot().clips.find((c) => c.id === "b").start,
+    window.lab.previewed.start,
+  ]);
+  assert.equal(committed, previewed);
+  assert.ok(committed / 282240000 > 20);
+  // Released while the view still scrolls.
+  await mount();
+  await drag(await at(6, 1), [right, box.y + 100], false);
+  await settle(() => window.lab.view.getViewport().startTick > 5 * window.lab.hz);
+  await page.mouse.up();
+  [committed, previewed] = await run(() => [
+    window.lab.editor.getSnapshot().clips.find((c) => c.id === "b").start,
+    window.lab.previewed.start,
+  ]);
+  assert.equal(committed, previewed);
+  // Down to a track that was out of view.
+  await mount();
+  await drag(await at(6, 1), [(await at(6, 0))[0], box.y + 296], false);
+  await settle(() => {
+    const scroll = document.querySelector(".lt-scroll");
+    return scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 1;
+  });
+  await page.mouse.up();
+  assert.equal(
+    await run(() => window.lab.editor.getSnapshot().clips.find((c) => c.id === "b").trackId),
+    "t7",
+  );
+  // A press near an edge that moves away from it scrolls nothing.
+  await mount({ startTick: 5.2 * 282240000 });
+  await drag([box.x + 20, box.y + 100], [box.x + 28, box.y + 100], false);
+  await page.waitForTimeout(150);
+  near((await state()).start, 5.2, "a drag away from the edge");
+  await page.mouse.up();
+  // A marquee reaches clips that were out of view.
+  await mount();
+  await drag(await at(15, 1), [right, box.y + 10], false);
+  await settle(() => window.lab.editor.session.getSelection().includes("far"));
+  await press("Escape");
+  const stopped = (await state()).start;
+  await page.waitForTimeout(100);
+  assert.deepEqual([(await state()).start, (await state()).selected], [stopped, []]);
+  await page.mouse.up();
+  // Disposing mid-drag stops the scroll.
+  await mount();
+  await drag(await at(15, 1), [right, box.y + 10], false);
+  await run(() => window.lab.view.dispose());
+  await page.waitForTimeout(100);
+  await page.mouse.up();
+  console.log(engine + ": drags and marquees scroll at the edges and commit what they show");
 
   assert.deepEqual(errors, []);
   console.log(engine + ": editing verification passed");

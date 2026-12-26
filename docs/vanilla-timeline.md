@@ -330,6 +330,8 @@ A dashed overlay previews moves/trims; release commits exactly that preview as o
 
 **Touch.** One finger on empty space pans time and tracks; two fingers pinch-zoom and pan. A finger on a clip selects or drags it (in `readOnly`, it pans). A vertical swipe the track list cannot follow scrolls the page.
 
+**Edges.** Dragging a clip, trim, or marquee into the last 32 px of the surface scrolls it, faster near the edge. The preview scrolls along, so release still commits what it shows.
+
 **Stretch mode** changes [speed](headless-editing.md#clip-speed) instead of trimming: one `retimeClip` by duration keeps the opposite edge anchored and content intact. Toggle via the toolbar's **Stretch** switch (`chrome.stretchToggle`) or `R` on the focused clip surface; `events.onEdgeModeChange` reports changes, and `edgeMode: "stretch"` sets the initial mode. Stretch drags show a column cursor and stop where rate leaves `0.25–4` or start passes `0`. Retimed clips append their rate (e.g. `125%`).
 
 Snapping options: `snap: { gridTicks, tolerancePx, neighbors, playhead, markers }`. Nearest target within `tolerancePx` wins (tie order: playhead, marker, neighboring boundary, grid). Hold `Alt` to bypass; set `gridTicks` or `tolerancePx` to `0` to disable grid or all snapping.
@@ -362,7 +364,7 @@ Drag across empty lane space with a mouse or pen to select every clip the marque
 - **Clipboard.** Held in memory per editor and shared by its views; the system clipboard is untouched. `Ctrl/Command-C` and `X` stay native while page text is selected.
 - **Limits.** `readOnly` keeps selecting and copying. `shortcuts: false` leaves the keys to the host, which can call the `view` methods.
 
-`npm run verify:editing` (pass `firefox` or `webkit` to `node examples/vanilla/verify-editing.mjs`) checks these keys and methods, marquees, and `Space`, and that text entry, selected text, `readOnly`, and `shortcuts: false` are left alone.
+`npm run verify:editing` (pass `firefox` or `webkit` to `node examples/vanilla/verify-editing.mjs`) checks these keys and methods, marquees, `Space`, and edge scrolling, and that text entry, selected text, `readOnly`, and `shortcuts: false` are left alone.
 
 ### Screen readers and input methods
 

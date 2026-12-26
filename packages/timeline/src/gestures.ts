@@ -15,11 +15,12 @@ import type {
   TickRange,
 } from "@lumen-timeline/core";
 import type { ResolvedChrome, ResolvedUiLabels } from "./config.ts";
-import { element, isTag, shortcutKey, tagName } from "./dom.ts";
+import { element, isTag, shortcutKey, tagName, windowOf } from "./dom.ts";
 import { fillTemplate } from "./track-headers.ts";
 import type { Listen } from "./dom.ts";
 import type { TouchPan } from "./touch.ts";
 import type { ClipActions } from "./clip-actions.ts";
+import { edgeStep } from "./geometry.ts";
 import type { Box, Span, Viewport } from "./geometry.ts";
 import type {
   EdgeMode,
@@ -89,6 +90,8 @@ export interface EditingOptions {
   readonly setMarquee: (area: MarqueeArea | null) => void;
   /** The clips a marquee touches, in track order. */
   readonly clipsUnder: (area: MarqueeArea) => readonly string[];
+  /** Scrolls the view by CSS pixels. Returns false when it cannot go further. */
+  readonly scrollBy: (x: number, y: number) => boolean;
   readonly actions: ClipActions;
   readonly message: HTMLElement;
   /** Speaks a result through the view's live region. */
@@ -324,6 +327,7 @@ export function bindEditing({
   setGhost,
   setMarquee,
   clipsUnder,
+  scrollBy,
   actions,
   message,
   announce,
@@ -337,6 +341,7 @@ export function bindEditing({
   events,
   edgeMode,
 }: EditingOptions): EditingBinding {
+  const win = windowOf(root);
   const toolbar = root.ownerDocument.createElement("form");
   toolbar.className = "lt-edit";
   toolbar.innerHTML = `<label><span data-op-label>Operation</span> <select aria-label="Edit operation"><option value="move">Move</option>
@@ -362,6 +367,7 @@ export function bindEditing({
     composing = false;
   // Set while the marquee itself changes the selection.
   let selecting = false;
+  let scrollFrame = 0;
   const playhead = (): Tick =>
     transport.snapshot().requestedTick ?? transport.snapshot().presentedTick;
 
@@ -468,6 +474,8 @@ export function bindEditing({
     const old = drag ?? marquee;
     const swept = marquee?.at !== undefined;
     drag = marquee = null;
+    win.cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
     if (old && surface.hasPointerCapture(old.pointer)) surface.releasePointerCapture(old.pointer);
     setGhost([]);
     if (swept) setMarquee(null);
@@ -506,7 +514,7 @@ export function bindEditing({
     if (!marquee) return;
     marquee.at = { clientX: at.clientX, clientY: at.clientY };
     const p = point(at);
-    // Within the view: what lies past its edges is not selected.
+    // Within the view: what lies past its edges is reached by scrolling.
     const top = p.top - p.y + Math.max(0, Math.min(p.height, p.y));
     const tick = point({
       clientX: at.clientX - p.x + Math.max(0, Math.min(p.width, p.x)),
@@ -522,6 +530,32 @@ export function bindEditing({
     const held = new Set(base);
     setMarquee(area);
     selectSwept([...base, ...clipsUnder(area).filter((id) => !held.has(id))]);
+    scrollAtEdge();
+  }
+  // Scrolls while a drag holds the pointer at an edge it moved towards. The
+  // scroll itself works the drag out again, which asks for the next frame.
+  function edgeSteps(): { readonly x: number; readonly y: number } {
+    const held = drag ?? marquee;
+    if (!held?.at) return { x: 0, y: 0 };
+    const p = point(held.at);
+    const towards = (step: number, moved: number): number => (step * moved > 0 ? step : 0);
+    return {
+      x: towards(edgeStep(p.x, p.width), held.at.clientX - held.x),
+      // A trim stays on its track.
+      y:
+        drag && drag.edge !== "move"
+          ? 0
+          : towards(edgeStep(p.y, p.height), held.at.clientY - held.y),
+    };
+  }
+  function scrollAtEdge(): void {
+    const { x, y } = edgeSteps();
+    if ((!x && !y) || scrollFrame) return;
+    scrollFrame = win.requestAnimationFrame(() => {
+      scrollFrame = 0;
+      const step = edgeSteps();
+      if ((step.x || step.y) && scrollBy(step.x, step.y)) scrollAtEdge();
+    });
   }
   // Works out the edit for a pointer position and previews it.
   function show(at: NonNullable<Drag["at"]>): void {
@@ -540,6 +574,7 @@ export function bindEditing({
     if (drag.edge === "move" && !p.trackId) {
       setGhost([]);
       message.textContent = "Choose a destination track.";
+      scrollAtEdge();
       return;
     }
     const dest = drag.edge === "move" && p.trackId !== drag.anchorTrack ? p.trackId : undefined;
@@ -579,6 +614,7 @@ export function bindEditing({
     const preview = report(editor.preview(cmd, { expectedRevision: current.revision }));
     if (preview.ok) drag.command = cmd;
     setGhost(preview.ok ? preview.placements : []);
+    scrollAtEdge();
   }
   function move(e: PointerEvent): void {
     if (marquee?.pointer === e.pointerId) {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createEditor, definePlugin, TICKS_PER_SECOND as hz } from "@lumen-timeline/core";
 import type { Clip, Editor, EditorOptions, Project } from "@lumen-timeline/core";
-import { createClipActions, resolveUiLabels } from "@lumen-timeline/timeline/internal";
+import { createClipActions, edgeStep, resolveUiLabels } from "@lumen-timeline/timeline/internal";
 
 const clip = (id: string, trackId: string, start: number, extra: object = {}): Clip => ({
   id,
@@ -227,4 +227,14 @@ test("select all takes every clip", () => {
   assert.equal(actions.selectAll(), true);
   assert.deepEqual(editor.session.getSelection(), ["one", "two", "music"]);
   assert.equal(state.said, "3 clips selected");
+});
+
+test("a drag scrolls faster the deeper it is in the last 32 pixels", () => {
+  assert.equal(edgeStep(300, 600), 0);
+  assert.equal(edgeStep(32, 600), 0);
+  assert.equal(edgeStep(16, 600), -7);
+  assert.equal(edgeStep(-50, 600), -14);
+  assert.equal(edgeStep(584, 600), 7);
+  assert.equal(edgeStep(900, 600), 14);
+  assert.equal(edgeStep(0, 0), 0);
 });

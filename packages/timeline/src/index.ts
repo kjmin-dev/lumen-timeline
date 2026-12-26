@@ -45,7 +45,7 @@ import type {
 } from "@lumen-timeline/core";
 import { captionWords } from "./captions.ts";
 import type { CaptionWords } from "./captions.ts";
-import { element, isTag, shortcutKey } from "./dom.ts";
+import { element, isTag, shortcutKey, windowOf } from "./dom.ts";
 import type { Listen } from "./dom.ts";
 import type { Box, Packed, Viewport } from "./geometry.ts";
 import type {
@@ -171,9 +171,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
   let edgeMode: EdgeMode = options.edgeMode ?? "trim";
   let givenEdgeMode = options.edgeMode;
   const doc = container.ownerDocument;
-  const windowProxy = doc.defaultView;
-  if (!windowProxy) throw new Error("Mount the timeline in a document with a window");
-  const win = windowProxy;
+  const win = windowOf(container);
   const root = doc.createElement("section");
   root.className = "lt";
   root.setAttribute("aria-label", "Timeline");
@@ -1618,6 +1616,17 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     }
     return found;
   }
+  // A drag at an edge scrolls as a user's pan does.
+  function scrollBy(x: number, y: number): boolean {
+    const from = { tick: view.startTick, top: scrollTop };
+    if (y) {
+      scroll.scrollTop = scrollTop + y;
+      if (scroll.scrollTop !== scrollTop) scrolled();
+    }
+    if (x) setViewport({ startTick: tickAt(x, view) });
+    if (view.startTick !== from.tick) setFollowing(false);
+    return view.startTick !== from.tick || scrollTop !== from.top;
+  }
   const actions = createClipActions({
     editor,
     readOnly: () => readOnly,
@@ -1661,6 +1670,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       paintOverlay();
     },
     clipsUnder,
+    scrollBy,
     actions,
     message,
     announce,

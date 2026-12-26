@@ -93,6 +93,20 @@ export function pinchAt(
   return viewport(tickAt(x, view) - Math.round((to * hz) / scale), scale, width, duration);
 }
 
+/** The fastest scroll a drag at an edge causes, in CSS pixels per frame. */
+const maxScrollStep = 14;
+
+/**
+ * How far a drag at `at`, in a view `size` CSS pixels long, scrolls it each
+ * frame: nothing away from the ends, and faster the deeper the pointer is in
+ * the last 32 pixels, or past them.
+ */
+export function edgeStep(at: number, size: number): number {
+  const edge = Math.min(32, size / 4);
+  const depth = at < edge ? at - edge : at > size - edge ? at - (size - edge) : 0;
+  return edge > 0 ? Math.max(-1, Math.min(1, depth / edge)) * maxScrollStep : 0;
+}
+
 type Wheel = Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode">;
 /** A line and a page of wheel movement, in CSS pixels. */
 const wheelUnits = [1, 16, 400] as const;
