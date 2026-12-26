@@ -5,6 +5,7 @@ import { commands, type Editor, type Tick, type Track } from "@lumen-timeline/co
 import type { AudioTransportState } from "@lumen-timeline/media";
 import { Timeline, useEditorSelector, useTransportSelector } from "@lumen-timeline/react";
 import type {
+  EdgeMode,
   OverlayRenderer,
   TimelineChrome,
   TimelineEvents,
@@ -55,6 +56,16 @@ const CHROME: TimelineChrome = {
 const LAYOUT = { laneHeight: 50, rowInset: 5 } as const;
 const SNAP = { gridTicks: BEAT_TICKS / 4 } as const;
 const LABELS = { takeLanes: "Takes" } as const;
+/** What dragging a region's edge does, as the toolbar names it. */
+const EDGES: readonly {
+  readonly mode: EdgeMode;
+  readonly label: string;
+  readonly title: string;
+}[] = [
+  { mode: "trim", label: "Trim", title: "Drag an edge to trim the region" },
+  { mode: "stretch", label: "Stretch", title: "Drag an edge to change the region's speed (R)" },
+  { mode: "roll", label: "Roll", title: "Drag a cut to move it between two regions (N)" },
+];
 
 const PALETTES: Readonly<Record<Scheme, NonNullable<TimelineTheme["palette"]>>> = {
   dark: tracks(HUES.dark),
@@ -231,6 +242,8 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
     (state) => state.audition?.takeId ?? null,
   );
   const [speed, setSpeed] = useState(1);
+  // The view flips it too, with R and N.
+  const [edges, setEdges] = useState<EdgeMode>("trim");
   // The clip whose take lanes are open. They close when the selection leaves it.
   const [lanes, setLanes] = useState<string | null>("vox-verse");
   const meter = useMeters(host, session);
@@ -276,6 +289,7 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
   const events = useMemo<TimelineEvents>(
     () => ({
       ...viewportEvents,
+      onEdgeModeChange: setEdges,
       onTakeAudition({ clipId, takeId }) {
         if (transport.snapshot().audition?.takeId === takeId) transport.cancelAudition();
         else void transport.audition({ clipId, takeId, mode: "mix" });
@@ -375,6 +389,20 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
         >
           <Icon name="split" /> Split
         </button>
+        <span className="ex-seg" role="group" aria-label="Edge drags">
+          {EDGES.map(({ mode, label, title }) => (
+            <button
+              key={mode}
+              type="button"
+              title={title}
+              aria-pressed={edges === mode}
+              data-ses-edges={mode}
+              onClick={() => setEdges(mode)}
+            >
+              {label}
+            </button>
+          ))}
+        </span>
         <span className="ex-seg" role="group" aria-label="Varispeed">
           {[0.5, 0.75, 1].map((value) => (
             <button
@@ -406,6 +434,7 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
         formatTime={rulerLabel}
         gridSpacing={gridSpacing}
         renderOverlay={renderOverlay}
+        edgeMode={edges}
         events={events}
         ref={attach}
       />
@@ -474,7 +503,8 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
                 ))}
               </ul>
               <p>
-                <b>Split</b> at playhead to comp; play auditions in the mix without switching.
+                <b>Split</b> at playhead to comp, and <b>Roll</b> to move the cut. Play auditions in
+                the mix without switching.
               </p>
             </>
           ) : (
@@ -488,7 +518,7 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
           {BARS} bars · {snapshot.tracks.length} tracks · {clock(barTick(BARS + 1), 0)}
         </span>
         <span>
-          <kbd>T</kbd> take lanes <kbd>S</kbd> split <kbd>R</kbd> stretch edges
+          <kbd>T</kbd> take lanes <kbd>S</kbd> split <kbd>R</kbd> stretch <kbd>N</kbd> roll
         </span>
       </footer>
     </div>

@@ -186,6 +186,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       <button type="button" data-marker-add>Add marker</button>
       <button type="button" data-snap aria-pressed="true">Snap</button>
       <button type="button" data-stretch aria-pressed="false">Stretch</button>
+      <button type="button" data-roll aria-pressed="false">Roll</button>
       <span class="lt-zoom"><button type="button" data-out aria-label="Zoom out">−</button><output class="lt-zoom-value"></output><button type="button" data-in aria-label="Zoom in">+</button></span>
     </div>
     <div class="lt-panel">
@@ -233,6 +234,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     historySlot = element(root, ".lt-history", "span"),
     snapButton = element(root, "[data-snap]", "button"),
     stretchButton = element(root, "[data-stretch]", "button"),
+    rollButton = element(root, "[data-roll]", "button"),
     zoomValue = element(root, ".lt-zoom-value", "output");
   const clipTools = element(root, ".lt-clip-tools", "div"),
     clipSplit = element(root, "[data-clip-split]", "button"),
@@ -416,6 +418,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     markerAdd.hidden = !chrome.markerNavigator;
     snapButton.hidden = !chrome.snapToggle;
     stretchButton.hidden = !chrome.stretchToggle;
+    rollButton.hidden = !chrome.rollToggle;
     rulerRow.hidden = !chrome.ruler;
     panWrap.hidden = !chrome.scrollBar;
     message.hidden = !chrome.status;
@@ -439,6 +442,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     markerRemove.textContent = uiLabels.removeMarker;
     snapButton.textContent = uiLabels.snap;
     stretchButton.textContent = uiLabels.stretch;
+    rollButton.textContent = uiLabels.roll;
     clipSplit.textContent = uiLabels.split;
     clipSplit.title = uiLabels.splitAtPlayhead;
     clipTakesLabel.textContent = uiLabels.takeLanes;
@@ -1491,19 +1495,26 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
   function setEdgeMode(next: EdgeMode, byUser: boolean): void {
     if (next === edgeMode) return;
     edgeMode = next;
-    stretchButton.setAttribute("aria-pressed", String(edgeMode === "stretch"));
+    showEdgeMode();
     if (byUser) hostEvents?.onEdgeModeChange?.(edgeMode);
   }
-  listen(stretchButton, "click", () => {
-    setEdgeMode(edgeMode === "stretch" ? "trim" : "stretch", true);
-  });
-  // R flips edge drags between trimming and stretching.
+  function showEdgeMode(): void {
+    stretchButton.setAttribute("aria-pressed", String(edgeMode === "stretch"));
+    rollButton.setAttribute("aria-pressed", String(edgeMode === "roll"));
+  }
+  showEdgeMode();
+  const flipEdgeMode = (mode: EdgeMode): void =>
+    setEdgeMode(edgeMode === mode ? "trim" : mode, true);
+  listen(stretchButton, "click", () => flipEdgeMode("stretch"));
+  listen(rollButton, "click", () => flipEdgeMode("roll"));
+  // R flips edge drags between trimming and stretching, and N between trimming and rolling.
   listen(surface, "keydown", (e) => {
     if (!shortcuts || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey)
       return;
-    if (shortcutKey(e) !== "r" || e.target !== surface) return;
+    const key = shortcutKey(e);
+    if ((key !== "r" && key !== "n") || e.target !== surface) return;
     e.preventDefault();
-    setEdgeMode(edgeMode === "stretch" ? "trim" : "stretch", true);
+    flipEdgeMode(key === "r" ? "stretch" : "roll");
   });
   listen(snapButton, "click", () => {
     snapOn = !snapOn;
@@ -1700,6 +1711,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     uiLabels: () => uiLabels,
     events: () => hostEvents,
     edgeMode: () => edgeMode,
+    laneOf: (clip) => rows.find((r) => r.track.id === clip.trackId)?.lanes.get(clip.id),
   });
   // Scrolls a clip's lane into view and, when its start is offscreen, pans to it.
   function hitTest({ x, y }: { readonly x: number; readonly y: number }): TimelineHit | null {

@@ -1,7 +1,7 @@
 // Editing whole clips with a real pointer and keyboard: delete, copy, cut,
 // paste and duplicate, marquee selection, playing with the space bar, a view
 // that follows the playhead, drags that scroll at the view's edges, and what a
-// host hears of a drag before it commits. Each check also covers where the keys
+// host hears of a drag before it commits, and rolling a cut. Each check also covers where the keys
 // must do nothing: text entry, selected page text, read-only views and hosts
 // that take the shortcuts themselves.
 // Usage: node examples/vanilla/verify-editing.mjs [chromium|firefox|webkit]   (build first)
@@ -58,9 +58,9 @@ try {
     };
     const lab = { hz, commands, following: [] };
     window.lab = lab;
-    lab.mount = (options = {}) => {
+    lab.mount = ({ project: own, ...options } = {}) => {
       lab.view?.dispose();
-      const base = createEditor({ project, actor: "lab" });
+      const base = createEditor({ project: own ?? project, actor: "lab" });
       const listeners = new Set();
       let state = { playing: false, presentedTick: 0, requestedTick: null };
       lab.set = (next) => {
@@ -583,6 +583,242 @@ try {
   await drag(await at(8, 1), await at(9, 1));
   assert.equal((await state()).clips.includes("b t1 8"), true);
   console.log(engine + ": the host hears each preview before its commit, and its end once");
+
+  // Rolling a cut: one clip gives up what the other takes, and nothing else moves.
+  const hz = 282240000;
+  const seg = (id, trackId, start, end, contentIn, content) => ({
+    id,
+    name: id.toUpperCase(),
+    trackId,
+    kind: "audio",
+    start: start * hz,
+    duration: (end - start) * hz,
+    contentIn: contentIn * hz,
+    ...(content && { contentBounds: { start: content[0] * hz, end: content[1] * hz } }),
+  });
+  const cuts = {
+    schemaVersion: 2,
+    duration: 30 * hz,
+    minClipDuration: hz,
+    tracks: [{ id: "v", overlap: "exclusive" }, { id: "m" }, { id: "k", locked: true }],
+    clips: [
+      seg("x", "v", 2, 6, 0, [0, 6]),
+      seg("y", "v", 6, 11, 1, [0, 9]),
+      seg("z", "v", 13, 16, 0),
+      // Two pairs mixed on one track, cut at the same tick, each pair in a lane of its own.
+      seg("p", "m", 1, 8, 0),
+      seg("q", "m", 2, 8, 0),
+      seg("r", "m", 8, 12, 0),
+      seg("s", "m", 8, 12, 0),
+      seg("k1", "k", 2, 6, 0),
+      seg("k2", "k", 6, 9, 0),
+    ],
+  };
+  const roll = async (options = {}) => {
+    await run(
+      ({ options, cuts }) => {
+        const { lab } = window;
+        lab.log = [];
+        lab.modes = [];
+        lab.mount({
+          project: cuts,
+          edgeMode: "roll",
+          ...options,
+          events: {
+            onEdgeModeChange: (mode) => lab.modes.push(mode),
+            onEditPreview: (preview) =>
+              lab.log.push(
+                preview && [
+                  preview.commands.map((c) => [c.type, c.clipId, c.edge].join(" ")),
+                  preview.result.ok && preview.result.placements.map((c) => c.id),
+                ],
+              ),
+          },
+        });
+      },
+      { options, cuts },
+    );
+  };
+  // Every clip's start, end and content start, for the ones that differ from the project's.
+  const changed = () =>
+    run((cuts) => {
+      const show = (c) =>
+        [c.id, ...[c.start, c.start + c.duration, c.contentIn].map((t) => t / window.lab.hz)].join(
+          " ",
+        );
+      const before = new Set(cuts.clips.map(show));
+      return window.lab.editor
+        .getSnapshot()
+        .clips.map(show)
+        .filter((line) => !before.has(line));
+    }, cuts);
+  // A point two pixels inside a clip's edge, wherever its lane is.
+  const edgeOf = async (id, edge) => {
+    const found = await run(
+      ({ id, edge }) => {
+        const { view, editor, hz } = window.lab;
+        const clip = editor.getSnapshot().clips.find((c) => c.id === id);
+        const x =
+          edge === "left"
+            ? (clip.start / hz) * 40 + 2
+            : ((clip.start + clip.duration) / hz) * 40 - 2;
+        for (let y = 2; y < 300; y += 4) {
+          const at = view.hitTest({ x, y });
+          if (at?.clipId === id && at.edge === edge) return { x, y: y + 8 };
+        }
+        return null;
+      },
+      { id, edge },
+    );
+    assert.ok(found, `${edge} edge of ${id}`);
+    const box = await surface.boundingBox();
+    return [box.x + found.x, box.y + found.y];
+  };
+  const pull = async (id, edge, seconds, release = true) => {
+    const from = await edgeOf(id, edge);
+    await drag(from, [from[0] + seconds * 40, from[1]], release);
+  };
+  const cursor = () => run(() => document.querySelector(".lt-surface").style.cursor);
+  const undo = () => run(() => window.lab.editor.history.undo().ok);
+
+  await roll();
+  const rolling = page.getByRole("button", { name: "Roll", exact: true });
+  const stretching = page.getByRole("button", { name: "Stretch", exact: true });
+  const modes = async () => [
+    await stretching.getAttribute("aria-pressed"),
+    await rolling.getAttribute("aria-pressed"),
+  ];
+  assert.deepEqual(await modes(), ["false", "true"], "the switch shows the mode of the mount");
+  await pull("x", "right", 1, false);
+  assert.equal(await cursor(), "col-resize");
+  assert.equal(await run(() => window.lab.view.getDiagnostics().previewClipCount), 2);
+  assert.deepEqual(await run(() => window.lab.log.at(-1)), [
+    ["trim x right", "trim y left"],
+    ["x", "y"],
+  ]);
+  assert.deepEqual(await changed(), []);
+  await page.mouse.up();
+  assert.deepEqual(await changed(), ["x 2 7 0", "y 7 11 2"]);
+  assert.deepEqual((await state()).selected, ["x"], "the clip that was dragged");
+  assert.equal(await run(() => window.lab.log.at(-1)), null);
+  assert.equal((await state()).undo, 1);
+  assert.equal(await undo(), true);
+  assert.deepEqual(await changed(), []);
+  // From the other side of the cut, the same roll.
+  await pull("y", "left", -1);
+  assert.deepEqual(await changed(), ["x 2 5 0", "y 5 11 0"]);
+  await undo();
+  // It stops at the end of either clip's content, and at the shortest clip.
+  await pull("x", "right", 4);
+  assert.deepEqual(await changed(), ["x 2 8 0", "y 8 11 3"], "x shows the last of its content");
+  await undo();
+  await pull("y", "left", -3);
+  assert.deepEqual(await changed(), ["x 2 5 0", "y 5 11 0"], "y shows the first of its content");
+  await undo();
+  await pull("r", "left", 8);
+  assert.equal((await changed()).length, 2);
+  assert.match((await changed())[1], /^r 11 12 3$/, "a clip keeps the shortest length allowed");
+  await undo();
+  // A cut that several clips share rolls within the lane under the pointer.
+  await pull("q", "right", 1);
+  assert.deepEqual(await changed(), ["q 2 9 0", "s 9 12 1"]);
+  await undo();
+  await pull("p", "right", -1);
+  assert.deepEqual(await changed(), ["p 1 7 0", "r 7 12 -1"]);
+  await undo();
+  // An edge that meets nothing trims, and says so before the press.
+  await page.mouse.move(...(await edgeOf("y", "right")));
+  assert.equal(await cursor(), "ew-resize");
+  await page.mouse.move(...(await edgeOf("y", "left")));
+  assert.equal(await cursor(), "col-resize");
+  await pull("y", "right", 1);
+  assert.deepEqual(await changed(), ["y 6 12 1"]);
+  await undo();
+  await pull("k1", "right", 1);
+  assert.equal((await state()).message, "Source track is locked");
+  assert.deepEqual(await changed(), []);
+  console.log(engine + ": a roll moves the cut between two clips and stops where either ends");
+
+  // It snaps like a trim, but not back to the clip that gives way.
+  await roll({ snap: { gridTicks: 0, tolerancePx: 10 } });
+  await seek(7);
+  await pull("x", "right", 0.9);
+  assert.deepEqual(await changed(), ["x 2 7 0", "y 7 11 2"], "the cut snaps to the playhead");
+  await undo();
+  await seek(20);
+  await pull("x", "right", 0.2);
+  const [near6] = await changed();
+  assert.ok(Math.abs(Number(near6.split(" ")[2]) - 6.2) < 1e-6, near6);
+  await undo();
+  // Escape and a change to the clip across the cut both cancel.
+  await pull("x", "right", 1, false);
+  await press("Escape");
+  await page.mouse.up();
+  assert.deepEqual(await changed(), []);
+  await pull("x", "right", 1, false);
+  await run(() => {
+    const { editor, commands, hz } = window.lab;
+    editor.dispatch(commands.trimClip({ clipId: "y", edge: "right", delta: -hz }));
+  });
+  assert.equal((await state()).message, "A selected clip changed during the drag.");
+  await page.mouse.up();
+  assert.deepEqual(await changed(), ["y 6 10 1"]);
+  console.log(engine + ": a rolled cut snaps, and cancels when either clip changes");
+
+  // N and the switch choose the mode, one mode at a time.
+  await roll({ edgeMode: "trim" });
+  assert.deepEqual(await modes(), ["false", "false"]);
+  await pull("x", "right", 1);
+  assert.match((await state()).message, /overlap/i, "a trim does not push the next clip");
+  assert.deepEqual(await changed(), []);
+  await surface.focus();
+  await press("n");
+  assert.deepEqual(await modes(), ["false", "true"]);
+  await press("r");
+  assert.deepEqual(await modes(), ["true", "false"]);
+  assert.equal(await key({ key: "ㅜ", code: "KeyN" }), true);
+  assert.deepEqual(await modes(), ["false", "true"]);
+  await rolling.click();
+  assert.deepEqual(await modes(), ["false", "false"]);
+  assert.deepEqual(await run(() => window.lab.modes), ["roll", "stretch", "roll", "trim"]);
+  // The edit form rolls either cut of the selected clip, in any mode.
+  await select("y");
+  const operation = page.getByLabel("Edit operation");
+  const amount = page.locator(".lt-edit input");
+  const applyEdit = page.getByRole("button", { name: "Apply", exact: true });
+  await operation.selectOption("roll-left");
+  await amount.fill("0.5");
+  await applyEdit.click();
+  assert.deepEqual(await changed(), ["x 2 6.5 0", "y 6.5 11 1.5"]);
+  assert.equal((await state()).said, "Y, 00:06.500 to 00:11.000; X, 00:02.000 to 00:06.500");
+  await undo();
+  await operation.selectOption("roll-right");
+  await applyEdit.click();
+  assert.equal((await state()).message, "No clip meets this one there.");
+  assert.deepEqual(await changed(), []);
+  await amount.fill("9");
+  await operation.selectOption("roll-left");
+  await amount.fill("9");
+  await applyEdit.click();
+  assert.match((await state()).message, /minimum duration/, "a typed roll past the end is refused");
+  assert.deepEqual(await changed(), []);
+  await run(() =>
+    window.lab.view.update({
+      labels: { roll: "Schnitt", rollStart: "Schnitt links", rollEnd: "Schnitt rechts" },
+      chrome: { rollToggle: false },
+    }),
+  );
+  assert.deepEqual(
+    await run(() => [
+      document.querySelector("[data-roll]").hidden,
+      document.querySelector("[data-roll]").textContent,
+      ...["roll-left", "roll-right"].map(
+        (value) => document.querySelector(`.lt-edit option[value="${value}"]`).textContent,
+      ),
+    ]),
+    [true, "Schnitt", "Schnitt links", "Schnitt rechts"],
+  );
+  console.log(engine + ": N, the switch and the edit form roll a cut");
 
   assert.deepEqual(errors, []);
   console.log(engine + ": editing verification passed");
