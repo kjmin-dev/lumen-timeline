@@ -2,7 +2,8 @@
 // scheme, the toolbar's history and snapping switches, the selected clip's
 // toolbar, take lanes with their list and audition buttons, the track headers'
 // mute and solo switches, marker flags in the ruler, and the forms that show
-// only while they have something to edit.
+// only while they have something to edit. Then the ways a pointer moves the
+// view: wheels and pinches.
 // Usage: node examples/vanilla/verify-chrome.mjs [chromium|firefox|webkit]   (build first)
 import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright";
@@ -392,6 +393,93 @@ try {
   console.log(
     engine + ": mute and solo switch tracks; read-only and chrome flags turn the controls off",
   );
+
+  // Wheels, fingers and drags, on a project longer and taller than the view.
+  await run(async () => {
+    const { createEditor } = await import("@lumen-timeline/core");
+    const { mountTimeline } = await import("@lumen-timeline/timeline");
+    const { hz, transport, view } = window.lab;
+    view.dispose();
+    const clip = (id, trackId, start, duration) => ({
+      id,
+      trackId,
+      kind: "audio",
+      start: start * hz,
+      duration: duration * hz,
+      contentIn: 0,
+    });
+    const base = createEditor({
+      project: {
+        schemaVersion: 2,
+        duration: 120 * hz,
+        tracks: Array.from({ length: 8 }, (_, i) => ({ id: "t" + i })),
+        clips: [clip("line", "t0", 2, 3), clip("other", "t1", 8, 3), clip("sliver", "t2", 2, 0.2)],
+      },
+    });
+    const lab = window.lab;
+    // The last placement a drag previewed, which a release must commit.
+    const editor = {
+      ...base,
+      preview(...args) {
+        const result = base.preview(...args);
+        lab.previewed = result.ok ? result.placements[0] : null;
+        return result;
+      },
+    };
+    document.querySelector("#lab").style.paddingBottom = "1000px";
+    const mounted = mountTimeline(document.querySelector("#lab"), {
+      editor,
+      transport,
+      renderer: "canvas2d",
+      pixelsPerSecond: 40,
+      snap: { gridTicks: 0, tolerancePx: 0 },
+    });
+    Object.assign(lab, { editor, view: mounted });
+  });
+  const position = () =>
+    run(() => ({
+      start: window.lab.view.getViewport().startTick / window.lab.hz,
+      zoom: window.lab.view.getViewport().pixelsPerSecond,
+      tracks: document.querySelector(".lt-scroll").scrollTop,
+      page: window.scrollY,
+    }));
+  const home = () =>
+    run(() => {
+      document.querySelector(".lt-scroll").scrollTop = 0;
+      window.scrollTo(0, 0);
+      window.lab.view.setViewport({ startTick: 0, pixelsPerSecond: 40 });
+    });
+  const near = (found, expected, message, within = 0.03) =>
+    assert.ok(Math.abs(found - expected) <= within, `${message}: ${found}, not ${expected}`);
+
+  // A pinch zooms by how far the fingers move; a notch of a mouse wheel by one step.
+  const wheelZoom = (deltas) =>
+    run((deltas) => {
+      const target = document.querySelector(".lt-surface");
+      for (const deltaY of deltas)
+        target.dispatchEvent(
+          new WheelEvent("wheel", { ctrlKey: true, deltaY, bubbles: true, cancelable: true }),
+        );
+    }, deltas);
+  await wheelZoom(Array.from({ length: 10 }, () => -1));
+  near((await position()).zoom, 40 * Math.exp(0.1), "ten pixels of pinch");
+  await home();
+  await wheelZoom([-100]);
+  near((await position()).zoom, 40 * Math.exp(0.18), "one wheel notch");
+  await home();
+  // A slanted wheel scrolls along its longer side.
+  const over = await at(6, 180);
+  await page.mouse.move(over.x, over.y);
+  await page.mouse.wheel(2, 60);
+  await page.waitForFunction(() => document.querySelector(".lt-scroll").scrollTop > 0);
+  assert.equal((await position()).start, 0, "a mostly vertical wheel leaves time alone");
+  await home();
+  await page.mouse.wheel(80, 2);
+  await page.waitForFunction(() => window.lab.view.getViewport().startTick > 0);
+  near((await position()).start, 2, "80 px of horizontal wheel");
+  assert.equal((await position()).tracks, 0);
+  await home();
+  console.log(engine + ": pinches zoom smoothly, and a slanted wheel keeps to one axis");
 
   assert.deepEqual(errors, []);
   console.log(engine + ": chrome verification passed");

@@ -75,6 +75,8 @@ import {
   rowRule,
   tickAt,
   viewport,
+  wheelPixels,
+  wheelZoom,
   zoomAt,
 } from "./geometry.ts";
 
@@ -1678,13 +1680,15 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     "wheel",
     (e) => {
       const x = Math.max(0, Math.min(width, e.clientX - surface.getBoundingClientRect().left));
+      const delta = wheelPixels(e);
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        zoom(x, Math.exp(-Math.sign(e.deltaY) * 0.18));
-      } else if (e.shiftKey || e.deltaX) {
+        zoom(x, wheelZoom(delta.y));
+      } else if (e.shiftKey || Math.abs(delta.x) > Math.abs(delta.y)) {
+        // A mostly vertical move scrolls the tracks, or the page, however slanted.
         e.preventDefault();
         setFollowing(false);
-        setViewport({ startTick: tickAt(e.deltaX || e.deltaY, view) });
+        setViewport({ startTick: tickAt(delta.x || delta.y, view) });
       }
     },
     { passive: false },

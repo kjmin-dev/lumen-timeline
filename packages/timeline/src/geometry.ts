@@ -81,6 +81,25 @@ export function zoomAt(
   return viewport(tickAt(x, view) - Math.round((x * hz) / scale), scale, width, duration);
 }
 
+type Wheel = Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode">;
+/** A line and a page of wheel movement, in CSS pixels. */
+const wheelUnits = [1, 16, 400] as const;
+
+/** A wheel event's movement in CSS pixels, whichever unit the browser reports. */
+export function wheelPixels(event: Wheel): { readonly x: number; readonly y: number } {
+  const unit = wheelUnits[event.deltaMode === 1 || event.deltaMode === 2 ? event.deltaMode : 0];
+  return { x: event.deltaX * unit, y: event.deltaY * unit };
+}
+
+/**
+ * The zoom one wheel event asks for. A trackpad pinch arrives as many small
+ * deltas and follows the fingers; a notch of a mouse wheel is one large delta,
+ * held to a fixed step.
+ */
+export function wheelZoom(pixels: number): number {
+  return Math.exp(Math.max(-0.18, Math.min(0.18, -pixels / 100)));
+}
+
 // clipsIn supplies a stable start/ID order for the whole track. Horizontal pans
 // reuse these assignments even when an overlapping predecessor is offscreen.
 export function pack(
