@@ -223,6 +223,7 @@ Each editor applies its own edits immediately and sends the commands. The sequen
 - **Views.** Subscribers see the replacement as one commit, then one commit per replayed pending transaction, with normal `changedIds` and `affected`. Views and transports need no changes.
 - **Own entries.** When the sequencer accepts a session's transaction with nothing pending ahead of it, nothing is replayed.
 - **Undo and redo** travel as [`replay` commands](headless-editing.md#generated-ids-and-replay), ordered by the sequencer like any transaction.
+- **History after a rejection.** An edit that was rejected, dropped, or rolled back leaves the author's history, and a rejected undo or redo can be made again, wherever newer edits stand ([`history.forget`](selective-history.md#what-history-retains)). A rejection known only through a `snapshot` keeps its entry, whose undo then conflicts.
 - **Rejections.** Invalid transactions are rejected, reported, and rolled back from the author's visible document. A pending transaction that fails to replay locally stays out until the sequencer answers it; unsent ones are dropped and reported.
 
 ## Text typed by several people
@@ -279,7 +280,7 @@ editor.dispatch(
 | `online`    | Same as `queue`.                                                              | Read-only. Unconfirmed edits roll back as one commit at `deadline`.                          |
 | `confirmed` | [Hold](headless-editing.md#dispatch-gate) until accepted, then enter history. | Read-only. Held edits are discarded; unanswered held edits are also discarded at `deadline`. |
 
-Dispatches, undos, and redos refused while read-only fail with code `read-only` and target `offline`. Under `confirmed`, undo and redo also fail with target `held` while an edit, undo, or redo is held: a held edit is not in history yet, so the newest entry would be the wrong one. Notify the session via `session.disconnect()` and `session.reconnect(transport)`.
+Dispatches, undos, and redos refused while read-only fail with code `read-only` and target `offline`. Under `confirmed`, undo and redo also fail with target `held` while an edit, undo, or redo is held: a held edit is not in history yet, so the newest entry would be the wrong one. The same applies after a rollback or discard until the session rejoins and learns whether the edit had been applied; if it had, it stays in the author's history. Notify the session via `session.disconnect()` and `session.reconnect(transport)`.
 
 ## Delivery
 
@@ -333,5 +334,6 @@ Run `npm run example:vanilla` and open `/examples/sync/index.html` in multiple t
 - **Shared records.** A session's two documents share every clip except the one its pending edit changed.
 - **Policies.** Offline `queue` edits send later. `online` enforces read-only, rolls back at `deadline`, and keeps edits on early reconnect. `confirmed` holds edits until acceptance and discards them on disconnect or timeout.
 - **Handover.** A successor sequencer keeps every entry any session saw and applies nothing twice. Under each policy, three sessions also converge through handovers with messages in flight, sequencers restored from older state, and subscribers that edit in response to commits and reports.
+- **Undo.** Three sessions that only add their own clips and markers, with edits, undos, and redos rejected at random, dropped, and rolled back, can each undo everything left of their own without a conflict.
 - **Text.** Under each policy, three typists enter CJK, Hangul syllables, and astral emoji with backspaces, caret moves, undo, redo, drops, and rejoins over lossy links. Every editor ends equal to the sequencer with well-formed text and no duplicate keystrokes. Insert-only runs retain exactly the base plus accepted keystrokes; without disconnects, per-typist order holds. Concurrent undo removes only that typist's typing, and concurrent words at one point stay whole.
 - **Independence.** Core neither depends on nor imports `@lumen-timeline/sync`.

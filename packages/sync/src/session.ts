@@ -86,6 +86,9 @@ export function connectSession({
   let confirmed: Editor | null = null;
   let offVisible: () => unknown = () => {};
   const pending: Pending[] = [];
+  // Sent, then rolled back or discarded before an answer: the sequencer may have applied them.
+  // What they did to history stands until that is known.
+  let abandoned: Pending[] = [];
   // The last sequence number assigned.
   let next = 0;
   const actors = new Map<string, number>();
@@ -222,6 +225,12 @@ export function connectSession({
     else arm();
   }
 
+  // The sequencer did not apply these, or will not see them: no undo or redo is of them, and what
+  // they undid or redid is back where it was.
+  function forget(items: readonly Pending[]): void {
+    for (const item of items) if (item.commit) visible?.history.forget(item.commit);
+  }
+
   // Replays pending transactions over the confirmed document. Each takes over
   // its history entry. One that no longer applies is left out of the visible
   // document. If it was sent, the sequencer still decides it, so it waits for
@@ -254,6 +263,7 @@ export function connectSession({
         if (!result.ok) {
           if (item.n !== null) continue;
           remove(item);
+          forget([item]);
           dropped.push({
             type: "dropped",
             code: result.code,
@@ -292,15 +302,19 @@ export function connectSession({
   }
 
   // Answers for numbers up to `n` that never arrived: the confirmed document
-  // shows what happened to them.
-  function settle(n: number): boolean {
+  // shows what happened to them. With `complete`, every entry up to it came one
+  // by one, so what is still pending was not accepted. A snapshot does not say.
+  function settle(n: number, complete: boolean): boolean {
     let changed = false;
     for (const item of pending.slice()) {
       if (item.n === null || item.n > n) continue;
       remove(item);
+      if (complete) forget([item]);
       changed ||= !item.held;
       report({ type: "settled", commands: item.commands });
     }
+    forget(abandoned.filter((item) => (item.n ?? 0) <= n));
+    abandoned = abandoned.filter((item) => (item.n ?? 0) > n);
     next = Math.max(next, n);
     return changed;
   }
@@ -309,7 +323,9 @@ export function connectSession({
     deadlineTimer = null;
     setStatus("connected");
     for (const item of pending) if (item.n === null || item.n > n) submit(item);
-    arm();
+    // The answer is to a hello from before these were given up: ask what became of them.
+    if (abandoned.length) rejoin();
+    else arm();
   }
 
   function adopt(message: SnapshotMessage): void {
@@ -330,7 +346,7 @@ export function connectSession({
     actors.clear();
     for (const [name, n] of Object.entries(message.actors)) actors.set(name, n);
     log.length = 0;
-    settle(message.n);
+    settle(message.n, false);
     if (!visible) {
       // The confirmed editor's snapshot opens without a second parse, and the
       // two editors share every record until an edit replaces it.
@@ -372,7 +388,7 @@ export function connectSession({
     // At or past its revision, every entry it follows has arrived.
     behind = false;
     awaiting = null;
-    if (settle(message.n)) rebuild();
+    if (settle(message.n, true)) rebuild();
     connected(message.n);
   }
   // An entry that arrives before one it follows waits here, by revision, and
@@ -397,7 +413,7 @@ export function connectSession({
       const { n } = awaiting;
       awaiting = null;
       behind = false;
-      if (settle(n)) rebuild();
+      if (settle(n, true)) rebuild();
       arm();
     }
   }
@@ -430,8 +446,18 @@ export function connectSession({
     log.push(message);
     while (log.length > retain) log.shift();
     actors.set(message.actor, Math.max(actors.get(message.actor) ?? 0, message.n));
-    const item =
-      message.actor === actor ? pending.find((candidate) => candidate.n === message.n) : undefined;
+    const answers = (candidate: Pending): boolean =>
+      message.actor === actor && candidate.n === message.n;
+    const late = abandoned.find(answers);
+    if (late) {
+      // Given up here and applied all the same, it is the user's own edit after all.
+      abandoned = abandoned.filter((candidate) => candidate !== late);
+      if (late.held) {
+        applyHeld(late, message, result);
+        return true;
+      }
+    }
+    const item = pending.find(answers);
     if (item) {
       const ahead = pending.indexOf(item) > 0;
       remove(item);
@@ -491,6 +517,7 @@ export function connectSession({
     const item = pending.find((candidate) => candidate.n === message.n);
     if (!item) return;
     remove(item);
+    forget([item]);
     report({
       type: "rejected",
       code: message.code,
@@ -532,14 +559,17 @@ export function connectSession({
       return "commit";
     }
     if (status !== "connected" && policy !== "queue") return { readOnly: "offline" };
-    if (policy !== "confirmed") return "commit";
     // An undo is told by its place in history, where a held transaction has none until it is
-    // accepted: the entry this one takes back would not be the newest by then.
+    // accepted: the entry this one takes back would not be the newest by then. An abandoned one
+    // may still turn out to have been applied.
     if (
       (transaction.history === "undo" || transaction.history === "redo") &&
-      pending.some((item) => item.held && item.history !== "ignore")
+      [...pending.filter((item) => item.held), ...abandoned].some(
+        (item) => item.history !== "ignore",
+      )
     )
       return { readOnly: "held" };
+    if (policy !== "confirmed") return "commit";
     enqueue({
       n: null,
       commands: transaction.commands,
@@ -551,8 +581,13 @@ export function connectSession({
     return "hold";
   }
 
+  function abandon(items: readonly Pending[]): void {
+    abandoned.push(...items.filter((item) => item.n !== null));
+    forget(items.filter((item) => item.n === null));
+  }
   function discard(items: readonly Pending[]): void {
     for (const item of items) remove(item);
+    abandon(items);
     report({ type: "discarded", transactions: items.map((item) => item.commands) });
     report({ type: "pending", count: pending.length });
   }
@@ -561,6 +596,7 @@ export function connectSession({
     deadlineTimer = null;
     if (status === "connected" || !pending.length) return;
     const items = pending.splice(0);
+    abandon(items);
     rebuild();
     report({ type: "rolled-back", transactions: items.map((item) => item.commands) });
   }
