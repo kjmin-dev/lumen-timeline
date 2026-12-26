@@ -1,6 +1,6 @@
 {
   "name": "@lumen-timeline/timeline",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Accessible timeline view for the browser, drawn with WebGL2, WebGPU or Canvas 2D",
   "keywords": [
     "audio-editor",
@@ -42,6 +42,6 @@
     "access": "public"
   },
   "dependencies": {
-    "@lumen-timeline/core": "0.1.0"
+    "@lumen-timeline/core": "0.2.0"
   }
 }
