@@ -279,7 +279,7 @@ editor.dispatch(
 | `online`    | Same as `queue`.                                                              | Read-only. Unconfirmed edits roll back as one commit at `deadline`.                          |
 | `confirmed` | [Hold](headless-editing.md#dispatch-gate) until accepted, then enter history. | Read-only. Held edits are discarded; unanswered held edits are also discarded at `deadline`. |
 
-Dispatches, undos, and redos refused while read-only fail with code `read-only` and target `offline`. Notify the session via `session.disconnect()` and `session.reconnect(transport)`.
+Dispatches, undos, and redos refused while read-only fail with code `read-only` and target `offline`. Under `confirmed`, undo and redo also fail with target `held` while an edit, undo, or redo is held: a held edit is not in history yet, so the newest entry would be the wrong one. Notify the session via `session.disconnect()` and `session.reconnect(transport)`.
 
 ## Delivery
 
@@ -332,6 +332,6 @@ Run `npm run example:vanilla` and open `/examples/sync/index.html` in multiple t
 - **Rewriting.** The same holds when the sequencer rewrites commands.
 - **Shared records.** A session's two documents share every clip except the one its pending edit changed.
 - **Policies.** Offline `queue` edits send later. `online` enforces read-only, rolls back at `deadline`, and keeps edits on early reconnect. `confirmed` holds edits until acceptance and discards them on disconnect or timeout.
-- **Handover.** A successor sequencer keeps every entry any session saw and applies nothing twice.
+- **Handover.** A successor sequencer keeps every entry any session saw and applies nothing twice. Under each policy, three sessions also converge through handovers with messages in flight, sequencers restored from older state, and subscribers that edit in response to commits and reports.
 - **Text.** Under each policy, three typists enter CJK, Hangul syllables, and astral emoji with backspaces, caret moves, undo, redo, drops, and rejoins over lossy links. Every editor ends equal to the sequencer with well-formed text and no duplicate keystrokes. Insert-only runs retain exactly the base plus accepted keystrokes; without disconnects, per-typist order holds. Concurrent undo removes only that typist's typing, and concurrent words at one point stay whole.
 - **Independence.** Core neither depends on nor imports `@lumen-timeline/sync`.

@@ -533,6 +533,13 @@ export function connectSession({
     }
     if (status !== "connected" && policy !== "queue") return { readOnly: "offline" };
     if (policy !== "confirmed") return "commit";
+    // An undo is told by its place in history, where a held transaction has none until it is
+    // accepted: the entry this one takes back would not be the newest by then.
+    if (
+      (transaction.history === "undo" || transaction.history === "redo") &&
+      pending.some((item) => item.held && item.history !== "ignore")
+    )
+      return { readOnly: "held" };
     enqueue({
       n: null,
       commands: transaction.commands,

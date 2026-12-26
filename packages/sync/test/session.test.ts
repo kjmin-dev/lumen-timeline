@@ -165,7 +165,7 @@ test("under confirmed, an edit is held until accepted and enters history then", 
   assert.equal(ana.session.pending, 0);
 });
 
-test("under confirmed, an accepted undo that the editor's own history answers differently is put right at once", () => {
+test("under confirmed, undo waits for held edits, so it takes back the entry it names", () => {
   const net = network({ size: 2, policy: "confirmed" });
   net.settle();
   const [ana, ben] = net.peers;
@@ -174,20 +174,34 @@ test("under confirmed, an accepted undo that the editor's own history answers di
   const nextOf = () => editor.getSnapshot().clips.find((clip) => clip.id === "next")?.start;
   editor.dispatch(move(10));
   net.settle();
-  // Both are held. The undo names the bed's move, the only entry there is yet.
+  // The second move is held, so the newest entry of the history is not the newest edit yet.
   editor.dispatch(commands.moveClips({ clipIds: ["next"], delta: 7 }));
-  editor.history.undo();
-  assert.equal(ana.session.pending, 2);
-  // To the sequencer and back to Ana alone: nothing of Ben's helps her document along.
-  ana.link.flush();
-  ana.link.flush();
-  assert.equal(ana.session.pending, 0);
-  // Her history undid its newest entry, the second move, where the sequencer
-  // undid the first. The visible document follows the sequencer.
-  assert.deepEqual([bedOf(ana), nextOf()], [0, 607]);
-  assert.deepEqual(documentOf(editor.getSnapshot()), documentOf(net.sequencer.getSnapshot()));
+  const early = editor.history.undo();
+  assert.ok(!early.ok && !early.held);
+  assert.deepEqual([early.code, early.target], ["read-only", "held"]);
+  assert.equal(ana.session.pending, 1);
   net.settle();
-  assert.deepEqual([bedOf(ben), bedOf(ana), nextOf()], [0, 0, 607]);
+  // Answered, each undo and redo is of the edit it names.
+  assert.ok(!editor.history.undo().ok);
+  assert.equal(ana.session.pending, 1, "an undo is held");
+  const twice = editor.history.undo();
+  assert.equal(twice.ok ? undefined : twice.code, "read-only", "and a second waits for it");
+  net.settle();
+  assert.deepEqual([bedOf(ana), nextOf()], [10, 600]);
+  editor.history.undo();
+  net.settle();
+  assert.deepEqual([bedOf(ana), nextOf()], [0, 600]);
+  editor.history.redo();
+  net.settle();
+  editor.history.redo();
+  net.settle();
+  assert.deepEqual([bedOf(ana), bedOf(ben), nextOf()], [10, 10, 607]);
+  // An edit that stays out of the history does not hold an undo up.
+  editor.dispatch(commands.addMarker({ start: 5 }), { history: "ignore" });
+  const undo = editor.history.undo();
+  assert.ok(!undo.ok && undo.held);
+  net.settle();
+  assert.equal(nextOf(), 600);
 });
 
 test("an edit made in answer to another's, or to a report, is sent like any other", () => {
