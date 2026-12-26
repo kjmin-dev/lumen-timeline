@@ -58,16 +58,15 @@ export function areasOf(files) {
 
 /**
  * The jobs of each matrix. A job runs its suites one after another
- * (scripts/traces.mjs). Suites share a job where that ends no later than the
- * longest job does anyway: 20 jobs run at once, and five of them on macOS.
+ * (scripts/traces.mjs).
  */
 export function matrices(needed, full) {
   const linux = "ubuntu-latest";
-  // GitHub often has no macOS runner for a while, and a job without one waits 15 minutes and is
-  // lost, so WebKit uses few jobs, each about as long as its longest suite.
+  // GitHub often has no macOS runner for a while, a job that gets none in 15 minutes is lost,
+  // and five run at once at most. So WebKit's suites share jobs up to the length of its longest.
   const macos = "macos-latest";
   const core = needed.has("browser")
-    ? [{ suite: "core-media core-gpu" }, { suite: "core-ui" }]
+    ? [{ suite: "core-media" }, { suite: "core-gpu" }, { suite: "core-ui" }]
     : [];
   const engines = needed.has("browser")
     ? [
