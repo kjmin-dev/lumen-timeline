@@ -190,6 +190,54 @@ test("under confirmed, an accepted undo that the editor's own history answers di
   assert.deepEqual([bedOf(ben), bedOf(ana), nextOf()], [0, 0, 607]);
 });
 
+test("an edit made in answer to another's, or to a report, is sent like any other", () => {
+  const net = network({ size: 2 });
+  net.settle();
+  const [ana, ben] = net.peers;
+  assert.ok(ana && ben);
+  const editor = editorOf(ana);
+  const note = (value: number) =>
+    commands.setEntityData({ scope: "seen", id: "bed", key: "start", value });
+  let answers = 0;
+  editor.subscribe(
+    (snapshot) => snapshot.clips.find((clip) => clip.id === "bed")?.start ?? 0,
+    (start) => {
+      answers++;
+      assert.ok(editor.dispatch(note(start)).ok);
+    },
+  );
+  // One edit of Ana's own is pending, and is replayed over what her subscriber adds.
+  editor.dispatch(commands.addMarker({ start: 5 }));
+  editorOf(ben).dispatch(move(10));
+  ben.link.flush();
+  net.settle();
+  assert.equal(answers, 1);
+  assert.deepEqual(net.sequencer.getSnapshot().entityData, { seen: { bed: { start: 10 } } });
+  for (const peer of net.peers)
+    assert.deepEqual(
+      documentOf(editorOf(peer).getSnapshot()),
+      documentOf(net.sequencer.getSnapshot()),
+    );
+
+  // Dropped after a reconnection, an edit is replaced by one that fits.
+  ana.session.disconnect();
+  editor.dispatch(commands.moveClips({ clipIds: ["line"], delta: 250 }));
+  let replaced = false;
+  ana.session.subscribe((report) => {
+    if (report.type !== "dropped") return;
+    replaced = editor.dispatch(commands.moveClips({ clipIds: ["line"], delta: -50 })).ok;
+    assert.equal(ana.session.pending, 1);
+  });
+  editorOf(ben).dispatch(commands.moveClips({ clipIds: ["next"], delta: -250 }));
+  ben.link.flush();
+  net.relink(ana);
+  net.settle();
+  assert.ok(replaced);
+  const lineOf = net.sequencer.getSnapshot().clips.find((clip) => clip.id === "line")?.start;
+  assert.equal(lineOf, 50);
+  assert.deepEqual(documentOf(editor.getSnapshot()), documentOf(net.sequencer.getSnapshot()));
+});
+
 test("a transaction that no longer fits is dropped or rejected and leaves the author's document", () => {
   const net = network({ size: 2 });
   net.settle();

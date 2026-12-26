@@ -3,6 +3,7 @@ import type {
   CommitHistory,
   EditCommand,
   EditCommit,
+  EditResult,
   Editor,
   GateDecision,
   GatedTransaction,
@@ -89,10 +90,16 @@ export function connectSession({
   let next = 0;
   const actors = new Map<string, number>();
   const log: AcceptedMessage[] = [];
-  // Set while the session itself edits the visible editor.
-  let replaying = false;
   // Names the entry that made the confirmed revision, if its sequencer names entries.
   let last: string | undefined;
+  // The next transaction the visible editor's gate sees is the session's own. A subscriber may edit
+  // in answer to it, and that edit is the user's, so each own transaction is told by its commands.
+  let own = false;
+  const mine = new WeakSet<readonly EditCommand[]>();
+  // Set while the visible document is being rebuilt. What the user adds meanwhile is sent after it.
+  let rebuilding = false;
+  // An edit made during a rebuild may lie under pending ones that the sequencer applies before it.
+  let disordered = false;
   // Ask for a snapshot rather than the entries after this revision.
   let refresh = false;
   // Set when entries went missing, until a `joined` answer says none are.
@@ -157,6 +164,10 @@ export function connectSession({
   }
   function enqueue(item: Pending): void {
     pending.push(item);
+    if (rebuilding) {
+      disordered = true;
+      return;
+    }
     if (status === "connected") submit(item);
     report({ type: "pending", count: pending.length });
   }
@@ -225,20 +236,25 @@ export function connectSession({
     const view = visible;
     const beforeVisible = priorVisible ?? view.getSnapshot();
     const appliedCommits: EditCommit[] = [...priorApplied];
-    replaying = true;
+    const dropped: SyncReport[] = [];
+    // Not what a subscriber adds while these replay: the visible document already shows that.
+    const replays = pending.filter((item) => !item.held);
+    disordered = false;
+    rebuilding = true;
     try {
       const replaced = view.replace(confirmed.getSnapshot());
       if (replaced.ok && !replaced.unchanged) appliedCommits.push(replaced);
-      for (const item of pending.slice()) {
-        if (item.held) continue;
-        const result = view.dispatch(
-          item.commands,
-          item.commit ? { rebases: item.commit } : { history: "ignore" },
+      for (const item of replays) {
+        const result = apart(() =>
+          view.dispatch(
+            item.commands,
+            item.commit ? { rebases: item.commit } : { history: "ignore" },
+          ),
         );
         if (!result.ok) {
           if (item.n !== null) continue;
           remove(item);
-          report({
+          dropped.push({
             type: "dropped",
             code: result.code,
             reason: result.reason,
@@ -250,7 +266,7 @@ export function connectSession({
         }
       }
     } finally {
-      replaying = false;
+      rebuilding = false;
     }
     const changes = computeTextChanges({
       beforeVisible,
@@ -260,8 +276,19 @@ export function connectSession({
       appliedCommits,
       pluginFields: textFields,
     });
+    if (status === "connected") for (const item of pending) if (item.n === null) submit(item);
     if (changes.length) report({ type: "text", changes });
+    for (const message of dropped) report(message);
     report({ type: "pending", count: pending.length });
+  }
+  /** Runs an edit of the visible editor that is the session's own, not the user's. */
+  function apart(edit: () => EditResult): EditResult {
+    own = true;
+    try {
+      return edit();
+    } finally {
+      own = false;
+    }
   }
 
   // Answers for numbers up to `n` that never arrived: the confirmed document
@@ -410,13 +437,24 @@ export function connectSession({
       remove(item);
       if (item.held) applyHeld(item, message, result);
       // The visible document already shows exactly this.
-      else if (!ahead && canonical(item.commands) === canonical(message.commands))
+      else if (
+        !ahead &&
+        canonical(item.commands) === canonical(message.commands) &&
+        (!disordered || pending.length || matched())
+      )
         report({ type: "pending", count: pending.length });
       else rebuild();
       return true;
     }
     rebuild(result, pendingCommits);
     return true;
+  }
+  // With nothing pending, whether the visible document is the confirmed one after all.
+  function matched(): boolean {
+    if (!visible || !confirmed) return false;
+    const same = sameDocument(visible.getSnapshot(), confirmed.getSnapshot());
+    if (same) disordered = false;
+    return same;
   }
   // A held transaction was accepted: apply it as the user's own edit, so it
   // enters local history, then match the confirmed document exactly.
@@ -425,20 +463,16 @@ export function connectSession({
     const view = visible;
     const beforeVisible = view.getSnapshot();
     const appliedCommits: EditCommit[] = [];
-    replaying = true;
-    try {
-      const applied =
-        item.history === "undo"
-          ? view.history.undo()
-          : item.history === "redo"
-            ? view.history.redo()
-            : view.dispatch(message.commands, {
-                history: item.history === "ignore" ? "ignore" : "record",
-              });
-      if (applied.ok && !applied.unchanged) appliedCommits.push(applied);
-    } finally {
-      replaying = false;
-    }
+    const applied = apart(() =>
+      item.history === "undo"
+        ? view.history.undo()
+        : item.history === "redo"
+          ? view.history.redo()
+          : view.dispatch(message.commands, {
+              history: item.history === "ignore" ? "ignore" : "record",
+            }),
+    );
+    if (applied.ok && !applied.unchanged) appliedCommits.push(applied);
     if (sameDocument(view.getSnapshot(), confirmed.getSnapshot())) {
       const changes = computeTextChanges({
         beforeVisible,
@@ -481,7 +515,7 @@ export function connectSession({
 
   // A local edit the gate let through.
   function captured(commit: EditCommit): void {
-    if (replaying || commit.history === "replace") return;
+    if (commit.history === "replace" || mine.has(commit.commands)) return;
     enqueue({
       n: null,
       commands: commit.commands,
@@ -492,7 +526,11 @@ export function connectSession({
     });
   }
   function gate(transaction: GatedTransaction): GateDecision {
-    if (replaying) return "commit";
+    if (own) {
+      own = false;
+      mine.add(transaction.commands);
+      return "commit";
+    }
     if (status !== "connected" && policy !== "queue") return { readOnly: "offline" };
     if (policy !== "confirmed") return "commit";
     enqueue({
