@@ -123,6 +123,23 @@ export interface TimelineLabels {
   readonly clipEdited?: string | undefined;
   /** Announced after several clips move at once. `{count}` is filled in. Defaults to "{count} clips moved". */
   readonly clipsMoved?: string | undefined;
+  /**
+   * How the announcements below name several clips, in place of `{clips}`; a
+   * single clip goes by its name. `{count}` is filled in. Defaults to "{count} clips".
+   */
+  readonly clipCount?: string | undefined;
+  /** Announced after clips are deleted. Defaults to "{clips} deleted". */
+  readonly clipsDeleted?: string | undefined;
+  /** Announced after clips are copied. Defaults to "{clips} copied". */
+  readonly clipsCopied?: string | undefined;
+  /** Announced after clips are cut. Defaults to "{clips} cut". */
+  readonly clipsCut?: string | undefined;
+  /** Announced after clips are pasted. Defaults to "{clips} pasted". */
+  readonly clipsPasted?: string | undefined;
+  /** Announced after clips are duplicated. Defaults to "{clips} duplicated". */
+  readonly clipsDuplicated?: string | undefined;
+  /** Announced after every clip is selected at once. Defaults to "{clips} selected". */
+  readonly clipsSelected?: string | undefined;
   /** Announced after an undo from the view. Defaults to "Undone". */
   readonly undone?: string | undefined;
   /** Announced after a redo from the view. Defaults to "Redone". */
@@ -623,6 +640,27 @@ export interface TimelineView {
    * the view pages forward as the edge moves past its right side.
    */
   followEdge(): void;
+  /**
+   * Deletes the selected clips in one undoable edit, as Delete does. This and
+   * the next four return whether they did anything: not without clips to act
+   * on, not for a refused edit, whose reason shows in the status line, and
+   * apart from `copyClips` not in `readOnly`.
+   */
+  deleteClips(): boolean;
+  /**
+   * Copies the selected clips for `pasteClips`, in this page and for views of
+   * the same editor. An open clip is copied closed, as long as it is now.
+   */
+  copyClips(): boolean;
+  /** Copies the selected clips and deletes them in one undoable edit. */
+  cutClips(): boolean;
+  /**
+   * Adds the copied clips in one undoable edit and selects them: the earliest
+   * starts at the playhead, and the others keep their distance and tracks.
+   */
+  pasteClips(): boolean;
+  /** Adds copies of the selected clips right after them, and selects the copies. */
+  duplicateClips(): boolean;
   /** Releases this mount's DOM, observers and subscriptions. The host owns the editor and transport. */
   dispose(): void;
 }

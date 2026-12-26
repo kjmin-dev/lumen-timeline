@@ -19,6 +19,7 @@ import { element, isTag, shortcutKey, tagName } from "./dom.ts";
 import { fillTemplate } from "./track-headers.ts";
 import type { Listen } from "./dom.ts";
 import type { TouchPan } from "./touch.ts";
+import type { ClipActions } from "./clip-actions.ts";
 import type { Box, Span, Viewport } from "./geometry.ts";
 import type {
   EdgeMode,
@@ -74,6 +75,7 @@ export interface EditingOptions {
   readonly touch: TouchPan;
   readonly getView: () => Viewport;
   readonly setGhost: (clips: readonly Clip[]) => void;
+  readonly actions: ClipActions;
   readonly message: HTMLElement;
   /** Speaks a result through the view's live region. */
   readonly announce: (text: string) => void;
@@ -292,6 +294,7 @@ export function bindEditing({
   touch,
   getView,
   setGhost,
+  actions,
   message,
   announce,
   formatTick,
@@ -665,14 +668,41 @@ export function bindEditing({
   listen(root, "compositionend", () => {
     composing = false;
   });
+  // Text selected in the page is what a copy means, wherever the focus is.
+  const textSelected = (): boolean => {
+    const selection = root.ownerDocument.getSelection();
+    return selection?.type === "Range" && selection.toString() !== "";
+  };
+  // The keys that act on whole clips. Returns whether the key was one of them.
+  function clipKey(e: KeyboardEvent, key: string): boolean {
+    if (e.altKey || e.shiftKey) return false;
+    const edits = !readOnly();
+    if (!e.ctrlKey && !e.metaKey) {
+      if ((key !== "delete" && key !== "backspace") || !edits) return false;
+      actions.remove();
+      return true;
+    }
+    if (key === "a") actions.selectAll();
+    else if (key === "c" && !textSelected()) actions.copy();
+    else if (key === "x" && edits && !textSelected()) actions.cut();
+    else if (key === "v" && edits) actions.paste();
+    else if (key === "d" && edits) actions.duplicate();
+    else return false;
+    return true;
+  }
   listen(root, "keydown", (e) => {
     if (composing || e.isComposing || e.keyCode === 229 || isTextEntry(e.target)) return;
     if (e.key === "Escape") {
       cancel();
       return;
     }
-    if (drag || readOnly() || !shortcuts()) return;
+    if (drag || !shortcuts()) return;
     const key = shortcutKey(e);
+    if (e.target === surface && clipKey(e, key)) {
+      e.preventDefault();
+      return;
+    }
+    if (readOnly()) return;
     // From any control of the view, so using the toolbar does not switch history off.
     if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
       e.preventDefault();

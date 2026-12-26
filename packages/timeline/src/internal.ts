@@ -12,6 +12,7 @@ export {
   zoomAt,
 } from "./geometry.ts";
 export type { Box, Packed, Span } from "./geometry.ts";
+export { createClipActions } from "./clip-actions.ts";
 export { handleAt, snapDelta, stretchLength } from "./gestures.ts";
 export type { SnapHold, SnapRead } from "./gestures.ts";
 export { activeTake, captionWords, clipCaption, ratePercent, takeCaption } from "./captions.ts";

@@ -64,6 +64,7 @@ export const suites = {
     vanilla("lines", "verify-lines"),
     vanilla("tracks", "verify-tracks"),
     vanilla("chrome", "verify-chrome"),
+    vanilla("editing", "verify-editing"),
     { name: "shared", args: () => ["examples/sync/verify.mjs", "chromium"] },
     { name: "wrappers", args: () => ["examples/frameworks/verify.mjs"], env: gpu, minutes: 8 },
     // Short runs keep the benchmark pages working; their figures come from real hardware.
@@ -109,6 +110,7 @@ export const suites = {
     vanilla("external", "verify-external"),
     vanilla("stretch", "verify-stretch"),
     vanilla("chrome", "verify-chrome"),
+    vanilla("editing", "verify-editing"),
     { name: "shared", args: (engine) => ["examples/sync/verify.mjs", engine] },
     // Editing through the DOM, which every engine runs the same way.
     vanilla("milestone", "verify-milestone", { full: true }),

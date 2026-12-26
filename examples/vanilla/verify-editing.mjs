@@ -1,0 +1,249 @@
+// Editing whole clips from the keyboard: delete, copy, cut,
+// paste and duplicate. Each check also covers where the keys must do nothing: text entry, selected page
+// text, read-only views and hosts that take the shortcuts themselves.
+// Usage: node examples/vanilla/verify-editing.mjs [chromium|firefox|webkit]   (build first)
+import assert from "node:assert/strict";
+import { chromium, firefox, webkit } from "playwright";
+import { serve } from "./server.mjs";
+
+const engine = process.argv[2] ?? "chromium";
+const server = await serve();
+const browser = await { chromium, firefox, webkit }[engine].launch();
+const errors = [];
+
+try {
+  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(server.url + "/examples/vanilla/lab.html");
+  // Four rows of 67 px and a bit of the fifth.
+  await page.addStyleTag({ content: ".lt { --lt-scroll-height: 300px; }" });
+  await page.evaluate(async () => {
+    const { commands, createEditor, TICKS_PER_SECOND: hz } = await import("@lumen-timeline/core");
+    const { mountTimeline } = await import("@lumen-timeline/timeline");
+    document.body.insertAdjacentHTML("beforeend", "<p id='text'>Some text of the page</p>");
+    const clip = (id, trackId, start, fields = {}) => ({
+      id,
+      name: id.toUpperCase(),
+      trackId,
+      kind: "audio",
+      start: start * hz,
+      duration: 2 * hz,
+      contentIn: 0,
+      ...fields,
+    });
+    const project = {
+      schemaVersion: 2,
+      duration: 120 * hz,
+      tracks: [
+        { id: "t0", overlap: "exclusive" },
+        { id: "t1" },
+        { id: "t2" },
+        { id: "bed", locked: true },
+        { id: "t4" },
+        { id: "t5" },
+        { id: "t6" },
+        { id: "t7" },
+      ],
+      clips: [
+        clip("a", "t0", 2, { gain: 0.5, lineId: "line-1" }),
+        clip("b", "t1", 5),
+        clip("c", "t2", 8),
+        clip("music", "bed", 0),
+        clip("far", "t0", 40),
+        clip("low", "t7", 2),
+      ],
+    };
+    const lab = { hz, commands };
+    window.lab = lab;
+    lab.mount = (options = {}) => {
+      lab.view?.dispose();
+      const base = createEditor({ project, actor: "lab" });
+      const listeners = new Set();
+      let state = { playing: false, presentedTick: 0, requestedTick: null };
+      lab.set = (next) => {
+        state = { ...state, ...next };
+        for (const listener of listeners) listener(state);
+      };
+      lab.transport = {
+        snapshot: () => state,
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        play: () => lab.set({ playing: true }),
+        pause: () => lab.set({ playing: false }),
+        seek: (tick) => lab.set({ presentedTick: tick }),
+      };
+      lab.editor = base;
+      lab.view = mountTimeline(document.querySelector("#lab"), {
+        editor: lab.editor,
+        transport: lab.transport,
+        renderer: "canvas2d",
+        pixelsPerSecond: 40,
+        snap: { gridTicks: 0, tolerancePx: 0 },
+        ...options,
+      });
+    };
+    lab.mount();
+  });
+  const run = (fn, arg) => page.evaluate(fn, arg);
+  const mount = (options) => run((options) => window.lab.mount(options), options);
+  const surface = page.locator(".lt-surface");
+  const press = (key) => page.keyboard.press(key);
+  const state = () =>
+    run(() => {
+      const { editor, view, transport, hz } = window.lab;
+      return {
+        clips: editor
+          .getSnapshot()
+          .clips.map((c) => `${c.name.toLowerCase()} ${c.trackId} ${c.start / hz}`),
+        selected: editor.session.getSelection().map((id) =>
+          editor
+            .getSnapshot()
+            .clips.find((c) => c.id === id)
+            .name.toLowerCase(),
+        ),
+        undo: editor.history.undoDepth,
+        said: document.querySelector(".lt-live").textContent.trim(),
+        message: document.querySelector(".lt-message").textContent,
+        playing: transport.snapshot().playing,
+        start: view.getViewport().startTick / hz,
+      };
+    });
+  const original = (await state()).clips;
+  // Undoing a removal keeps the clips but not their place in the project's list.
+  const untouched = async (message) =>
+    assert.deepEqual((await state()).clips.toSorted(), original.toSorted(), message);
+  const select = (...ids) =>
+    run((ids) => {
+      window.lab.editor.session.select(ids);
+      document.querySelector(".lt-surface").focus();
+    }, ids);
+  const seek = (seconds) =>
+    run((s) => window.lab.set({ presentedTick: s * window.lab.hz }), seconds);
+
+  // Delete and Backspace.
+  await select("a", "b");
+  await press("Delete");
+  let now = await state();
+  assert.equal(now.clips.length, original.length - 2);
+  assert.deepEqual([now.undo, now.said, now.selected], [1, "2 clips deleted", []]);
+  await press("ControlOrMeta+z");
+  await untouched();
+  await select("c");
+  await press("Backspace");
+  assert.equal((await state()).said, "C deleted");
+  await press("ControlOrMeta+z");
+  await select("a", "music");
+  await press("Delete");
+  assert.equal((await state()).message, "Track is locked");
+  await untouched();
+  console.log(engine + ": Delete and Backspace remove the selection as one edit");
+
+  // Copy, paste, cut and duplicate.
+  await mount();
+  await select("a", "b");
+  await press("ControlOrMeta+c");
+  assert.equal((await state()).said, "2 clips copied");
+  await seek(20);
+  await press("ControlOrMeta+v");
+  now = await state();
+  assert.deepEqual(now.clips.slice(original.length), ["a t0 20", "b t1 23"]);
+  assert.deepEqual([now.selected, now.undo, now.said], [["a", "b"], 1, "2 clips pasted"]);
+  assert.deepEqual(
+    await run(() => {
+      const copy = window.lab.editor.getSnapshot().clips.at(-2);
+      return [copy.gain, copy.lineId, copy.id === "a"];
+    }),
+    [0.5, "line-1", false],
+  );
+  // The same place again overlaps on the exclusive track, so nothing is pasted.
+  await press("ControlOrMeta+v");
+  now = await state();
+  assert.equal(now.clips.length, original.length + 2);
+  assert.match(now.message, /overlap/i);
+  await press("ControlOrMeta+z");
+  await untouched();
+  await select("b");
+  await press("ControlOrMeta+d");
+  now = await state();
+  assert.deepEqual([now.clips.at(-1), now.said], ["b t1 7", "B duplicated"]);
+  await press("ControlOrMeta+z");
+  await select("c");
+  await press("ControlOrMeta+x");
+  assert.equal((await state()).clips.includes("c t2 8"), false);
+  await seek(30);
+  await press("ControlOrMeta+v");
+  assert.equal((await state()).clips.at(-1), "c t2 30");
+  // The methods do the same, and say whether they did.
+  assert.deepEqual(
+    await run(() => {
+      const { view, editor } = window.lab;
+      editor.session.select([]);
+      const idle = [view.copyClips(), view.cutClips(), view.deleteClips(), view.duplicateClips()];
+      editor.session.select(["b"]);
+      return [idle, view.copyClips(), view.duplicateClips(), view.pasteClips(), view.deleteClips()];
+    }),
+    [[false, false, false, false], true, true, true, true],
+  );
+  console.log(engine + ": clips copy, cut, paste at the playhead and duplicate");
+
+  // Where the keys belong to someone else.
+  await mount();
+  const key = (init) =>
+    run((init) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      document.querySelector(".lt-surface").dispatchEvent(event);
+      return event.defaultPrevented;
+    }, init);
+  await select("b");
+  await run(() => getSelection().selectAllChildren(document.querySelector("#text")));
+  assert.equal(await key({ key: "c", ctrlKey: true }), false, "selected text is copied natively");
+  assert.equal(await key({ key: "x", ctrlKey: true }), false);
+  await run(() => getSelection().removeAllRanges());
+  // Non-Latin layouts go by the physical key; a composition keeps its keys.
+  assert.equal(await key({ key: "ㅊ", code: "KeyC", ctrlKey: true }), true);
+  assert.equal((await state()).said, "B copied");
+  assert.equal(await key({ key: "Delete", isComposing: true }), false);
+  const field = page.locator(".lt-edit input");
+  await field.fill("12");
+  for (const name of ["Backspace", "Delete", "ControlOrMeta+a", "ControlOrMeta+c", "Space"])
+    await press(name);
+  now = await state();
+  assert.deepEqual([now.clips, now.selected, now.playing], [original, ["b"], false]);
+  await run(() => window.lab.view.update({ readOnly: true }));
+  await select("b");
+  for (const name of ["Delete", "ControlOrMeta+x", "ControlOrMeta+v", "ControlOrMeta+c"])
+    await press(name);
+  now = await state();
+  assert.deepEqual([now.clips, now.said], [original, "B copied"], "a read-only view still copies");
+  assert.equal(await run(() => window.lab.view.pasteClips()), false);
+  await run(() => window.lab.view.update({ readOnly: false, shortcuts: false }));
+  for (const name of ["Delete", "ControlOrMeta+d", "Space"]) await press(name);
+  now = await state();
+  assert.deepEqual([now.clips, now.playing], [original, false], "the host takes the shortcuts");
+  await run(() =>
+    window.lab.view.update({
+      shortcuts: true,
+      labels: { clipsDeleted: "Weg: {clips}", clipCount: "{count} Clips" },
+    }),
+  );
+  await select("a", "b");
+  await press("Delete");
+  assert.equal((await state()).said, "Weg: 2 Clips");
+  console.log(engine + ": text entry, selected text, read-only and host shortcuts are left alone");
+
+  // Select all.
+  await mount();
+  await surface.focus();
+  await press("ControlOrMeta+a");
+  now = await state();
+  assert.deepEqual([now.selected.length, now.undo], [original.length, 0]);
+  console.log(engine + ": select all takes every clip");
+
+  assert.deepEqual(errors, []);
+  console.log(engine + ": editing verification passed");
+} finally {
+  await browser.close();
+  await server.close();
+}

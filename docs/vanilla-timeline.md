@@ -17,6 +17,7 @@ Mount methods:
 - `view.reveal(clipId)` scrolls a clip's lane into view and pans to its start if offscreen.
 - `view.scrollToTrack(trackId)` scrolls a track row into view.
 - `view.renameTrack(trackId)` opens the header's inline rename field.
+- `view.deleteClips()`, `copyClips()`, `cutClips()`, `pasteClips()`, and `duplicateClips()` run the [clip shortcuts](#select-copy-and-delete-clips) for a host's own toolbar or menu, returning whether they did anything.
 - `view.repaint(scope?)` triggers an `"all"` or `"overlay"` redraw after external callback state changes.
 
 Ctrl/Command-wheel zooms at the pointer; Shift-wheel or the scroll slider pans; the ruler or its arrow keys seek. Click selects a clip; Shift-click toggles selection (or use the native clip navigator). `editor.session.select(ids)`, `getSelection()`, and `subscribeSelection(listener)` share ephemeral selection across views; undo prunes missing IDs.
@@ -338,9 +339,29 @@ Keyboard and numeric controls:
 - Numeric edit: choose **Move**, **Trim start**, or **Trim end**, enter a signed delta in seconds, and activate **Apply**. **Speed** takes a percentage (starting from the clip's own) and applies one `retimeClip` keeping clip start.
 - Clip surface focused: `Left`/`Right` nudges one grid interval; `S` splits at the playhead and selects the new right-hand clip.
 - History: `Ctrl/Command-Z` undoes; `Ctrl/Command-Shift-Z` or `Ctrl-Y` redoes. Both work from any control in the view. Text entry and IME composition keep native shortcuts.
-- Physical-key shortcuts: on non-Latin scripts (e.g. Korean 2-Set `ㄴ`, Russian `ы`), `S`, `M`, `T`, `R`, brackets, and `Ctrl/Command-Z` follow the physical key. Latin layouts (Dvorak, AZERTY) keep their own letters.
+- Physical-key shortcuts: on non-Latin scripts (e.g. Korean 2-Set `ㄴ`, Russian `ы`), `S`, `M`, `T`, `R`, brackets, and `Ctrl/Command` with `Z`, `A`, `C`, `X`, `V`, or `D` follow the physical key. Latin layouts (Dvorak, AZERTY) keep their own letters.
 
-A polite live region announces keyboard/button edits: `"Line split at 00:04.000"`, `"Line, 00:05.000 to 00:07.000"`, `"3 clips moved"`, `"Undone"`, and `"Redone"`. Override with `labels.clipSplit` (`{name}`, `{time}`), `labels.clipEdited` (`{name}`, `{start}`, `{end}`), `labels.clipsMoved` (`{count}`), `labels.undone`, and `labels.redone`. Rejected edits speak the status-line reason. The time readout is a timer (read on demand, silent during playback).
+A polite live region announces keyboard/button edits: `"Line split at 00:04.000"`, `"Line, 00:05.000 to 00:07.000"`, `"3 clips moved"`, `"Undone"`, and `"Redone"`. Override with `labels.clipSplit` (`{name}`, `{time}`), `labels.clipEdited` (`{name}`, `{start}`, `{end}`), `labels.clipsMoved` (`{count}`), `labels.undone`, and `labels.redone`. Whole-clip actions use `labels.clipsDeleted`, `clipsCopied`, `clipsCut`, `clipsPasted`, `clipsDuplicated`, and `clipsSelected`, where `{clips}` is the clip's name or `labels.clipCount` (`"3 clips"`). Rejected edits speak the status-line reason. The time readout is a timer (read on demand, silent during playback).
+
+### Select, copy, and delete clips
+
+With the clip surface focused:
+
+| Keys                   | Action                                                                                         |
+| ---------------------- | ---------------------------------------------------------------------------------------------- |
+| `Ctrl/Command-A`       | Select every clip                                                                              |
+| `Delete` / `Backspace` | Delete the selection                                                                           |
+| `Ctrl/Command-C` / `X` | Copy / cut the selection                                                                       |
+| `Ctrl/Command-V`       | Paste: the earliest clip starts at the playhead; the rest keep their relative times and tracks |
+| `Ctrl/Command-D`       | Duplicate: copies start where the selection ends                                               |
+
+- **One edit.** Each is one undoable transaction, and new clips become the selection. A locked track, an overlap, or a plugin refusal rejects all of it and reports the reason.
+- **Copies.** Pasted clips keep every field, including a host's own, and share takes by ID. New IDs come from the editor's [`actor`](headless-editing.md#generated-ids-and-replay); clips carrying host fields that `addClip` does not take are added through one `replay` under random IDs instead. Neither collides across collaborating editors.
+- **Open clips.** A copy of an [open clip](headless-editing.md#clips-that-follow-a-stream) is closed at the length reached when copied; only the original keeps growing.
+- **Clipboard.** Held in memory per editor and shared by its views; the system clipboard is untouched. `Ctrl/Command-C` and `X` stay native while page text is selected.
+- **Limits.** `readOnly` keeps selecting and copying. `shortcuts: false` leaves the keys to the host, which can call the `view` methods.
+
+`npm run verify:editing` (pass `firefox` or `webkit` to `node examples/vanilla/verify-editing.mjs`) checks these keys and methods, and that text entry, selected text, `readOnly`, and `shortcuts: false` are left alone.
 
 ### Screen readers and input methods
 
@@ -396,10 +417,10 @@ Built-in track headers form a single-tab-stop list showing each track's name (or
 Customize or strip down built-in UI without replacing layout or GPU rendering:
 
 - **Chrome (`chrome`).** Shows all controls by default. Pass `"minimal"` (ruler, headers, clip surface only), `false` (bare clip canvas), or an object toggling `toolbar`, `ruler`, `trackHeaders`, `scrollBar`, `markerEditor`, `editToolbar`, `status`, `clipNavigator`, `markerNavigator`, `trackRename`, `trackReorder`, `history`, `snapToggle`, `stretchToggle`, `clipToolbar`, `takeLanes`, and `trackControls`. Hiding `clipNavigator` skips `<option>` maintenance.
-- **Localization (`labels`).** Overrides text for built-in controls (`play`, `pause`, `tracks`, `clip`, `selectClip`, `marker`, `selectMarker`, `addMarker`, `markerLabel`, `renameMarker`, `removeMarker`, `scroll`, `zoomIn`, `zoomOut`, `operation`, `move`, `trimStart`, `trimEnd`, `delta`, `apply`, `splitAtPlayhead`, `undo`, `redo`, `trackName`, `reorderTrack`, `trackMoved`, `clipSplit`, `clipEdited`, `clipsMoved`, `undone`, `redone`, `snap`, `split`, `takeLanes`, `mute`, `solo`, `locked`, `audition`) and candidate captions (`take`, `takes`, `none`).
+- **Localization (`labels`).** Overrides text for built-in controls (`play`, `pause`, `tracks`, `clip`, `selectClip`, `marker`, `selectMarker`, `addMarker`, `markerLabel`, `renameMarker`, `removeMarker`, `scroll`, `zoomIn`, `zoomOut`, `operation`, `move`, `trimStart`, `trimEnd`, `delta`, `apply`, `splitAtPlayhead`, `undo`, `redo`, `trackName`, `reorderTrack`, `trackMoved`, `clipSplit`, `clipEdited`, `clipsMoved`, `clipCount`, `clipsDeleted`, `clipsCopied`, `clipsCut`, `clipsPasted`, `clipsDuplicated`, `clipsSelected`, `undone`, `redone`, `snap`, `split`, `takeLanes`, `mute`, `solo`, `locked`, `audition`) and candidate captions (`take`, `takes`, `none`).
 - **Theming and layout (`theme`, `layout`, CSS variables).** Set `theme.scheme` (see [Appearance](#appearance)), override canvas/overlay fields (`rowEven`, `rowOdd`, `grid`, `selectionStroke`, `handleFill`, `ghostFill`, `ghostStroke`, `marker`, `rulerText`, `rulerMarkerBackground`, `labelColor`, `nameFont`, `captionFont`, `rulerFont`, `markerFont`, `palette`, `locked`), and style DOM chrome with `--lt-*` variables in `@lumen-timeline/timeline/style.css`. `layout: { laneHeight, rowInset }` defaults to `47` and `10` (44 px clip with name above waveform; clips under 30 px use full height for waveforms). `layout.aggregateBelow` configures [coverage](#level-of-detail).
 - **Time and grids (`formatTime`, `gridSpacing`).** `formatTime(tick)` formats ruler labels, time readouts, and ARIA labels (e.g. SMPTE timecode, bars/beats, frames). `gridSpacing(pixelsPerSecond)` sets grid intervals dynamically.
 - **Hooks (`clipStyle`, `renderTrackHeader`, `renderOverlay`).** `clipStyle(clip, track, trackIndex)` overrides colors, label, or caption (projects also support static `color` on clips and tracks). `renderTrackHeader(track, context)` populates virtualized header rows with custom DOM controls. `renderOverlay({ ctx, width, height, scrollTop, view, snapshot, selection, pixelAt, tickAt, boxOf })` draws 2D graphics above clips; call `view.repaint("overlay")` or `view.repaint("all")` when external state changes.
-- **Read-only, shortcuts, events (`readOnly`, `shortcuts`, `events`).** `readOnly: true` disables drag, keyboard, and form mutations while preserving selection, seek, zoom, and pan; it defaults to `true` when the editor's `readOnly` gives a reason (e.g. a [later schema](plugins-and-persistence.md#schema-versions)). `shortcuts: false` delegates all keybindings to the host. `events` accepts `onClipClick`, `onClipDoubleClick`, `onContextMenu`, `onTrackClick`, `onViewportChange`, and `onTakeAudition`.
+- **Read-only, shortcuts, events (`readOnly`, `shortcuts`, `events`).** `readOnly: true` disables drag, keyboard, and form mutations while preserving selection, seek, zoom, and pan; it defaults to `true` when the editor's `readOnly` gives a reason (e.g. a [later schema](plugins-and-persistence.md#schema-versions)). `shortcuts: false` delegates all keybindings to the host. `events` accepts `onClipClick`, `onClipDoubleClick`, `onContextMenu`, `onTrackClick`, `onViewportChange`, `onTakeAudition`, `onEdgeModeChange`, and `onFollowChange`.
 
 `npm run verify:reusability` tests chrome presets, dynamic theme/layout/i18n updates, custom `renderTrackHeader` (mute/solo/gain), `clipStyle`, `renderOverlay`, `readOnly`, `events`, region markers, direct `clip.source` waveforms, and live `addTrack`/`reorderTracks`/`removeTrack`/`addClip`/`removeClip` edits on GPU and Canvas 2D.

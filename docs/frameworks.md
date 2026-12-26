@@ -69,7 +69,7 @@ export function Workspace({ editor, transport, tiles }) {
 }
 ```
 
-- **`<Timeline {...options}>`** renders a `div` and mounts the view in a layout effect. Accepts every `mountTimeline` option plus `className` and `style`. `ref` receives `TimelineView` (`reveal`, `setViewport`, `hitTest`), or `null` on disposal.
+- **`<Timeline {...options}>`** renders a `div` and mounts the view in a layout effect. Accepts every `mountTimeline` option plus `className` and `style`. `ref` receives `TimelineView` (`reveal`, `setViewport`, `pasteClips`), or `null` on disposal.
 - **`useEditorSelector(editor, select, isEqual)`** subscribes via `useSyncExternalStore`. Inline selectors are safe; equal results keep the previous identity and skip re-renders.
 - **`useTransportSelector(transport, select, isEqual)`** works the same for any `{ snapshot(), subscribe() }` source. Transports notify every playback frame, so select only what the panel shows.
 - **`<TimelineProvider editor transport>`** / **`useTimelineContext()`** pass the host's editor and transport to descendants. `useTimelineContext` throws outside a provider.

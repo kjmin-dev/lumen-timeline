@@ -11,6 +11,7 @@ import {
   sameTheme,
   sameUiLabels,
 } from "./config.ts";
+import { createClipActions } from "./clip-actions.ts";
 import { bindEditing, handleAt, snapConfig } from "./gestures.ts";
 import type { ClientPoint, PointerInfo } from "./gestures.ts";
 import {
@@ -1588,6 +1589,18 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     report: reportEdit,
     announce,
   });
+  const actions = createClipActions({
+    editor,
+    readOnly: () => readOnly,
+    playhead,
+    placed: reach,
+    report: reportEdit,
+    refuse: (reason) => {
+      message.textContent = reason;
+    },
+    announce,
+    uiLabels: () => uiLabels,
+  });
   const touch = createTouchPan({
     surface,
     scroll,
@@ -1614,6 +1627,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       ghosts = next;
       paintOverlay();
     },
+    actions,
     message,
     announce,
     formatTick,
@@ -2084,6 +2098,11 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       );
       redraw();
     },
+    deleteClips: () => !disposed && actions.remove(),
+    copyClips: () => !disposed && actions.copy(),
+    cutClips: () => !disposed && actions.cut(),
+    pasteClips: () => !disposed && actions.paste(),
+    duplicateClips: () => !disposed && actions.duplicate(),
     dispose() {
       if (disposed) return;
       disposed = true;
