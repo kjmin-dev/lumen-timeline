@@ -1,4 +1,4 @@
-import type { Clip, Tick } from "./types.ts";
+import type { Clip, ContentBounds, Tick } from "./types.ts";
 
 // Source rates are rational units per second, e.g. 30000 / 1001 frames.
 export const TICKS_PER_SECOND = 282_240_000;
@@ -118,6 +118,26 @@ export type ClipWindow = Pick<Clip, "start" | "duration" | "contentIn"> & {
 /** The content position a clip plays at timeline tick `tick`. */
 export function contentAt(clip: ClipWindow, tick: Tick): Tick {
   return clip.contentIn + contentLength(tick - clip.start, rateOf(clip));
+}
+
+/**
+ * The content position a cut or a left trim starts a clip of `duration` at,
+ * near `contentIn`. With a rate, the content before and after a cut round
+ * apart and can add up to a little more than the clip covered. The start gives
+ * way by that much, so the end stays within the clip's `contentBounds`, and
+ * trimming back out by the same length may then miss the start of the bounds by
+ * the same tick. A start further out than that is left for validation to reject.
+ */
+export function fitContentIn(
+  clip: { readonly rate?: number | undefined; readonly contentBounds?: ContentBounds },
+  contentIn: Tick,
+  duration: Tick,
+): Tick {
+  const rate = rateOf(clip);
+  const bounds = clip.contentBounds;
+  if (rate === 1 || bounds === undefined) return contentIn;
+  const from = contentIn === bounds.start - 1 ? bounds.start : contentIn;
+  return Math.min(from, bounds.end - contentLength(duration, rate));
 }
 
 /** A clip's content end: the content position at its timeline end. */

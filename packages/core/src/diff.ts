@@ -15,11 +15,8 @@ import type {
   Track,
   TrackPatch,
 } from "./types.ts";
+import { own } from "./validation.ts";
 
-type Dictionary<T> = { readonly [key: string]: T };
-
-const own = <T>(object: Dictionary<T> | undefined, key: string): T | undefined =>
-  object && Object.hasOwn(object, key) ? object[key] : undefined;
 const keys = (...objects: (object | undefined)[]): Set<string> =>
   new Set(objects.flatMap((object) => Object.keys(object ?? {})));
 
@@ -49,10 +46,20 @@ function clips(from: readonly Clip[], to: readonly Clip[]): readonly ClipPatch[]
   if (changed) return changed;
   const was = new Map(from.map((clip) => [clip.id, clip]));
   const kept = new Set(to.map((clip) => clip.id));
-  const patches: ClipPatch[] = from
-    .filter((clip) => !kept.has(clip.id))
-    .map((clip) => Object.freeze({ id: clip.id, before: clip, after: undefined }));
-  let previous: string | undefined;
+  // A removal names the clip it followed, so the inverse puts it back there.
+  const patches: ClipPatch[] = from.flatMap((clip, index) =>
+    kept.has(clip.id)
+      ? []
+      : [
+          Object.freeze({
+            id: clip.id,
+            before: clip,
+            after: undefined,
+            follows: from[index - 1]?.id ?? null,
+          }),
+        ],
+  );
+  let previous: string | null = null;
   for (const clip of to) {
     const before = was.get(clip.id);
     if (!before)
@@ -61,7 +68,7 @@ function clips(from: readonly Clip[], to: readonly Clip[]): readonly ClipPatch[]
           id: clip.id,
           before: undefined,
           after: clip,
-          ...(previous === undefined ? {} : { follows: previous }),
+          follows: previous,
         }),
       );
     else if (!sameFields(before, clip))
@@ -121,17 +128,17 @@ function tracks(
   for (let i = 0; i < from.length; i++) {
     const track = from[i];
     if (!track || kept.has(track.id)) continue;
-    const prev = i > 0 ? from[i - 1]?.id : undefined;
+    const prev = from[i - 1]?.id ?? null;
     patches.push(
       Object.freeze({
         id: track.id,
         before: track,
         after: undefined,
-        ...(prev === undefined ? {} : { follows: prev }),
+        follows: prev,
       }),
     );
   }
-  let previous: string | undefined;
+  let previous: string | null = null;
   for (const track of to) {
     const before = was.get(track.id);
     if (!before) {
@@ -140,7 +147,7 @@ function tracks(
           id: track.id,
           before: undefined,
           after: track,
-          ...(previous === undefined ? {} : { follows: previous }),
+          follows: previous,
         }),
       );
     } else if (!sameRecord(before, track)) {

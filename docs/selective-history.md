@@ -68,7 +68,7 @@ Policy applies to the entire call. Arrays run synchronously in order on a privat
 
    Extensions replay by namespace, or by field when a plugin declares [fields](plugins-and-persistence.md#write-a-plugin). Declared text fields merge on replay: undo removes only its typed characters and keeps concurrent edits; redo skips inserting text already at that position.
 
-4. Undoing a split removes added clips (each must equal its recorded clip by value). Redo verifies new IDs are free and places each clip after the one it followed.
+4. Undoing a split removes added clips (each must equal its recorded clip by value). Redo verifies new IDs are free and places each clip after the one it followed, or first if it was first.
 5. Recheck sequence, source, and track overlap constraints on the merged result.
 6. Conflicts (superseded field, missing/changed clip, exclusive overlap) return `history-conflict` with target and reason, leaving document and both stacks unchanged. Resolve and retry, discard that entry, or clear history when replacing a project. Text merges only in declared text fields; [shared sessions](sync.md#text-typed-by-several-people) order concurrent edits.
 

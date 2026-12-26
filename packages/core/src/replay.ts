@@ -108,7 +108,7 @@ export function parseReplay(
       );
       const follows = isRecord(value) ? value["follows"] : undefined;
       requireEdit(
-        follows === undefined || validId(follows),
+        follows === undefined || follows === null || validId(follows),
         "invalid-replay",
         id,
         "A track patch follows a track ID",
@@ -126,17 +126,12 @@ export function parseReplay(
       );
       trackOrder = Object.freeze([...rawOrder]);
     }
-    // Clips in `after` may belong to a track added in this replay, while `before`
-    // may belong to a track removed by it; combine both track sets for parsing.
-    const allTracks = new Map<string, Track>(rules.tracks);
-    if (tracks.length) {
-      const nextTracks = applyTracks(currentTracks, tracks);
-      for (const track of nextTracks) allTracks.set(track.id, track);
-      for (const { before, after } of tracks) {
-        if (before && !allTracks.has(before.id)) allTracks.set(before.id, before);
-        if (after) allTracks.set(after.id, after);
-      }
-    }
+    // Clips in `after` land on the tracks this replay leaves. Clips in `before`
+    // are only compared, so they need a track known on either side of it, and
+    // not one that accepts them: the replay may change what a track accepts.
+    const known = [...rules.tracks.values()].concat(
+      tracks.flatMap(({ before, after }) => [before, after].flatMap((t) => (t ? [t] : []))),
+    );
     const afterRules: Rules = tracks.length
       ? {
           tracks: new Map(applyTracks(currentTracks, tracks).map((t) => [t.id, t])),
@@ -144,9 +139,11 @@ export function parseReplay(
           minimum: rules.minimum,
         }
       : rules;
-    const beforeRules: Rules = tracks.length
-      ? { tracks: allTracks, duration: rules.duration, minimum: rules.minimum }
-      : rules;
+    const beforeRules: Rules = {
+      tracks: new Map(known.map(({ id }) => [id, { id }])),
+      duration: rules.duration,
+      minimum: rules.minimum,
+    };
     const clips = list("clipPatches").map((value): ClipPatch => {
       const { id, before, after } = patch(value, (state, side) =>
         parseClip(state, noIds, side === "after" ? afterRules : beforeRules, plugins),
@@ -154,7 +151,7 @@ export function parseReplay(
       const follows = isRecord(value) ? value["follows"] : undefined;
       // An inverted addition keeps the clip it followed.
       requireEdit(
-        follows === undefined || validId(follows),
+        follows === undefined || follows === null || validId(follows),
         "invalid-replay",
         id,
         "A new clip follows a clip ID",
