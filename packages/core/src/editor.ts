@@ -49,7 +49,15 @@ import {
   timelineLength,
 } from "./time.ts";
 import { TrackDraft, applyTracks, invertTrackPatches, rebaseTracks } from "./tracks.ts";
-import { EditError, freezeJson, isArray, isRecord, requireEdit, validId } from "./validation.ts";
+import {
+  EditError,
+  freezeJson,
+  isArray,
+  isRecord,
+  own,
+  requireEdit,
+  validId,
+} from "./validation.ts";
 import type {
   AddClipCommand,
   AddMarkerCommand,
@@ -560,14 +568,14 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
       id,
       namespace + "." + field + " is not a text field",
     );
-    const payload = record.extensions?.[namespace];
+    const payload = own(record.extensions, namespace);
     requireEdit(
       payload === undefined || isRecord(payload),
       "invalid-text-edit",
       id,
       "Text lives in an object payload: " + namespace,
     );
-    const value = payload?.[field];
+    const value = own(payload, field);
     requireEdit(
       value === undefined || typeof value === "string",
       "invalid-text-edit",

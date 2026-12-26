@@ -34,6 +34,24 @@ export function isRecord(value: JsonValue | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !isArray(value);
 }
 
+/** An own field of a JSON map. An inherited name such as "constructor" reads as absent. */
+export function own<T>(
+  object: { readonly [key: string]: T } | undefined,
+  key: string,
+): T | undefined {
+  return object && Object.hasOwn(object, key) ? object[key] : undefined;
+}
+
+/** Sets an own field, including one named "__proto__", which assignment would not store. */
+export function setOwn(object: object, key: string, value: unknown): void {
+  Reflect.defineProperty(object, key, {
+    value,
+    configurable: true,
+    enumerable: true,
+    writable: true,
+  });
+}
+
 export const safeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value);
 

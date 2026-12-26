@@ -4,7 +4,7 @@ import { mergeExtensions, mergeTextValue } from "./text.ts";
 import type { DeclaredFields } from "./text.ts";
 import { contentEnd, rateOf, roundTick } from "./time.ts";
 import type { Clip, ClipFieldChanges, ClipPatch, Tick } from "./types.ts";
-import { requireEdit } from "./validation.ts";
+import { own, requireEdit, setOwn } from "./validation.ts";
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
@@ -67,8 +67,9 @@ export function clipFieldChanges(patch: ClipPatch): ClipFieldChanges {
   const to = placementOf(after);
   const fields: [string, { before: unknown; after: unknown }][] = [];
   for (const key of otherFields(before, after)) {
-    if (!jsonEqual(before[key], after[key]))
-      fields.push([key, Object.freeze({ before: before[key], after: after[key] })]);
+    const was = own(before, key);
+    const will = own(after, key);
+    if (!jsonEqual(was, will)) fields.push([key, Object.freeze({ before: was, after: will })]);
   }
   return Object.freeze({
     placement: Object.freeze({
@@ -393,8 +394,11 @@ function merge(found: Clip, before: Clip, after: Clip, declared: DeclaredFields)
     merged.activeTakeId = active;
   }
   for (const key of otherFields(before, after)) {
-    if (candidateFields.has(key) || jsonEqual(before[key], after[key])) continue;
-    if (key === "extensions" && !jsonEqual(found[key], before[key])) {
+    const was = own(before, key);
+    const will = own(after, key);
+    const now = own(found, key);
+    if (candidateFields.has(key) || jsonEqual(was, will)) continue;
+    if (key === "extensions" && !jsonEqual(now, was)) {
       const extensions = mergeExtensions(
         found.id,
         found.extensions,
@@ -416,8 +420,8 @@ function merge(found: Clip, before: Clip, after: Clip, declared: DeclaredFields)
       merged.name = mergeTextValue(before.name, after.name, found.name);
       continue;
     }
-    if (!jsonEqual(found[key], before[key])) conflict(found.id, "History field changed: " + key);
-    if (Object.hasOwn(after, key)) merged[key] = after[key];
+    if (!jsonEqual(now, was)) conflict(found.id, "History field changed: " + key);
+    if (Object.hasOwn(after, key)) setOwn(merged, key, will);
     else delete merged[key];
   }
   return Object.freeze(merged);

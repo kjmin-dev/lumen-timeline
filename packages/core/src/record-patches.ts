@@ -2,7 +2,7 @@ import { jsonEqual } from "./entity-data.ts";
 import { mergeExtensions, mergeTextValue } from "./text.ts";
 import type { DeclaredFields } from "./text.ts";
 import type { JsonObject } from "./types.ts";
-import { requireEdit } from "./validation.ts";
+import { own, requireEdit, setOwn } from "./validation.ts";
 
 /** A record keyed by a stable ID, such as a marker or a take. */
 export interface Entity {
@@ -96,8 +96,11 @@ export function rebaseRecords<T extends Entity>(
       ...Object.keys(after).filter((k) => !Object.hasOwn(before, k)),
     ];
     for (const key of keys) {
-      if (jsonEqual(before[key], after[key])) continue;
-      if (key === "extensions" && !jsonEqual(found[key], before[key])) {
+      const was = own(before, key);
+      const will = own(after, key);
+      const now = own(found, key);
+      if (jsonEqual(was, will)) continue;
+      if (key === "extensions" && !jsonEqual(now, was)) {
         const extensions = mergeExtensions(
           patch.id,
           found.extensions,
@@ -106,24 +109,21 @@ export function rebaseRecords<T extends Entity>(
           declared,
         );
         if (extensions === undefined) Reflect.deleteProperty(merged, key);
-        else Reflect.set(merged, key, extensions);
+        else setOwn(merged, key, extensions);
         continue;
       }
-      if (textFields?.has(key) && !jsonEqual(found[key], before[key])) {
-        const was = before[key];
-        const will = after[key];
-        const now = found[key];
-        if (
-          (was === undefined || typeof was === "string") &&
-          (will === undefined || typeof will === "string") &&
-          typeof now === "string"
-        ) {
-          Reflect.set(merged, key, mergeTextValue(was, will, now));
-          continue;
-        }
+      if (
+        textFields?.has(key) &&
+        !jsonEqual(now, was) &&
+        (was === undefined || typeof was === "string") &&
+        (will === undefined || typeof will === "string") &&
+        typeof now === "string"
+      ) {
+        setOwn(merged, key, mergeTextValue(was, will, now));
+        continue;
       }
-      if (!jsonEqual(found[key], before[key])) conflict(patch.id, "History field changed: " + key);
-      if (Object.hasOwn(after, key)) Reflect.set(merged, key, after[key]);
+      if (!jsonEqual(now, was)) conflict(patch.id, "History field changed: " + key);
+      if (Object.hasOwn(after, key)) setOwn(merged, key, will);
       else Reflect.deleteProperty(merged, key);
     }
     const record = Object.freeze(merged);

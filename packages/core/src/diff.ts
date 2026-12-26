@@ -15,11 +15,8 @@ import type {
   Track,
   TrackPatch,
 } from "./types.ts";
+import { own } from "./validation.ts";
 
-type Dictionary<T> = { readonly [key: string]: T };
-
-const own = <T>(object: Dictionary<T> | undefined, key: string): T | undefined =>
-  object && Object.hasOwn(object, key) ? object[key] : undefined;
 const keys = (...objects: (object | undefined)[]): Set<string> =>
   new Set(objects.flatMap((object) => Object.keys(object ?? {})));
 
