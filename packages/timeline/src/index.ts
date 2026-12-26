@@ -12,7 +12,7 @@ import {
   sameUiLabels,
 } from "./config.ts";
 import { bindEditing, handleAt, snapConfig } from "./gestures.ts";
-import type { PointerInfo } from "./gestures.ts";
+import type { ClientPoint, PointerInfo } from "./gestures.ts";
 import {
   clipRadius,
   layoutRow,
@@ -1126,6 +1126,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     scrollTop = scroll.scrollTop;
     place();
     paint();
+    editing.viewChanged();
   }
   function notifyViewport(): void {
     if (!mountedReady) {
@@ -1164,6 +1165,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     if (zoomValue.textContent !== zoomText) zoomValue.textContent = zoomText;
     paintRuler();
     paint();
+    editing.viewChanged();
     notifyViewport();
   }
   let rasterized = 0;
@@ -1483,10 +1485,10 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     const only = ids.length === 1 ? ids[0] : undefined;
     if (only !== undefined) setTakeLanes(openTakes === only ? null : only);
   });
-  function point(event: MouseEvent | PointerEvent | WheelEvent): PointerInfo {
+  function point(at: ClientPoint): PointerInfo {
     const rect = surface.getBoundingClientRect();
-    const x = event.clientX - rect.left,
-      y = event.clientY - rect.top;
+    const x = at.clientX - rect.left,
+      y = at.clientY - rect.top;
     const top = y + scrollTop;
     const row = visible.find((r) => y >= 0 && y < height && r.top <= top && top < r.top + r.height);
     const box = hit(boxes, x, y);
@@ -1698,6 +1700,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     (s: ProjectSnapshot) => s,
     (next: ProjectSnapshot, change: EditCommit) => {
       committed(next, change);
+      editing.viewChanged();
       // The take list and the clip toolbar name the clip's candidates.
       if (openTakes !== null && !disposed) placeTakeList();
     },

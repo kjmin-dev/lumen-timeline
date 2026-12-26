@@ -323,7 +323,7 @@ The video workspace gives each speaker a track (`Narrator`, `Keeper`) alongside 
 
 Drag a clip body to move the selection, or a visible endpoint to trim. Shift-click toggles selection. Clipped viewport edges still pick the body when the trim handle is offscreen. In the example, music and reference stem tracks are locked; speaker tracks reject overlaps.
 
-A dashed overlay previews moves/trims; release commits one transaction. Escape, pointer cancel, lost capture, disposal, or changing a selected placement cancels the drag (independent metadata writes do not). Release validates absolute intent against the latest sequence and track constraints.
+A dashed overlay previews moves/trims; release commits exactly that preview as one transaction. Scrolling, zooming, or a remote edit under a held drag updates the preview; removing the destination track cancels the drag. Escape, pointer cancel, lost capture, disposal, or changing a selected placement cancels the drag (independent metadata writes do not). Release validates absolute intent against the latest sequence and track constraints.
 
 **Wheel.** `Ctrl/Command`-wheel zooms at the pointer: a trackpad pinch follows the fingers, a mouse notch steps ~20%. `Shift`-wheel or a mostly horizontal wheel pans; a mostly vertical one scrolls tracks, then the page.
 

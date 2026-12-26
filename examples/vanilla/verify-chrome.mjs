@@ -3,7 +3,8 @@
 // toolbar, take lanes with their list and audition buttons, the track headers'
 // mute and solo switches, marker flags in the ruler, and the forms that show
 // only while they have something to edit. Then the ways a pointer moves the
-// view: wheels and pinches.
+// view and its clips: wheels, pinches, and drags whose preview is what they
+// commit.
 // Usage: node examples/vanilla/verify-chrome.mjs [chromium|firefox|webkit]   (build first)
 import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright";
@@ -451,6 +452,10 @@ try {
     });
   const near = (found, expected, message, within = 0.03) =>
     assert.ok(Math.abs(found - expected) <= within, `${message}: ${found}, not ${expected}`);
+  const undoAll = () =>
+    run(() => {
+      while (window.lab.editor.history.canUndo) window.lab.editor.history.undo();
+    });
 
   // A pinch zooms by how far the fingers move; a notch of a mouse wheel by one step.
   const wheelZoom = (deltas) =>
@@ -480,6 +485,48 @@ try {
   assert.equal((await position()).tracks, 0);
   await home();
   console.log(engine + ": pinches zoom smoothly, and a slanted wheel keeps to one axis");
+
+  // What a release commits is what the drag last previewed.
+  const previewed = () =>
+    run(() => window.lab.previewed && window.lab.previewed.start / window.lab.hz);
+  const hold = async (from, to) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 4 });
+  };
+  await hold(await at(3, 30), await at(5, 30));
+  near(await previewed(), 4, "the drag previews two seconds on");
+  await page.mouse.wheel(160, 0);
+  await page.waitForFunction(() => window.lab.view.getViewport().startTick > 0);
+  near(await previewed(), 8, "panning under a held drag moves its preview");
+  await page.mouse.up();
+  near((await clip("line")).start, 8, "and the release commits it");
+  await undoAll();
+  await home();
+  // The playhead a clip snapped to can move on before the release.
+  await run(() => {
+    window.lab.view.update({ snap: { gridTicks: 0, tolerancePx: 10 } });
+    window.lab.transport.seek(6 * window.lab.hz);
+  });
+  await hold(await at(3, 30), await at(7.1, 30));
+  assert.equal(await previewed(), 6, "the clip snaps to the playhead");
+  await run(() => window.lab.transport.seek(6.2 * window.lab.hz));
+  await page.mouse.up();
+  assert.equal((await clip("line")).start, 6);
+  await undoAll();
+  await run(() => window.lab.view.update({ snap: { gridTicks: 0, tolerancePx: 0 } }));
+  // A destination that goes away ends the drag rather than handing it to the next track.
+  await hold(await at(3, 30), await at(3, 97));
+  await run(async () => {
+    const { commands } = await import("@lumen-timeline/core");
+    const command = commands.removeTrack({ trackId: "t1", removeClips: true });
+    window.lab.editor.dispatch(command, { history: "ignore" });
+  });
+  assert.equal(await run(() => window.lab.view.getDiagnostics().previewClipCount), 0);
+  assert.match(await page.locator(".lt-message").textContent(), /destination track was removed/);
+  await page.mouse.up();
+  assert.deepEqual(await clip("line"), { start: 2, take: null, track: "t0" });
+  console.log(engine + ": a release commits the preview");
 
   assert.deepEqual(errors, []);
   console.log(engine + ": chrome verification passed");

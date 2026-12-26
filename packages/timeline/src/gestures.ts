@@ -9,6 +9,7 @@ import type {
   ClipQueryOptions,
   EditResult,
   Editor,
+  PreviewCommand,
   PreviewResult,
   Tick,
   TickRange,
@@ -46,6 +47,9 @@ export interface SnapRead {
 /** A clip being dragged: its placement and track. */
 export type DragClip = Span & { readonly trackId: string };
 
+/** A pointer's position in the window. */
+export type ClientPoint = Pick<MouseEvent, "clientX" | "clientY">;
+
 /** Where a pointer event lands in the view. */
 export interface PointerInfo {
   readonly x: number;
@@ -64,7 +68,7 @@ export interface EditingOptions {
   readonly editor: Editor;
   readonly transport: TimelineTransport;
   readonly listen: Listen;
-  readonly point: (event: MouseEvent | PointerEvent) => PointerInfo;
+  readonly point: (at: ClientPoint) => PointerInfo;
   readonly getView: () => Viewport;
   readonly setGhost: (clips: readonly Clip[]) => void;
   readonly message: HTMLElement;
@@ -89,6 +93,11 @@ export interface EditingBinding {
   sync(): void;
   /** Splits the single selected clip at the playhead, as the S key does. */
   split(): void;
+  /**
+   * The rows or the viewport changed. A drag in progress is worked out again
+   * under its pointer, so its preview stays what a release commits.
+   */
+  viewChanged(): void;
   dispose(): void;
 }
 
@@ -107,6 +116,10 @@ interface Drag {
   moved: boolean;
   held?: SnapHold | null | undefined;
   dest?: string | undefined;
+  /** Where the pointer was when the preview was last worked out. */
+  at?: ClientPoint & { readonly altKey: boolean };
+  /** The edit the preview shows, which a release commits, or none where it was refused. */
+  command?: PreviewCommand | undefined;
 }
 
 /**
@@ -406,25 +419,12 @@ export function bindEditing({
     finish();
     message.textContent = reason;
   }
-  function intent(e: PointerEvent, commit: boolean): void {
-    if (!drag || drag.pointer !== e.pointerId) return;
-    const p = point(e);
-    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 3) {
-      if (commit) {
-        const single = drag.anchorId;
-        finish();
-        editor.session.select([single]);
-        events()?.onClipClick?.({
-          hit: hitOf(p),
-          x: p.x,
-          y: p.y,
-          clipId: single,
-          originalEvent: e,
-        });
-      }
-      return;
-    }
-    drag.moved = true;
+  // Works out the edit for a pointer position and previews it.
+  function show(at: NonNullable<Drag["at"]>): void {
+    if (!drag) return;
+    const p = point(at);
+    drag.at = { clientX: at.clientX, clientY: at.clientY, altKey: at.altKey };
+    drag.command = undefined;
     const current = editor.getSnapshot();
     if (current.revision !== drag.revision) {
       const live = new Map(current.clips.map((c) => [c.id, c]));
@@ -436,14 +436,13 @@ export function bindEditing({
     if (drag.edge === "move" && !p.trackId) {
       setGhost([]);
       message.textContent = "Choose a destination track.";
-      if (commit) finish();
       return;
     }
     const dest = drag.edge === "move" && p.trackId !== drag.anchorTrack ? p.trackId : undefined;
     const raw = p.tick - drag.tick;
-    if (dest !== drag.dest || e.altKey) drag.held = null;
+    if (dest !== drag.dest || at.altKey) drag.held = null;
     drag.dest = dest;
-    const snapped = e.altKey
+    const snapped = at.altKey
       ? { delta: raw }
       : snapDelta(
           raw,
@@ -473,12 +472,45 @@ export function bindEditing({
               anchor: drag.edge === "left" ? "end" : "start",
             })
           : commands.trimClip({ clipId: anchor.id, edge: drag.edge, delta: snapped.delta });
-    const options = { expectedRevision: current.revision };
-    const preview = report(editor.preview(cmd, options));
-    if (commit) {
-      finish();
-      if (preview.ok) report(editor.dispatch(cmd, options));
-    } else setGhost(preview.ok ? preview.placements : []);
+    const preview = report(editor.preview(cmd, { expectedRevision: current.revision }));
+    if (preview.ok) drag.command = cmd;
+    setGhost(preview.ok ? preview.placements : []);
+  }
+  function move(e: PointerEvent): void {
+    if (!drag || drag.pointer !== e.pointerId) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 3) return;
+    drag.moved = true;
+    show(e);
+  }
+  // Commits the edit on screen. Only a release somewhere the pointer was never
+  // seen works it out again, so the playhead or the view moving on since the
+  // last move changes nothing.
+  function release(e: PointerEvent): void {
+    if (drag?.at?.clientX !== e.clientX || drag.at.clientY !== e.clientY) move(e);
+    if (!drag || drag.pointer !== e.pointerId) return;
+    const { moved, anchorId, command } = drag;
+    finish();
+    if (moved) {
+      if (command)
+        report(editor.dispatch(command, { expectedRevision: editor.getSnapshot().revision }));
+      return;
+    }
+    editor.session.select([anchorId]);
+    const p = point(e);
+    events()?.onClipClick?.({
+      hit: hitOf(p),
+      x: p.x,
+      y: p.y,
+      clipId: anchorId,
+      originalEvent: e,
+    });
+  }
+  function viewChanged(): void {
+    if (!drag?.moved || !drag.at) return;
+    const { dest, at } = drag;
+    if (dest !== undefined && !editor.getSnapshot().tracks.some((t) => t.id === dest))
+      return cancel("The destination track was removed during the drag.");
+    show(at);
   }
 
   listen(surface, "pointerdown", (e) => {
@@ -544,7 +576,7 @@ export function bindEditing({
   });
   listen(surface, "pointermove", (e) => {
     if (drag) {
-      intent(e, false);
+      move(e);
       return;
     }
     const p = point(e);
@@ -558,7 +590,7 @@ export function bindEditing({
         ? "grab"
         : edgeCursor();
   });
-  listen(surface, "pointerup", (e) => intent(e, true));
+  listen(surface, "pointerup", release);
   listen(surface, "dblclick", (e) => {
     const handler = events()?.onClipDoubleClick;
     if (!handler) return;
@@ -660,6 +692,7 @@ export function bindEditing({
   return {
     sync,
     split,
+    viewChanged,
     dispose() {
       finish();
       history.replaceChildren();
