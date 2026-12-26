@@ -30,7 +30,7 @@ export const transport = createAudioTransport({ editor, context, catalog, media 
 - **Frames.** Return a buffer whose frame `0` is `request.start` at `request.sampleRate` (may end early at stream end; never exceeds `end - start`). `decodeAudioData` resamples to the context's rate, so list that rate in the catalog. A chunk at a growing stream's end re-reads once unused when a waveform source's `length` passes it (`diagnostics().regrown`).
 - **Sources.** Use pre-cut import segments, byte-range WebCodecs decoding via [`createWebCodecsReader`](#read-mp4-files-by-byte-range) (MP4), or an OPFS disk cache in front of either.
 - **Cancellation.** `signal` aborts once no voice, waveform, preload, or lookahead needs the chunk. Shared chunks share one read.
-- **Failures.** Errors report to `onError` per waiting voice and to `subscribe`. Failures are not cached: the next voice or preload retries; lookahead-only chunks retry after 1 s, doubling to 30 s.
+- **Failures.** Errors report to `onError` per waiting voice and to `subscribe`. Failures are not cached: the next voice or preload retries; lookahead-only chunks, and one a playing clip waits for, retry after 1 s, doubling to 30 s. The clip reports a failed chunk once, plays out what is booked, and rejoins when the chunk loads or playback passes it; so does a chunk that ends early, which is not read again.
 - **Catalog.** Transports still plan from the [stream catalog](playback-read-api.md) (rates and lengths known before decode).
 
 `resolveBuffer` stays available for short assets (one buffer and node per clip).

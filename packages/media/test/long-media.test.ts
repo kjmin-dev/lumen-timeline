@@ -545,3 +545,123 @@ test("a retimed clip read in chunks plays each chunk as varispeed over its share
   }
   assert.equal(transport.playback().underruns, 0);
 });
+
+test("a chunk that fails holds up only its own part of a clip, and is retried at the cache's pace", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] });
+  let failing = (_start: number): boolean => false;
+  const reads: number[] = [];
+  const media = createMediaCache({
+    reader: {
+      read(request) {
+        if (request.assetId === "stem") reads.push(request.start / rate);
+        if (failing(request.start / rate)) throw new Error("503");
+        return decoded(request);
+      },
+    },
+    ahead: 1,
+    behind: 1,
+  });
+  const editor = longProject();
+  const context = new FakeContext(rate);
+  const failures: string[] = [];
+  const transport = createAudioTransport({
+    editor,
+    context,
+    output: sink,
+    catalog,
+    media,
+    onError: (_error, span) => failures.push(span.clipId),
+  });
+  t.after(() => {
+    transport.dispose();
+    editor.dispose();
+    media.dispose();
+  });
+  const at = async (time: number) => {
+    while (context.currentTime < time - 1e-9) {
+      context.currentTime = context.outputTime = Math.min(time, context.currentTime + 0.025);
+      t.mock.timers.tick(25);
+      await Promise.resolve();
+    }
+  };
+  const stem = () => transport.diagnostics("stem").segments;
+  const stemErrors = () => failures.filter((id) => id === "stem").length;
+  void transport.play();
+  await at(5);
+
+  // The second chunk is out for a while around its start.
+  failing = (start) => start === 10;
+  const first = context.nodes.find((node) => node.offset === 0);
+  assert.ok(first);
+  let cut = false;
+  first.disconnect = () => {
+    cut = true;
+  };
+  await at(9.9);
+  assert.equal(cut, false, "the chunk before it plays out");
+  assert.equal(stem(), 1);
+  assert.equal(stemErrors(), 1);
+  await at(12);
+  assert.equal(stem(), 0);
+  // Backing off 1, 2, 4 s: never once a scheduler wakeup.
+  const tries = reads.filter((start) => start === 10).length;
+  assert.ok(tries >= 2 && tries <= 4, tries + " reads");
+  failing = () => false;
+  await at(17);
+  assert.ok(stem() >= 1, "the clip rejoins once the chunk loads");
+  assert.equal(transport.playback().underruns, 1);
+  assert.equal(stemErrors(), 1);
+
+  // A chunk that never loads is passed over.
+  failing = (start) => start === 20;
+  await at(29);
+  assert.equal(stem(), 0);
+  await at(31);
+  assert.ok(stem() >= 1, "the next chunk plays");
+  assert.equal(stemErrors(), 2);
+  // Pausing stops what is booked.
+  transport.pause();
+  assert.equal(transport.playback().nodes, 0);
+});
+
+test("a chunk that ends early holds up only its own part of a clip, without reading it again", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let short = 0;
+  const media = createMediaCache({
+    reader: {
+      read(request) {
+        const buffer = decoded(request);
+        if (request.start !== 10 * rate) return buffer;
+        short++;
+        return { ...buffer, length: 5 * rate };
+      },
+    },
+  });
+  const editor = longProject();
+  const context = new FakeContext(rate);
+  const failures: unknown[] = [];
+  const transport = createAudioTransport({
+    editor,
+    context,
+    output: sink,
+    catalog,
+    media,
+    onError: (error) => failures.push(error),
+  });
+  t.after(() => {
+    transport.dispose();
+    editor.dispose();
+    media.dispose();
+  });
+  void transport.play();
+  for (let time = 0; time < 21; time += 0.05) {
+    context.currentTime = context.outputTime = time;
+    t.mock.timers.tick(25);
+    if (time > 11 && time < 19) assert.equal(transport.diagnostics("stem").segments, 0);
+  }
+  assert.ok(transport.diagnostics("stem").segments >= 1);
+  assert.ok(failures.length >= 1);
+  assert.match(String(failures[0]), /does not cover/);
+  // Each stream has its own chunk there.
+  assert.ok(short <= 5, short + " reads");
+});

@@ -74,6 +74,8 @@ export interface Voice {
   stretched?: boolean;
   node?: BufferSourceLike;
   gainNode?: GainNodeLike | null;
+  /** The chunk the next segment needs and cannot have: its read failed, or it ended early. */
+  blocked?: { readonly index: number; readonly chunk: Chunk; readonly short: boolean } | undefined;
   /** The last segment is booked, up to the audible end or the stop tick. */
   complete?: boolean;
   ended?: boolean;
@@ -487,7 +489,8 @@ export class VoiceScheduler {
   chunkSettled(chunk: Chunk): void {
     if (!this.anchor || this.woken) return;
     const waiting = [...this.voices.values()].some(
-      (voice) => voice.leases.get(chunk.id.index)?.chunk === chunk,
+      (voice) =>
+        voice.leases.get(chunk.id.index)?.chunk === chunk || voice.blocked?.chunk === chunk,
     );
     if (!waiting) return;
     this.woken = true;
@@ -610,8 +613,11 @@ export class VoiceScheduler {
   }
 
   /**
-   * The buffer and offset holding a source frame, or undefined while it loads
-   * or after its read failed, which fails the voice.
+   * The buffer and offset holding a source frame, or undefined while it loads.
+   * A chunk that cannot be read, or that ends early, holds up only the frames it
+   * covers: what is booked plays on, and the voice rejoins once the chunk loads
+   * or playback has passed it. A failed read is tried again at the pace the
+   * cache sets, and reported once.
    */
   sourceAt(
     voice: Voice,
@@ -622,14 +628,31 @@ export class VoiceScheduler {
       const buffer = voice.buffer;
       return buffer ? { buffer, offset: frame } : undefined;
     }
+    const index = Math.floor(frame / this.media.chunkFrames(voice.span.sampleRate));
+    const blocked = voice.blocked?.index === index ? voice.blocked : undefined;
+    // Reading a chunk that ended early again would give the same.
+    if (blocked?.short) return undefined;
+    if (blocked?.chunk.state === "failed" && Date.now() < blocked.chunk.retryAt) return undefined;
     const { chunk } = this.lease(voice, frame);
-    if (chunk.state === "failed") {
-      this.fail(voice, chunk.error ?? new Error("Chunk failed to load"));
+    const short =
+      chunk.state === "ready" &&
+      chunk.buffer !== undefined &&
+      chunk.buffer.length < frame - chunk.start + frames;
+    if (chunk.state === "failed" || short) {
+      voice.leases.get(index)?.release();
+      voice.leases.delete(index);
+      voice.blocked = { index, chunk, short };
+      if (!blocked)
+        this.onError(
+          short
+            ? new Error("Audio buffer does not cover the planned stream")
+            : (chunk.error ?? new Error("Chunk failed to load")),
+          voice.span,
+        );
       return undefined;
     }
     if (chunk.state !== "ready" || !chunk.buffer) return undefined;
-    if (chunk.buffer.length < frame - chunk.start + frames)
-      throw new Error("Audio buffer does not cover the planned stream");
+    voice.blocked = undefined;
     return { buffer: chunk.buffer, offset: frame - chunk.start };
   }
 
@@ -804,8 +827,10 @@ export class VoiceScheduler {
 
   fail(voice: Voice, error: unknown): void {
     if (!this.current(voice)) return;
-    for (const segment of voice.segments) segment.node.disconnect();
-    voice.gainNode?.disconnect();
+    // What is booked plays out, and its last node then lets go of the gain.
+    const last = voice.segments.at(-1);
+    if (last && !last.ended) last.final = true;
+    else voice.gainNode?.disconnect();
     voice.failed = true;
     this.releaseAll(voice);
     this.onError(error, voice.span);
@@ -823,7 +848,7 @@ export class VoiceScheduler {
     this.releaseAll(voice);
     const now = this.context.currentTime;
     const nowSample = now * this.context.sampleRate;
-    if (!voice.ended && !voice.failed) {
+    if (!voice.ended) {
       const fade = !disconnect && this.fadeOutSeconds > 0 ? this.fadeOutSeconds : 0;
       const param = voice.gainNode?.gain;
       const sounding = voice.segments.find(
@@ -890,8 +915,7 @@ export class VoiceScheduler {
     const origin = anchor.audio - anchor.tick / (hz * speed);
     const rate = this.context.sampleRate;
     for (const voice of this.voices.values()) {
-      if (voice.ended || voice.failed || voice.bookedEnd === undefined || voice.bookedEnd <= until)
-        continue;
+      if (voice.ended || voice.bookedEnd === undefined || voice.bookedEnd <= until) continue;
       const untilSample = Math.round((origin + until / (hz * speed)) * rate);
       for (const segment of voice.segments) {
         if (segment.ended || segment.end <= until) continue;
@@ -913,6 +937,8 @@ export class VoiceScheduler {
     this.read.planAudio({ start: 0, end: 0 }, catalog, this.options);
     this.catalog = catalog;
     this.prefetched = null;
+    // A new catalog is a reason to try a failed chunk at once.
+    for (const voice of this.voices.values()) voice.blocked = undefined;
     this.fill(true);
   }
 
