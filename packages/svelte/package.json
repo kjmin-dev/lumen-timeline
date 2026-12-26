@@ -1,6 +1,6 @@
 {
   "name": "@lumen-timeline/svelte",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Svelte 5 bindings for Lumen Timeline",
   "keywords": [
     "audio-editor",
@@ -34,8 +34,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@lumen-timeline/core": "0.1.0",
-    "@lumen-timeline/timeline": "0.1.0"
+    "@lumen-timeline/core": "0.2.0",
+    "@lumen-timeline/timeline": "0.2.0"
   },
   "peerDependencies": {
     "svelte": "^5.40.0"

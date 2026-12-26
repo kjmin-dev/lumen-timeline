@@ -23,6 +23,6 @@
     }
   },
   "dependencies": {
-    "@lumen-timeline/live": "0.1.0"
+    "@lumen-timeline/live": "0.2.0"
   }
 }

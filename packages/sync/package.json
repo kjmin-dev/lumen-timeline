@@ -1,6 +1,6 @@
 {
   "name": "@lumen-timeline/sync",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Optional session sync for Lumen Timeline projects, over any message channel and with no server required",
   "keywords": [
     "audio-editor",
@@ -38,6 +38,6 @@
     "access": "public"
   },
   "dependencies": {
-    "@lumen-timeline/core": "0.1.0"
+    "@lumen-timeline/core": "0.2.0"
   }
 }

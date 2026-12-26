@@ -1,6 +1,6 @@
 {
   "name": "@lumen-timeline/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Headless editing engine for audio and video timelines: commands, exact time, history and versioned project JSON",
   "keywords": [
     "audio-editor",
