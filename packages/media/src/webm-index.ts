@@ -820,7 +820,7 @@ export async function openWebmTrack(
         for (const block of blocks) {
           for (const frame of block.frames) {
             const duration = frameDurationSamples(frame, selectedTrack);
-            all.push({ time, duration, data: frame });
+            all.push({ time, duration, frames: duration, data: frame });
             time += duration;
           }
         }

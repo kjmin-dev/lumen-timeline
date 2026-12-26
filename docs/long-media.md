@@ -114,7 +114,10 @@ export const media = createMediaCache({ reader });
 
 - **Files.** ISO BMFF (MP4, M4A, MOV with leading/trailing `moov` or fragmented `sidx`/`moof`), WebM (`SeekHead`, `Cues`, `Cluster`s), and Ogg (Opus/FLAC via granule bisection). Codecs: AAC, Opus, FLAC. Reads the first audio track or `trackId(stream)`, skipping video/other tracks. Unsupported containers/codecs throw `ContainerError` (`Mp4Error` subclasses it).
 - **Frames.** Exposes presented frames: MP4 edit lists, Opus pre-skip/`CodecDelay`/`DiscardPadding`, and Ogg end granules trim priming/padding; leading MP4 empty edits read as silence. Decodes at the file's rate (reported by `describe`).
-- **Reads.** Opening reads only the index: one 64 KiB read (leading `moov`/global `sidx`), up to 3 (trailing `moov` or WebM `Cues` + final cluster), or 2 (Ogg head/tail). Chunk reads fetch only needed packets/fragments/clusters/pages plus preroll, coalescing gaps < `gapBytes` (default 64 KiB). Independent preroll: AAC 2 packets, Opus 400 ms (matches continuous decode within 10⁻⁶), FLAC exact. AAC with perceptual noise substitution varies at codec noise level across start points.
+- **Reads.** Opening reads only the index: one 64 KiB read (leading `moov`/global `sidx`), up to 3 (trailing `moov` or WebM `Cues` + final cluster), or 2 (Ogg head/tail); [unindexed files](#read-mp4-files-by-byte-range) take more. Chunk reads fetch only needed packets/fragments/clusters/pages plus preroll, coalescing gaps < `gapBytes` (default 64 KiB). Independent preroll: AAC 2 packets, Opus 400 ms (matches continuous decode within 10⁻⁶), FLAC exact. AAC with perceptual noise substitution varies at codec noise level across start points.
+- **Gaps.** Audio keeps the file's timing: a late start or a gap between packets reads as silence, and a gap never fails the chunk. Timestamps that stray under 15 ms, as recorders' do, leave no hole.
+- **Unindexed files.** Exact lengths can cost more opening reads. Fragmented MP4 with a `sidx` for another track only: one 4 KiB read (more for a large `moof`) per fragment back to the track's last. Without a `sidx`, one per `moof`.
+- **Damaged files.** An MP4 packet count the file cannot hold throws `Mp4Error` rather than exhausting memory.
 - **Origin private file system.** Wrap a `File` as `{ size: file.size, read: (start, end) => file.slice(start, end).arrayBuffer() }`.
 - **Browsers.** On macOS, Chromium and Firefox decode all three codecs; WebKit decodes AAC and Opus. Builds without proprietary codecs (e.g., Linux) may lack AAC; missing codecs fail the read instead of playing silence.
 
@@ -190,9 +193,9 @@ export async function createLongTiles(assetIds) {
 - nominal vs estimated rate at ±100 and 30 ppm with ±1 and ±4 ms jitter; `clock-rate.test.ts` covers jitter, seeks, and late frames ([measurements](plans/long-media-follow-ups.md#measurements));
 - play/audition/playing-seek audio gating, paused lookahead, underrun rejoin, frame-centred seeks, option checks.
 
-`packages/media/test/webcodecs-reader.test.ts` checks MP4, fragmented MP4, WebM, and Ogg indexes, edit lists, 64-bit offsets, compact sizes, `sidx`/`Cues`-less fallbacks, and a fake `AudioDecoder` that trims or misplaces output.
+`packages/media/test/webcodecs-reader.test.ts` checks MP4, fragmented MP4, WebM, and Ogg indexes, edit lists, 64-bit offsets, compact sizes, `sidx`/`Cues`-less fallbacks, gaps, another track's `sidx`, QuickTime AAC, impossible packet counts, and a fake `AudioDecoder` that trims or misplaces output.
 
-`npm run verify:webcodecs` tests 8 tone fixtures (MP4 FLAC/Opus/AAC, fragmented MP4 Opus/AAC, WebM Opus, Ogg Opus/FLAC) by range request in Chromium (`firefox` or `webkit` via `node examples/vanilla/verify-webcodecs.mjs`): exact FLAC, frame-accurate Opus/AAC, chunk equals continuous read, AAC+video reads only audio packets, missing codec fails.
+`npm run verify:webcodecs` tests 8 tone fixtures (MP4 FLAC/Opus/AAC, fragmented MP4 Opus/AAC, WebM Opus, Ogg Opus/FLAC) by range request in Chromium (`firefox` or `webkit` via `node examples/vanilla/verify-webcodecs.mjs`): exact FLAC, frame-accurate Opus/AAC, chunk equals continuous read, AAC+video reads only audio packets, a missing fragment reads as silence, missing codec fails.
 
 `npm run verify:pcm` checks native chunked playback at 44.1 and 48 kHz (256-frame chunks, 12 stem edges, 2 touching clips starting mid-chunk) against sources.
 

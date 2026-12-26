@@ -183,4 +183,56 @@ async function exactBytes(name, start, end) {
   return { trackId: track.trackId, expected, read: bytes(log), ranges: log.length, overlaps };
 }
 
-window.lumenWebCodecs = { check, exactBytes, ready: true };
+/** Reads a file's bytes whole through the reader. */
+async function readBytes(data) {
+  const reader = createWebCodecsReader({
+    open: () => ({ size: data.length, read: async (start, end) => data.slice(start, end) }),
+  });
+  const stream = { assetId: "bytes", streamId: "main", assetVersion: 1 };
+  const { sampleRate, frames } = await reader.describe(stream);
+  const signal = new AbortController().signal;
+  return reader.read({ ...stream, sampleRate, start: 0, end: frames }, signal);
+}
+
+/**
+ * The fragmented Opus file without its second fragment. Decoders count their
+ * timestamps on across the gap, so audio after it must not move into it.
+ */
+async function gap() {
+  const file = new Uint8Array(await (await fetch(url("fmp4-opus"))).arrayBuffer());
+  const view = new DataView(file.buffer);
+  const kept = [];
+  let fragment = 0;
+  for (let at = 0; at < file.length;) {
+    const size = view.getUint32(at);
+    const type = String.fromCharCode(...file.subarray(at + 4, at + 8));
+    if (type === "moof") fragment++;
+    const dropped = type === "sidx" || ((type === "moof" || type === "mdat") && fragment === 2);
+    if (!dropped) kept.push(file.subarray(at, at + size));
+    at += size;
+  }
+  const buffer = await readBytes(new Uint8Array(await new Blob(kept).arrayBuffer()));
+  const data = buffer.getChannelData(0);
+  // The longest silence, then the audio after it once the decoder has settled.
+  let run = 0;
+  let silent = { start: 0, length: 0 };
+  for (let i = 0; i < data.length; i++) {
+    run = data[i] === 0 ? run + 1 : 0;
+    if (run > silent.length) silent = { start: i - run + 1, length: run };
+  }
+  const from = silent.start + silent.length + 0.4 * buffer.sampleRate;
+  const error = (start, end) => {
+    let sum = 0;
+    for (let i = start; i < end; i++) sum += (data[i] - tone(0, i, buffer.sampleRate)) ** 2;
+    return Math.sqrt(sum / (end - start));
+  };
+  return {
+    fragments: fragment,
+    length: data.length,
+    silent,
+    before: error(4, silent.start - 4),
+    after: error(Math.ceil(from), data.length - 4),
+  };
+}
+
+window.lumenWebCodecs = { check, exactBytes, gap, ready: true };

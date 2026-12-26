@@ -18,6 +18,8 @@ export interface EncodedPacket {
     readonly time: number;
     /** Duration in media samples (at the track's sample rate). */
     readonly duration: number;
+    /** Samples the packet decodes to. A longer duration leaves a gap before the next packet. */
+    readonly frames: number;
     /** Encoded packet payload. */
     readonly data: Uint8Array;
 }
@@ -43,6 +45,12 @@ export interface ContainerTrack {
      */
     packets(mediaFrom: number, mediaTo: number, gap: number, signal: AbortSignal): Promise<readonly EncodedPacket[]>;
 }
+/**
+ * How far, in samples, a packet's timestamp may stray from the end of the one
+ * before it and still continue it. Recorders stamp packets from a clock that
+ * jitters by a few milliseconds; a gap or an overlap larger than this is real.
+ */
+export declare const jitter: (sampleRate: number) => number;
 /** An entry of a typed array whose index the caller has bounded. */
 export declare const entry: (values: ArrayLike<number>, i: number) => number;
 export declare const asBytes: (data: ArrayBuffer | Uint8Array) => Uint8Array;
