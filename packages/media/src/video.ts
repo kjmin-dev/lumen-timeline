@@ -63,6 +63,10 @@ export function createVideoTransport({
   let playIntent = 0;
   // A seek the element started itself, from native controls or a loop.
   let nativeSeek = false;
+  // The element ended inside the loop and is being taken back to its start.
+  let rewinding = false;
+  // A frame reached the loop end, and the seek to its start is on its way.
+  let wrapping = false;
   function update(delta: Partial<VideoTransportState>): void {
     state = Object.freeze({ ...state, ...delta });
     for (const listener of listeners) listener(state);
@@ -104,15 +108,45 @@ export function createVideoTransport({
         previous < state.loop.end &&
         tick >= state.loop.end
       ) {
-        void move(state.loop.start).catch(() => {});
+        wrapping = state.playing;
+        void move(state.loop.start)
+          .catch(() => {})
+          .finally(() => {
+            wrapping = false;
+          });
       }
     },
   });
+  // An element that ends stops by itself, before a frame reaches a loop end that
+  // lies at the end of the video. Playback then goes on from the loop's start.
+  async function rewind(start: Tick): Promise<void> {
+    rewinding = true;
+    const intent = playIntent;
+    try {
+      await move(start);
+      if (intent === playIntent && !events.signal.aborted) await video.play();
+    } catch {
+      // The element stays where it is, paused.
+    }
+    rewinding = false;
+    if (!events.signal.aborted) update({ playing: !video.paused && !video.ended });
+  }
   for (const name of ["play", "pause", "ended"]) {
     video.addEventListener(
       name,
       () => {
-        update({ playing: !video.paused && !video.ended });
+        const { loop } = state;
+        if (
+          !rewinding &&
+          !audition &&
+          state.until === null &&
+          loop !== null &&
+          loop.start < video.duration * hz &&
+          ((video.ended && state.playing && state.presentedTick < loop.end) ||
+            (name === "ended" && wrapping))
+        )
+          void rewind(loop.start);
+        update({ playing: rewinding || (!video.paused && !video.ended) });
         if (name === "ended" && audition) void endAudition(finished, true);
         else if (name === "ended") setStop(null);
       },
@@ -232,9 +266,12 @@ export function createVideoTransport({
       const from = audition?.state.returnTick ?? state.requestedTick ?? state.presentedTick;
       if (stopTick !== null && stopTick <= from)
         throw new RangeError("Stop tick must follow the playback position");
-      if (audition) await endAudition(cancelled, true);
-      setStop(stopTick);
+      // Taken before the return seek, so a pause or disposal during it holds.
+      const ending = audition ? endAudition(cancelled, true) : null;
       const intent = ++playIntent;
+      if (ending) await ending;
+      if (intent !== playIntent) return;
+      setStop(stopTick);
       await resumed();
       if (intent === playIntent) await video.play();
     },

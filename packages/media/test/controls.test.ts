@@ -382,3 +382,105 @@ test("voices play on when a loop or the extent moves past where they were cut", 
     assert.equal(transport.snapshot().presentedTick, sec(5));
   }
 });
+
+/** A video that ends as an element does: paused, with its last frame before its duration. */
+class EndingVideo extends FakeVideo {
+  isPaused = false;
+  isEnded = false;
+  constructor() {
+    super();
+    Object.defineProperties(this, {
+      paused: { get: () => this.isPaused },
+      ended: { get: () => this.isEnded },
+    });
+  }
+  override play(): void {
+    super.play();
+    this.isPaused = this.isEnded = false;
+    this.dispatchEvent(new Event("play"));
+    this.dispatchEvent(new Event("playing"));
+  }
+  end(): void {
+    this.currentTime = this.duration;
+    this.isPaused = this.isEnded = true;
+    this.dispatchEvent(new Event("pause"));
+    this.dispatchEvent(new Event("ended"));
+  }
+  async land(): Promise<void> {
+    this.isEnded = false;
+    await Promise.resolve();
+    this.seeked();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  }
+}
+
+test("a loop that ends at the end of the video goes on from its start", async (t: TestContext) => {
+  const editor = createEditor({ project: baseProject() });
+  const context = new FakeContext(rate);
+  const video = new EndingVideo();
+  const player = createVideoTransport({
+    editor,
+    context,
+    video,
+    catalog,
+    resolveBuffer: () => ({ sampleRate: rate, length: rate * 10 }),
+  });
+  t.after(() => {
+    player.dispose();
+    editor.dispose();
+  });
+  const played: boolean[] = [];
+  player.subscribe((state) => played.push(state.playing));
+  const show = (seconds: number) => {
+    video.present(seconds);
+    video.present(seconds);
+  };
+
+  player.setLoop({ start: sec(9), end: sec(12) });
+  // No frame reaches the loop end; the element ends first.
+  show(11.9);
+  video.end();
+  assert.equal(video.currentTime, 9);
+  await video.land();
+  assert.equal(video.starts, 1);
+  assert.equal(player.snapshot().presentedTick, sec(9));
+  assert.ok(
+    played.every((playing) => playing),
+    "a loop is one stretch of playing",
+  );
+
+  // The last frame reaches the loop end, and the element ends before the seek starts.
+  player.setLoop({ start: sec(9), end: sec(11.9) });
+  show(11.9);
+  assert.equal(player.snapshot().requestedTick, sec(9));
+  video.isPaused = true;
+  video.dispatchEvent(new Event("pause"));
+  video.dispatchEvent(new Event("ended"));
+  await video.land();
+  assert.equal(video.starts, 2);
+  assert.equal(player.snapshot().playing, true);
+
+  // A pause while it goes back holds.
+  show(11.8);
+  video.end();
+  player.pause();
+  await video.land();
+  assert.equal(video.starts, 2);
+  assert.equal(player.snapshot().playing, false);
+
+  // Playback past the loop, or without one, ends.
+  video.play();
+  player.setLoop({ start: 0, end: sec(5) });
+  show(11.8);
+  video.end();
+  await video.land();
+  assert.equal(video.starts, 3);
+  assert.equal(player.snapshot().playing, false);
+
+  // So does a paused seek to the end, which some elements report as ending.
+  player.setLoop({ start: sec(9), end: sec(12) });
+  video.end();
+  await video.land();
+  assert.equal(video.starts, 3);
+  assert.equal(player.snapshot().playing, false);
+});
