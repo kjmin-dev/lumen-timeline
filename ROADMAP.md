@@ -41,9 +41,9 @@ On each wrapper release: resolve npm `latest`, run integration tests, record tes
 Active plan: [timeline on a live broadcast](docs/plans/live-timeline.md) over Media over QUIC.
 
 - **L1–L4 delivered:** playhead following `@moq/watch` at live edge, schema 3 growing-stream clips, Rust recorder writing fragments/index/peaks, live API cutting clips at keyframes, one transport between edge and recording ([docs](docs/live-timeline.md), `verify:live-*` across 3 engines).
-- **L0 ready:** packages at 0.1.0 (MIT), `npm run pack:check` installs and loads outside the repo.
+- **L0 delivered:** nine packages on npm at 0.1.0 (MIT), `npm run pack:check` installs and loads outside the repo.
 - **L5 partial:** bucket recorder, signed access, measured publish-to-display delay, traces over draft Cloudflare relay transport, and [live page](apps/docs/src/content/docs/live.mdx) delivered.
-- **Open:** publish packages to npm, [deploy demo](docs/live-demo.md) on Cloudflare, measure delay over its relay.
+- **Open:** [deploy demo](docs/live-demo.md) on Cloudflare, measure delay over its relay.
 
 ## Wrapper acceptance tests
 

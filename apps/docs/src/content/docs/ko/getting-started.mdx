@@ -1,11 +1,19 @@
 ---
 title: 시작하기
-description: 저장소 클론, 빌드, 예제 실행, 첫 타임라인 마운트.
+description: npm 설치, 첫 타임라인 마운트, 예제 실행.
 ---
 
 import { TabItem, Tabs } from "@astrojs/starlight/components";
 
-MIT 라이선스 패키지(npm 배포 전, 저장소에서 직접 빌드). 엄격한 TypeScript를 [tsrs](https://github.com/oxc-project/tsrs)로 컴파일해 ESM과 타입 선언을 생성합니다.
+MIT 라이선스 패키지로 [npm](https://www.npmjs.com/org/lumen-timeline)에서 설치합니다. 엄격한 TypeScript를 [tsrs](https://github.com/oxc-project/tsrs)로 컴파일해 ESM과 타입 선언을 생성합니다.
+
+## 설치
+
+```sh
+npm install @lumen-timeline/core @lumen-timeline/timeline @lumen-timeline/media
+```
+
+아래 [최소 연동 예시](#최소-연동-예시)에 필요한 패키지입니다. 프레임워크 래퍼는 `@lumen-timeline/react`, `svelte`, `solid`, `vue` 중에서 추가합니다. 모든 패키지는 한 버전으로 함께 릴리스되므로 버전을 맞춰 사용하세요.
 
 ## 저장소 받아 빌드하기
 

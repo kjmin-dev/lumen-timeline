@@ -1,11 +1,19 @@
 ---
 title: Getting started
-description: Clone, build, run examples, and mount your first Lumen Timeline.
+description: Install from npm, mount your first Lumen Timeline, and run the examples.
 ---
 
 import { TabItem, Tabs } from "@astrojs/starlight/components";
 
-MIT-licensed packages built from this repo (pre-npm publish): strict TypeScript compiled via [tsrs](https://github.com/oxc-project/tsrs) to ESM with declarations.
+MIT-licensed packages [on npm](https://www.npmjs.com/org/lumen-timeline): strict TypeScript compiled via [tsrs](https://github.com/oxc-project/tsrs) to ESM with declarations.
+
+## Install
+
+```sh
+npm install @lumen-timeline/core @lumen-timeline/timeline @lumen-timeline/media
+```
+
+These three run the [minimal integration](#minimal-integration) below. Add `@lumen-timeline/react`, `svelte`, `solid`, or `vue` for a framework wrapper. The packages are released together at one version, so keep them equal.
 
 ## Clone and build
 

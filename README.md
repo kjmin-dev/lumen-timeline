@@ -2,6 +2,12 @@
 
 Lumen Timeline is a JavaScript framework for building browser-based audio and video editors. Its smallest integration is a timeline mounted beneath an existing player. A dubbing studio can add synchronized audio tracks, alternate takes and a bilingual script inspector. A podcast editor can use the same engine with an audio clock and a chapter list.
 
+```sh
+npm install @lumen-timeline/core @lumen-timeline/timeline @lumen-timeline/media
+```
+
+[Getting started](https://lumen-timeline.studiocyf.app/getting-started/) mounts a first timeline. The framework wrappers, `sync` and `live` are packages of their own in the same scope.
+
 The core owns editing commands, time and history. A shared browser view handles waveforms, pointer input and playhead updates. React, Svelte, SolidJS and Vue each have a thin wrapper around that view, targeting the latest stable major of the framework.
 
 **Project status** — Milestones 1 to 6 and every acceptance gate, including the reference-hardware gates (captured 30-minute A/V sync, repeated GPU/Canvas rendering runs, screen-reader and IME editing), are complete. Headless clip and marker commands, clip speed and gain, selective history, schema 3 migrations, incremental chunked playback, WebCodecs byte-range decoding, optional server-free sync and level-of-detail timeline rendering drive video, audio-only and external-player workspaces through WebGL2, WebGPU or Canvas 2D from one layout. React, Svelte, SolidJS and Vue wrappers mount the same view and match the vanilla consumer in one acceptance suite and benchmark. The dubbing studio, podcast editor and multitrack music examples run on the packages' public entry points. See the [roadmap](ROADMAP.md) for the exit criteria and evidence.
@@ -42,9 +48,15 @@ Every package's tests in `packages/*/test` are type-checked TypeScript. `npm run
 
 ## Releasing
 
-The nine packages in `packages` are released together, at one version, and depend on one another at exactly that version. They are at 0.1.0 and not on npm yet; the recorder, the live API and the documentation site stay private.
+The nine packages in `packages` are released together, at one version, and depend on one another at exactly that version. They are [on npm](https://www.npmjs.com/org/lumen-timeline) since 0.1.0; the recorder, the live API and the documentation site stay private.
 
-`npm run pack:check` is the gate, and CI runs it: it packs every package, installs the tarballs in projects outside the repository, imports every entry in Node, type-checks the declarations and bundles them with Vite. To release, set the version in every package and in the dependencies between them, then run `npm ci`, `npm run check` and `npm run pack:check`, and publish from an account that can write to the `@lumen-timeline` scope. `npm publish --workspaces` passes over the private packages.
+`npm run pack:check` is the gate, and CI runs it: it packs every package, installs the tarballs in projects outside the repository, imports every entry in Node, type-checks the declarations and bundles them with Vite. To release, set the version in every package and in the dependencies between them, then run `npm ci`, `npm run check` and `npm run pack:check`, and publish the nine by name from an account that can write to the `@lumen-timeline` scope:
+
+```sh
+npm publish -w packages/core -w packages/timeline -w packages/media -w packages/sync -w packages/live -w packages/react -w packages/svelte -w packages/solid -w packages/vue
+```
+
+`npm publish --workspaces` publishes the nine too, but then fails on the documentation site, which has no version.
 
 ## License
 
