@@ -42,8 +42,10 @@ export interface RecordingPlayer {
      * holds: a live source's seekable range is what is buffered, and a seek
      * past it lands at its end. The buffers are then left alone until the element
      * has moved and presents its frame. A newer call replaces one still waiting.
+     * Resolves with the tick to move the element to: `tick`, or for one in a hole
+     * of the recording the first after it at which every track is recorded.
      */
-    prepare(tick: Tick): Promise<void>;
+    prepare(tick: Tick): Promise<Tick>;
     diagnostics(): RecordingPlayerDiagnostics;
     dispose(): void;
 }
@@ -66,6 +68,7 @@ export interface PastTransport {
 /**
  * The recording as a live transport's past: the transport over the player's
  * element, as `createVideoTransport` gives it, and the element's sound. A
- * seek waits for the player to buffer its target before the element moves.
+ * seek waits for the player to buffer its target before the element moves, and
+ * one into a hole of the recording lands where recording resumed.
  */
 export declare function pastSource(transport: PastTransport, player: Pick<RecordingPlayer, "video" | "prepare">): PastSource;

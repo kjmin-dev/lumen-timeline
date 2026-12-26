@@ -124,7 +124,7 @@ export const suites = {
   ],
 
   // The live timeline over a local relay, in the live job. Following the edge
-  // and recovering from a dropped relay or a fault go through each engine's media and
+  // and recovering from a dropped relay, a fault or a hole go through each engine's media and
   // transport; the others read the recording, which a pull request checks in
   // Chromium.
   "live-edge": [
@@ -133,6 +133,7 @@ export const suites = {
     live("latency draft 18", "verify-latency", { args: ["--seconds", "20"], env: draft18 }),
     live("recovery", "verify-recovery", { args: ["--down", "5"] }),
     live("faults", "verify-faults"),
+    live("holes", "verify-holes"),
     live("join", "verify-join", { args: ["--minutes", "5"], chromium: true, minutes: 10 }),
   ],
   "live-recording": [

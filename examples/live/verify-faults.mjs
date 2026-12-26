@@ -1,6 +1,7 @@
 // The edge through faults its player does not come back from by itself:
 // - The decoder goes silent, or fails: the picture stands, and `createMoqEdge` starts the player
-//   again after three seconds without a frame.
+//   again after three seconds without a frame. The decoder broken is the one in use once the edge
+//   plays: a slow machine can take the player through another before that.
 // - The connection drops while it runs over WebSocket, as where a network blocks QUIC. No socket
 //   may go through the browser's own `WebSocketStream`: Chromium's crashes the page when its peer
 //   goes away with a write in flight, so `createMoqEdge` hides it while an edge is open.
@@ -32,53 +33,78 @@ async function open(init, arg) {
 }
 /** Waits until the edge presents a frame at least `seconds` past the one at `micros`. */
 const presentsPast = (page, micros, seconds) =>
-  page.waitForFunction(
-    (at) => (window.lumenLive.edge.source.presented() ?? 0) > at,
-    micros + seconds * 1e6,
-    { timeout: 30_000, polling: 50 },
-  );
+  page
+    .waitForFunction(
+      (at) => (window.lumenLive.edge.source.presented() ?? 0) > at,
+      micros + seconds * 1e6,
+      { timeout: 30_000, polling: 50 },
+    )
+    .catch(async (error) => {
+      const now = await page.evaluate(() => ({
+        presented: window.lumenLive.edge.source.presented(),
+        status: window.lumenLive.edge.status(),
+        restarts: window.lumenLive.edge.restarts(),
+        decoders: window.decoders,
+        frames: window.frames,
+      }));
+      console.log(`${engine}: no frame ${seconds} s past ${micros}: ${JSON.stringify(now)}`);
+      throw error;
+    });
 
 try {
   for (const fault of ["silent", "failed"]) {
-    const { page, faults } = await open((fault) => {
-      // The page's first video decoder stops after 60 frames: it gives no more, or reports an error.
+    const { page, faults } = await open(() => {
       const Native = window.VideoDecoder;
       window.decoders = 0;
+      // The frames each decoder gave.
+      window.frames = [];
+      let current;
       window.VideoDecoder = class extends Native {
         constructor({ output, error }) {
-          const broken = window.decoders++ === 0;
-          let frames = 0;
+          const at = window.decoders++;
+          window.frames[at] = 0;
+          const state = { broken: false, error };
           super({
             error,
             output: (frame) => {
-              if (!broken || ++frames <= 60) return output(frame);
-              frame.close();
-              if (frames > 61) return;
-              window.brokeAt = performance.now();
-              if (fault === "failed")
-                error(new DOMException("Broken by the trace", "OperationError"));
+              if (state.broken) return frame.close();
+              window.frames[at]++;
+              output(frame);
             },
           });
+          current = state;
         }
       };
-    }, fault);
-    await page.waitForFunction(() => window.brokeAt !== undefined, null, { timeout: 30_000 });
-    const before = await page.evaluate(() => window.lumenLive.edge.source.presented());
-    await presentsPast(page, before, 1);
+      // The decoder in use gives no more frames, or reports an error too.
+      window.breakDecoder = (fault) => {
+        const { edge } = window.lumenLive;
+        window.brokeAt = performance.now();
+        const before = { presented: edge.source.presented(), restarts: edge.restarts() };
+        current.broken = true;
+        if (fault === "failed")
+          current.error(new DOMException("Broken by the trace", "OperationError"));
+        return before;
+      };
+    });
+    const opened = await page.evaluate(() => window.lumenLive.edge.source.presented());
+    await presentsPast(page, opened, 2);
+    const before = await page.evaluate((fault) => window.breakDecoder(fault), fault);
+    await presentsPast(page, before.presented, 1);
     const after = await page.evaluate(() => ({
       seconds: (performance.now() - window.brokeAt) / 1000,
       restarts: window.lumenLive.edge.restarts(),
       decoders: window.decoders,
     }));
+    const restarts = after.restarts - before.restarts;
     console.log(
       `${engine}: the decoder ${fault === "silent" ? "went silent" : "failed"}; the edge played on ` +
-        `after ${after.seconds.toFixed(1)} s and ${after.restarts} restart(s)`,
+        `after ${after.seconds.toFixed(1)} s and ${restarts} restart(s), with decoder ${after.decoders}`,
     );
-    assert.equal(after.restarts, 1, "one restart brings the picture back");
+    assert.equal(restarts, 1, "one restart brings the picture back");
     assert.ok(after.seconds < 8, "within eight seconds");
     // And it plays on, with no restart more.
     await page.waitForTimeout(5000);
-    assert.equal(await page.evaluate(() => window.lumenLive.edge.restarts()), 1);
+    assert.equal(await page.evaluate(() => window.lumenLive.edge.restarts()), after.restarts);
     assert.deepEqual(faults, []);
     await page.close();
   }

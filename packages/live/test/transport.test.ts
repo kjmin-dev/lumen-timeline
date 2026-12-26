@@ -57,7 +57,7 @@ function fakePast() {
   let state: PastTransportState = { playing: false, presentedTick: 0, requestedTick: null };
   let muted = false;
   // Seeks wait until the test lets them land, in any order.
-  const stalled: { tick: number; land: () => void }[] = [];
+  const stalled: { tick: number; land: () => void; fail: () => void }[] = [];
   const set = (next: Partial<PastTransportState>) => {
     state = { ...state, ...next };
     for (const listener of listeners) listener(state);
@@ -76,12 +76,16 @@ function fakePast() {
     },
     seek(tick) {
       set({ requestedTick: tick });
-      return new Promise<void>((resolve) => {
+      return new Promise<void>((resolve, reject) => {
         stalled.push({
           tick,
           land() {
             set({ presentedTick: tick, requestedTick: null });
             resolve();
+          },
+          fail() {
+            set({ requestedTick: null });
+            reject(new Error("The media did not load"));
           },
         });
       });
@@ -205,6 +209,83 @@ test("a seek into the recording moves to the past and a seek to the edge returns
   await transport.goLive();
   transport.dispose();
   assert.equal(await transport.seek(0), "superseded");
+});
+
+/** A transport at the edge, 30 s in, with 28 s recorded. */
+function atEdge() {
+  const edge = fakeEdge();
+  const past = fakePast();
+  const recorded = recordedRange(() => 28 * hz);
+  const transport = createLiveTransport({ edge: edge.edge, origin, past: past.past, recorded });
+  edge.draw(30);
+  return { edge, past, transport };
+}
+
+test("a pause or a play while a seek is under way decides whether playback goes on", async () => {
+  const { edge, past, transport } = atEdge();
+  let seeking = transport.seek(10 * hz);
+  transport.pause();
+  past.stalled.shift()?.land();
+  assert.equal(await seeking, "past");
+  assert.equal(transport.snapshot().playing, false);
+  assert.equal(past.audible() || edge.audible(), false);
+  // Paused, and asked to play before the seek lands.
+  seeking = transport.seek(12 * hz);
+  await transport.play();
+  past.stalled.shift()?.land();
+  await seeking;
+  assert.equal(transport.snapshot().playing, true);
+  assert.equal(past.audible(), true);
+  // A second seek from the edge before the first lands still plays on.
+  await transport.goLive();
+  const first = transport.seek(5 * hz);
+  const second = transport.seek(6 * hz);
+  for (const seek of past.stalled.splice(0)) seek.land();
+  assert.deepEqual([await first, await second], ["superseded", "past"]);
+  assert.equal(transport.snapshot().playing, true);
+  transport.dispose();
+});
+
+test("a seek that fails returns to what was presented before it", async () => {
+  const { edge, past, transport } = atEdge();
+  const failed = /did not load/;
+  let seeking = transport.seek(10 * hz);
+  past.stalled.shift()?.fail();
+  await assert.rejects(seeking, failed);
+  assert.equal(transport.snapshot().source, "edge");
+  assert.equal(transport.snapshot().requestedTick, null);
+  assert.equal(edge.audible(), true);
+
+  // Paused at the edge, its frame could not be found in the recording: the edge holds it.
+  edge.draw(26);
+  transport.pause();
+  past.stalled.shift()?.fail();
+  await settle();
+  assert.deepEqual(
+    [transport.snapshot().source, transport.snapshot().playing, edge.edge.paused()],
+    ["edge", false, true],
+  );
+  await transport.play();
+  assert.equal(edge.audible(), true);
+
+  // In the recording, it goes on where it was, and is heard.
+  seeking = transport.seek(10 * hz);
+  past.stalled.shift()?.land();
+  await seeking;
+  seeking = transport.seek(20 * hz);
+  past.stalled.shift()?.fail();
+  await assert.rejects(seeking, failed);
+  assert.equal(transport.snapshot().requestedTick, null);
+  assert.equal(transport.snapshot().presentedTick, 10 * hz);
+  assert.equal(past.audible(), true);
+  // One that fails after another took over is only superseded.
+  seeking = transport.seek(11 * hz);
+  const next = transport.seek(12 * hz);
+  past.stalled.shift()?.fail();
+  assert.equal(await seeking, "superseded");
+  past.stalled.shift()?.land();
+  assert.equal(await next, "past");
+  transport.dispose();
 });
 
 for (const seed of [1, 2, 3, 4]) {

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "vite";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-export const pages = ["edge", "live", "growth", "demo"];
+export const pages = ["edge", "live", "growth", "holes", "demo"];
 
 export async function buildPages() {
   await build({
