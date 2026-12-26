@@ -326,8 +326,9 @@
   position: relative;
   min-width: 0;
 }
+/* The view pans and pinches itself, and hands a vertical swipe past the rows' end to the page. */
 .lt-surface {
-  touch-action: none;
+  touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
 }

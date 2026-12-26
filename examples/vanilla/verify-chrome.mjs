@@ -3,8 +3,8 @@
 // toolbar, take lanes with their list and audition buttons, the track headers'
 // mute and solo switches, marker flags in the ruler, and the forms that show
 // only while they have something to edit. Then the ways a pointer moves the
-// view and its clips: wheels, pinches, and drags whose preview is what they
-// commit.
+// view and its clips: wheels, pinches, fingers, and drags whose preview is
+// what they commit.
 // Usage: node examples/vanilla/verify-chrome.mjs [chromium|firefox|webkit]   (build first)
 import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright";
@@ -545,6 +545,112 @@ try {
   await page.keyboard.press("ControlOrMeta+z");
   near((await clip("sliver")).start, 2, "undone from the clip list");
   console.log(engine + ": undo and redo answer after the toolbar was used");
+
+  // Fingers. Chromium takes real touches; elsewhere pointer events stand in for them.
+  await home();
+  await run(() => window.lab.editor.session.select(["line"]));
+  const cdp =
+    engine === "chromium"
+      ? await page
+          .context()
+          .newCDPSession(page)
+          .catch(() => null)
+      : null;
+  if (cdp) await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  else
+    await run(() => {
+      const target = document.querySelector(".lt-surface");
+      target.setPointerCapture = () => {};
+      target.hasPointerCapture = () => false;
+    });
+  const down = new Map();
+  const touch = async (type, points) => {
+    if (cdp) {
+      for (const [id, x, y] of points)
+        if (type === "End") down.delete(id);
+        else down.set(id, { id, x, y });
+      const kind = type === "End" && down.size ? "Move" : type;
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touch" + kind,
+        touchPoints: [...down.values()],
+      });
+      return;
+    }
+    await run(
+      ([type, points]) => {
+        for (const [pointerId, clientX, clientY] of points)
+          document.querySelector(".lt-surface").dispatchEvent(
+            new PointerEvent("pointer" + { Start: "down", Move: "move", End: "up" }[type], {
+              pointerId: pointerId + 10,
+              pointerType: "touch",
+              isPrimary: pointerId === 0,
+              clientX,
+              clientY,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+      },
+      [type, points],
+    );
+  };
+  const swipe = async (from, to) => {
+    await touch("Start", [[0, from.x, from.y]]);
+    for (let i = 1; i <= 8; i++)
+      await touch("Move", [
+        [0, from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8],
+      ]);
+    await touch("End", [[0, to.x, to.y]]);
+    await frame();
+  };
+  await swipe(await at(16, 200), await at(11, 140));
+  let now = await position();
+  near(now.start, 5, "a finger pans time");
+  near(now.tracks, 60, "and tracks", 1);
+  assert.equal(now.page, 0);
+  assert.deepEqual(
+    await run(() => window.lab.editor.session.getSelection()),
+    ["line"],
+    "a pan keeps the selection",
+  );
+  await home();
+  const tap = await at(12, 200);
+  await touch("Start", [[0, tap.x, tap.y]]);
+  await touch("End", [[0, tap.x, tap.y]]);
+  assert.deepEqual(await run(() => window.lab.editor.session.getSelection()), []);
+  // Two fingers, the first of them on a clip, zoom about the point between them.
+  const [left, right] = [await at(4, 30), await at(8, 200)];
+  await touch("Start", [[0, left.x, left.y]]);
+  await touch("Start", [[1, right.x, right.y]]);
+  const spread = 1.5;
+  const middle = { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 };
+  const out = (p) => [middle.x + (p.x - middle.x) * spread, middle.y + (p.y - middle.y) * spread];
+  await touch("Move", [
+    [0, ...out(left)],
+    [1, ...out(right)],
+  ]);
+  now = await position();
+  near(now.zoom, 60, "a pinch zooms", 0.5);
+  near(now.start, 2, "about its middle", 0.05);
+  await touch("End", [[1, ...out(right)]]);
+  await touch("End", [[0, ...out(left)]]);
+  assert.equal((await clip("line")).start, 2, "and drags nothing");
+  await home();
+  // A finger on a clip drags it, down to another track too.
+  await swipe(await at(3, 30), await at(5, 97));
+  assert.equal((await clip("line")).track, "t2");
+  near((await clip("line")).start, 4, "a finger drags a clip");
+  if (cdp) {
+    // At the end of the track list, a swipe further on scrolls the page.
+    await run(() => {
+      document.querySelector(".lt-scroll").scrollTop = 1e6;
+    });
+    const end = (await position()).tracks;
+    await swipe(await at(12, 250), await at(12, 50));
+    await page.waitForFunction(() => window.scrollY > 0);
+    assert.equal((await position()).tracks, end);
+  }
+  console.log(engine + ": fingers pan, pinch and drag, and leave the page its scroll");
 
   assert.deepEqual(errors, []);
   console.log(engine + ": chrome verification passed");

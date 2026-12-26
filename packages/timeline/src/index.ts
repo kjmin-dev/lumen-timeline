@@ -27,6 +27,7 @@ import type { TrackSummary } from "./lod.ts";
 import type { RowQuads } from "./renderer.ts";
 import { createRendererHost } from "./renderers.ts";
 import { registerReader } from "./probe.ts";
+import { createTouchPan } from "./touch.ts";
 import { createTrackHeaders } from "./track-headers.ts";
 import { TICKS_PER_SECOND as hz, reachedDuration, sequenceDuration } from "@lumen-timeline/core";
 import { commands } from "@lumen-timeline/core";
@@ -1587,6 +1588,19 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     report: reportEdit,
     announce,
   });
+  const touch = createTouchPan({
+    surface,
+    scroll,
+    listen,
+    getView: () => view,
+    size: () => ({ width, duration }),
+    moveTo(next, top) {
+      setFollowing(false);
+      scroll.scrollTop = top;
+      if (scroll.scrollTop !== scrollTop) scrolled();
+      setViewport(next);
+    },
+  });
   const editing = bindEditing({
     root,
     surface,
@@ -1594,6 +1608,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     transport,
     listen,
     point,
+    touch,
     getView: () => view,
     setGhost: (next: readonly Clip[]) => {
       ghosts = next;

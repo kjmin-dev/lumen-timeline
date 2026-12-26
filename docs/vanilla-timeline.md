@@ -327,6 +327,8 @@ A dashed overlay previews moves/trims; release commits exactly that preview as o
 
 **Wheel.** `Ctrl/Command`-wheel zooms at the pointer: a trackpad pinch follows the fingers, a mouse notch steps ~20%. `Shift`-wheel or a mostly horizontal wheel pans; a mostly vertical one scrolls tracks, then the page.
 
+**Touch.** One finger on empty space pans time and tracks; two fingers pinch-zoom and pan. A finger on a clip selects or drags it (in `readOnly`, it pans). A vertical swipe the track list cannot follow scrolls the page.
+
 **Stretch mode** changes [speed](headless-editing.md#clip-speed) instead of trimming: one `retimeClip` by duration keeps the opposite edge anchored and content intact. Toggle via the toolbar's **Stretch** switch (`chrome.stretchToggle`) or `R` on the focused clip surface; `events.onEdgeModeChange` reports changes, and `edgeMode: "stretch"` sets the initial mode. Stretch drags show a column cursor and stop where rate leaves `0.25–4` or start passes `0`. Retimed clips append their rate (e.g. `125%`).
 
 Snapping options: `snap: { gridTicks, tolerancePx, neighbors, playhead, markers }`. Nearest target within `tolerancePx` wins (tie order: playhead, marker, neighboring boundary, grid). Hold `Alt` to bypass; set `gridTicks` or `tolerancePx` to `0` to disable grid or all snapping.

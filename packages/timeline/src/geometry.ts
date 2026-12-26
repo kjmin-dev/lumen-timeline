@@ -77,8 +77,20 @@ export function zoomAt(
   width: number,
   duration: Tick,
 ): Viewport {
+  return pinchAt(view, x, x, factor, width, duration);
+}
+
+/** The zoom by `factor` that takes the tick at `x` to `to`, as a pinch that also moves does. */
+export function pinchAt(
+  view: Viewport,
+  x: number,
+  to: number,
+  factor: number,
+  width: number,
+  duration: Tick,
+): Viewport {
   const scale = viewport(0, view.pixelsPerSecond * factor, width, duration).pixelsPerSecond;
-  return viewport(tickAt(x, view) - Math.round((x * hz) / scale), scale, width, duration);
+  return viewport(tickAt(x, view) - Math.round((to * hz) / scale), scale, width, duration);
 }
 
 type Wheel = Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode">;

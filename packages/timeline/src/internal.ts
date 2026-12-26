@@ -2,6 +2,7 @@
 export {
   hit,
   pack,
+  pinchAt,
   pixelAt,
   rectangle,
   tickAt,

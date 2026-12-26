@@ -18,6 +18,7 @@ import type { ResolvedChrome, ResolvedUiLabels } from "./config.ts";
 import { element, isTag, shortcutKey, tagName } from "./dom.ts";
 import { fillTemplate } from "./track-headers.ts";
 import type { Listen } from "./dom.ts";
+import type { TouchPan } from "./touch.ts";
 import type { Box, Span, Viewport } from "./geometry.ts";
 import type {
   EdgeMode,
@@ -69,6 +70,8 @@ export interface EditingOptions {
   readonly transport: TimelineTransport;
   readonly listen: Listen;
   readonly point: (at: ClientPoint) => PointerInfo;
+  /** Takes the fingers that drag nothing, to pan and zoom. */
+  readonly touch: TouchPan;
   readonly getView: () => Viewport;
   readonly setGhost: (clips: readonly Clip[]) => void;
   readonly message: HTMLElement;
@@ -102,6 +105,8 @@ export interface EditingBinding {
 }
 
 interface Drag {
+  /** The press that began it. */
+  readonly down: PointerEvent;
   readonly pointer: number;
   readonly x: number;
   readonly y: number;
@@ -284,6 +289,7 @@ export function bindEditing({
   transport,
   listen,
   point,
+  touch,
   getView,
   setGhost,
   message,
@@ -529,7 +535,18 @@ export function bindEditing({
   }
 
   listen(surface, "pointerdown", (e) => {
-    if (e.button !== 0 || drag) return;
+    if (e.button !== 0) return;
+    if (e.pointerType === "touch" && drag?.down.pointerType === "touch" && !drag.moved) {
+      // A second finger makes a press on a clip a pinch, until it has become a drag.
+      const { down } = drag;
+      finish();
+      touch.add(down);
+    }
+    if (drag) return;
+    if (touch.active) {
+      if (e.pointerType === "touch") touch.add(e);
+      return;
+    }
     // Shift-click is an editor selection gesture. Native text selection can
     // otherwise start an HTML drag and cancel the next captured pointer.
     e.preventDefault();
@@ -537,8 +554,13 @@ export function bindEditing({
     const p = point(e),
       b = p.box;
     if (!b) {
-      editor.session.select([]);
-      events()?.onTrackClick?.({ hit: hitOf(p), x: p.x, y: p.y, originalEvent: e });
+      const press = (): void => {
+        editor.session.select([]);
+        events()?.onTrackClick?.({ hit: hitOf(p), x: p.x, y: p.y, originalEvent: e });
+      };
+      // A finger on empty space may be about to pan, which keeps the selection.
+      if (e.pointerType === "touch") touch.add(e, press);
+      else press();
       return;
     }
     const selected = editor.session.getSelection();
@@ -558,14 +580,18 @@ export function bindEditing({
       return;
     }
     if (readOnly()) {
-      editor.session.select([b.clip.id]);
-      events()?.onClipClick?.({
-        hit: hitOf(p),
-        x: p.x,
-        y: p.y,
-        clipId: b.clip.id,
-        originalEvent: e,
-      });
+      const press = (): void => {
+        editor.session.select([b.clip.id]);
+        events()?.onClipClick?.({
+          hit: hitOf(p),
+          x: p.x,
+          y: p.y,
+          clipId: b.clip.id,
+          originalEvent: e,
+        });
+      };
+      if (e.pointerType === "touch") touch.add(e, press);
+      else press();
       return;
     }
     const edge = handleAt(b, p.x, p.width);
@@ -574,6 +600,7 @@ export function bindEditing({
     const ids = new Set(editor.session.getSelection());
     const doc = editor.getSnapshot();
     drag = {
+      down: e,
       pointer: e.pointerId,
       x: e.clientX,
       y: e.clientY,
@@ -594,6 +621,7 @@ export function bindEditing({
       move(e);
       return;
     }
+    if (touch.active) return;
     const p = point(e);
     if (!p.box) {
       surface.style.cursor = "";
@@ -606,6 +634,15 @@ export function bindEditing({
         : edgeCursor();
   });
   listen(surface, "pointerup", release);
+  // The browser may scroll vertically with a finger, but not with one that drags a clip.
+  listen(
+    surface,
+    "touchmove",
+    (e) => {
+      if (drag && e.cancelable) e.preventDefault();
+    },
+    { passive: false },
+  );
   listen(surface, "dblclick", (e) => {
     const handler = events()?.onClipDoubleClick;
     if (!handler) return;

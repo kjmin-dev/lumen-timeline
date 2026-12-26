@@ -4,6 +4,7 @@ import { TICKS_PER_SECOND as hz } from "@lumen-timeline/core";
 import {
   hit,
   pack,
+  pinchAt,
   pixelAt,
   rectangle,
   tickAt,
@@ -17,6 +18,12 @@ test("CSS-pixel projection round trips and preserves pointer time across zoom", 
   assert.equal(tickAt(220, v), 14.2 * hz);
   assert.ok(Math.abs(pixelAt(tickAt(220, v), v) - 220) < 1e-9);
   assert.equal(tickAt(220, zoomAt(v, 220, 2, 600, 30 * hz)), tickAt(220, v));
+});
+test("a pinch zooms about its middle and moves with it", () => {
+  const v = { startTick: 12 * hz, pixelsPerSecond: 100 };
+  const next = pinchAt(v, 220, 180, 2, 600, 60 * hz);
+  assert.equal(next.pixelsPerSecond, 200);
+  assert.equal(tickAt(180, next), tickAt(220, v));
 });
 test("a wheel zooms by its distance, up to one step for a notch", () => {
   const pixels = (deltaY: number, deltaMode = 0) => wheelPixels({ deltaX: 0, deltaY, deltaMode }).y;
