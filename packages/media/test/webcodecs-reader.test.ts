@@ -959,3 +959,195 @@ function describe(source: ByteRangeSource) {
   const { classes } = fakeCodecs();
   return createWebCodecsReader({ open: () => source, webCodecs: classes }).describe(stream);
 }
+
+// Builders for WebM files the fixtures do not cover.
+const vint = (n: number): number[] => {
+  const bytes = u64(n);
+  bytes[0] = 1;
+  return bytes;
+};
+const unknown = [1, 255, 255, 255, 255, 255, 255, 255];
+const element = (id: number, ...parts: (number[] | Uint8Array)[]): Uint8Array => {
+  const length = parts.reduce((sum, part) => sum + part.length, 0);
+  return join(idBytes(id), vint(length), ...parts);
+};
+const idBytes = (id: number): number[] => u32(id).slice(u32(id).findIndex((byte) => byte > 0));
+function join(...parts: (number[] | Uint8Array)[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+interface WebmLayout {
+  /** The 20 ms packets each cluster holds, by their number in the stream. */
+  readonly clusters: readonly (readonly number[])[];
+  readonly unknownSizes?: boolean;
+  /** Clusters named in the Cues, which come first. No Cues without them. */
+  readonly cued?: readonly number[];
+  /** Bytes of video at the start of each cluster. */
+  readonly video?: number;
+  /** Milliseconds to move packet timestamps by, as a recorder's clock does. */
+  readonly stray?: (packet: number) => number;
+}
+
+/** A WebM of Opus packets with no pre-skip, each at its number times 20 ms. */
+function webm({
+  clusters,
+  unknownSizes = false,
+  cued,
+  video = 0,
+  stray = () => 0,
+}: WebmLayout): Uint8Array {
+  const opusHead = [...text("OpusHead"), 1, 2, 0, 0, 0x80, 0xbb, 0, 0, 0, 0, 0];
+  const tracks = element(
+    0x1654ae6b,
+    element(0xae, element(0xd7, [2]), element(0x83, [1]), element(0x86, text("V_VP8"))),
+    element(
+      0xae,
+      element(0xd7, [1]),
+      element(0x83, [2]),
+      element(0x86, text("A_OPUS")),
+      element(0x63a2, opusHead),
+    ),
+  );
+  const filler = new Uint8Array(video).fill(0x55);
+  const starts = clusters.map((packets) => (packets[0] ?? 0) * 20);
+  const blocks = clusters.map((packets, c) => {
+    const start = starts[c] ?? 0;
+    const body = join(
+      element(0xe7, u32(start)),
+      ...(video ? [element(0xa3, [0x82, 0, 0, 0x80], filler)] : []),
+      ...packets.map((n) =>
+        element(0xa3, [0x81], u16(n * 20 - start + stray(n)), [0x80], [0xfc, n & 255]),
+      ),
+    );
+    return join(idBytes(0x1f43b675), unknownSizes ? unknown : vint(body.length), body);
+  });
+  const cues = (offsets: readonly number[]): Uint8Array =>
+    cued
+      ? element(
+          0x1c53bb6b,
+          ...cued.map((c) =>
+            element(
+              0xbb,
+              element(0xb3, u32(starts[c] ?? 0)),
+              element(0xb7, element(0xf7, [2]), element(0xf1, u32(offsets[c] ?? 0))),
+            ),
+          ),
+        )
+      : new Uint8Array();
+  let at = tracks.length + cues([]).length;
+  const offsets = blocks.map((block) => {
+    at += block.length;
+    return at - block.length;
+  });
+  const segment = join(tracks, cues(offsets), ...blocks);
+  return join(element(0x1a45dfa3), idBytes(0x18538067), unknown, segment);
+}
+const packetsFrom = (first: number, count: number): number[] =>
+  Array.from({ length: count }, (_, i) => first + i);
+
+function webmReader(bytes: Uint8Array, known = true) {
+  const { classes } = fakeCodecs({ frames: 960 });
+  const { source, reads } = memory(bytes, known);
+  const reader = createWebCodecsReader({
+    open: () => source,
+    webCodecs: classes,
+    createBuffer: planar,
+  });
+  const read = (start: number, end: number) =>
+    reader.read({ ...stream, sampleRate: 48000, start, end }, never);
+  return { reader, reads, read };
+}
+
+test("WebM clusters of unknown size and clusters no cue names are all read", async () => {
+  const clusters = Array.from({ length: 6 }, (_, c) => packetsFrom(c * 50, 50));
+  for (const layout of [
+    { clusters, unknownSizes: true },
+    { clusters, cued: [0] },
+    { clusters, cued: [2, 4] },
+    { clusters, unknownSizes: true, cued: [3] },
+  ])
+    for (const known of [true, false]) {
+      const { reader, read } = webmReader(webm(layout), known);
+      assert.equal((await reader.describe(stream)).frames, 288000);
+      for (const [start, end] of [
+        [0, 288000],
+        [40000, 60000],
+        [270000, 288000],
+      ] as const)
+        expectRamp(await read(start, end), start, 0);
+    }
+});
+
+test("a long WebM recording opens and reads by searching for clusters, not reading them all", async () => {
+  const clusters = Array.from({ length: 64 }, (_, c) => packetsFrom(c * 50, 50));
+  for (const layout of [
+    { clusters, unknownSizes: true, video: 200_000 },
+    { clusters, cued: [0], video: 200_000 },
+  ]) {
+    const bytes = webm(layout);
+    const { reader, reads, read } = webmReader(bytes);
+    const total = () => reads.reduce((sum, range) => sum + range.end - range.start, 0);
+    assert.equal((await reader.describe(stream)).frames, 64 * 48000);
+    assert.ok(reads.length <= 6, `${reads.length} reads to open`);
+    assert.ok(total() < bytes.byteLength / 10, `${total()} bytes to open`);
+    reads.length = 0;
+    expectRamp(await read(1_500_000, 1_548_000), 1_500_000, 0);
+    assert.ok(total() < bytes.byteLength / 3, `${total()} bytes for a second`);
+    const first = total();
+    reads.length = 0;
+    await read(1_500_000, 1_548_000);
+    // What the search found is kept.
+    assert.ok(reads.length === 1 && total() < first, `${reads.length} reads again`);
+  }
+});
+
+test("WebM packets keep their timestamps: a late start and a gap are silent", async () => {
+  // Audio starts at half a second and stops for a second within and between clusters.
+  const clusters = [packetsFrom(25, 25), [...packetsFrom(50, 10), ...packetsFrom(110, 40)]];
+  clusters.push(packetsFrom(200, 50));
+  const sounds = (frame: number): boolean =>
+    clusters.some((packets) => packets.includes(Math.floor(frame / 960)));
+  for (const layout of [{ clusters }, { clusters, unknownSizes: true }]) {
+    const { reader, read } = webmReader(webm(layout));
+    assert.equal((await reader.describe(stream)).frames, 240000);
+    for (const [start, end] of [
+      [0, 240000],
+      [50000, 110000],
+      [150000, 200000],
+    ] as const) {
+      const left = (await read(start, end)).getChannelData(0);
+      for (let i = 0; i < left.length; i++) {
+        const frame = start + i;
+        if (left[i] !== (sounds(frame) ? (frame % 4096) / 4096 : 0)) assert.fail(`frame ${frame}`);
+      }
+    }
+  }
+});
+
+test("a recorder's straying timestamps leave no holes between WebM packets", async () => {
+  const clusters = Array.from({ length: 4 }, (_, c) => packetsFrom(c * 50, 50));
+  const bytes = webm({ clusters, unknownSizes: true, stray: (n) => (n % 50 ? (n * 7) % 5 : 0) });
+  const { reader, read } = webmReader(bytes);
+  assert.equal((await reader.describe(stream)).frames, 192000);
+  expectRamp(await read(0, 192000), 0, 0);
+});
+
+test("a WebM file cut short fails instead of ending early", async () => {
+  const bytes = fixtureFile("tone-opus.webm");
+  await assert.rejects(
+    describe(memory(bytes.subarray(0, bytes.byteLength - 1000)).source),
+    ContainerError,
+  );
+  const clusters = Array.from({ length: 4 }, (_, c) => packetsFrom(c * 50, 50));
+  const recording = webm({ clusters, unknownSizes: true });
+  await assert.rejects(
+    describe(memory(recording.subarray(0, recording.byteLength - 3)).source),
+    ContainerError,
+  );
+});

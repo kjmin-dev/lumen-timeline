@@ -6,7 +6,7 @@
 // frame), reads in chunks that equal one continuous read, fetches only its
 // packets, fills a media cache, and stops when aborted. A codec the browser
 // cannot decode must fail the read rather than return audio. A missing fragment
-// reads as silence.
+// reads as silence, and clusters of unknown size as a recorder writes them read whole.
 // Usage: node examples/vanilla/verify-webcodecs.mjs [chromium|firefox|webkit] [--record]   (build first)
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -132,6 +132,10 @@ try {
   console.log(
     `gap: ${gap.silent.length} silent frames, rms error ${gap.after.toExponential(2)} after`,
   );
+  const recorded = await page.evaluate(() => window.lumenWebCodecs.recorded());
+  assert.ok(recorded.clusters > 1);
+  assert.equal(recorded.length, 216000);
+  assert.equal(recorded.differing, 0, "clusters of unknown size read the same");
   assert.deepEqual(errors, []);
   if (record) {
     const path = new URL("../../docs/measurements/webcodecs-reader.json", import.meta.url);

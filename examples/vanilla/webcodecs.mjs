@@ -235,4 +235,30 @@ async function gap() {
   };
 }
 
-window.lumenWebCodecs = { check, exactBytes, gap, ready: true };
+/** The WebM file as a recorder writes it, with clusters of unknown size, against the original. */
+async function recorded() {
+  const file = new Uint8Array(await (await fetch(url("webm-opus"))).arrayBuffer());
+  const whole = await readBytes(file);
+  const unsized = file.slice();
+  let clusters = 0;
+  for (let i = 0; i + 12 < file.length; i++) {
+    if (file[i] !== 0x1f || file[i + 1] !== 0x43 || file[i + 2] !== 0xb6 || file[i + 3] !== 0x75)
+      continue;
+    // The same number of bytes, every value bit set: an unknown size.
+    const width = Math.clz32(file[i + 4]) - 23;
+    unsized.fill(0xff, i + 4, i + 4 + width);
+    unsized[i + 4] = (1 << (9 - width)) - 1;
+    clusters++;
+  }
+  const buffer = await readBytes(unsized);
+  let differing = Math.abs(buffer.length - whole.length);
+  for (let c = 0; c < whole.numberOfChannels; c++) {
+    const data = buffer.getChannelData(c);
+    whole.getChannelData(c).forEach((value, i) => {
+      if (data[i] !== value) differing++;
+    });
+  }
+  return { clusters, length: buffer.length, differing };
+}
+
+window.lumenWebCodecs = { check, exactBytes, gap, recorded, ready: true };
