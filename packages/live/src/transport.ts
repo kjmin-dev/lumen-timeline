@@ -41,6 +41,10 @@ export function createLiveTransport(options: LiveTransportOptions): LiveTranspor
   const listeners = new Set<(state: LiveTransportState) => void>();
   let source: LiveSourceKind = "edge";
   let requested: Tick | null = null;
+  // Whether playback goes on once the seek under way lands: a pause or a play meanwhile says so.
+  let playOn = false;
+  // Set from leaving the edge until the recording presents a frame, for a seek that fails.
+  let leaving = false;
   // Bumped by every seek and every return to the edge, so a slower one cannot finish after it.
   let generation = 0;
   // The last tick the edge presented, kept while it has not presented since a reset.
@@ -101,14 +105,15 @@ export function createLiveTransport(options: LiveTransportOptions): LiveTranspor
     for (const listener of [...listeners]) listener(state);
   }
 
-  function toEdge(): void {
+  function toEdge(play = true): void {
     // The recording goes quiet before the edge is heard.
     past?.pause();
     past?.setMuted(true);
     source = "edge";
     requested = null;
+    leaving = false;
     edge.setMuted(false);
-    edge.setPaused(false);
+    edge.setPaused(!play);
   }
 
   function toPast(): void {
@@ -116,6 +121,7 @@ export function createLiveTransport(options: LiveTransportOptions): LiveTranspor
     edge.setMuted(true);
     edge.setPaused(true);
     source = "past";
+    leaving = true;
   }
 
   function inRecording(tick: Tick): boolean {
@@ -132,13 +138,27 @@ export function createLiveTransport(options: LiveTransportOptions): LiveTranspor
     if (!past) throw new RangeError("No recording to seek in");
     const mine = ++generation;
     requested = tick;
+    playOn = play;
     if (source !== "past") toPast();
     publish();
-    await past.seek(tick);
+    try {
+      await past.seek(tick);
+    } catch (error) {
+      if (disposed || mine !== generation) return "superseded";
+      // Back to what was presented before: the edge, or the recording where it is.
+      if (leaving) toEdge(playOn);
+      else {
+        requested = null;
+        past.setMuted(false);
+      }
+      publish();
+      throw error;
+    }
     if (disposed || mine !== generation) return "superseded";
     requested = null;
+    leaving = false;
     past.setMuted(false);
-    if (play) await playing(past.play());
+    if (playOn) await playing(past.play());
     publish();
     return "past";
   }
@@ -166,6 +186,7 @@ export function createLiveTransport(options: LiveTransportOptions): LiveTranspor
     },
     async play() {
       if (disposed) return;
+      playOn = true;
       if (source === "past" && past) {
         await playing(past.play());
       } else {
@@ -175,6 +196,7 @@ export function createLiveTransport(options: LiveTransportOptions): LiveTranspor
     },
     pause() {
       if (disposed) return;
+      playOn = false;
       if (source === "past" && past) {
         past.pause();
         publish();
@@ -183,7 +205,8 @@ export function createLiveTransport(options: LiveTransportOptions): LiveTranspor
       const shown = edgePresented();
       if (shown !== undefined && inRecording(shown)) {
         // Holding the edge's frame is a position in the recording: play continues from it.
-        void seekPast(shown, false);
+        // If it cannot be, the edge holds it.
+        seekPast(shown, false).catch(() => {});
         return;
       }
       edge.setPaused(true);
@@ -202,7 +225,7 @@ export function createLiveTransport(options: LiveTransportOptions): LiveTranspor
       }
       if (!inRecording(tick))
         throw new RangeError("Tick " + tick + " is neither recorded nor at the live edge");
-      return seekPast(tick, state.playing);
+      return seekPast(tick, requested === null ? state.playing : playOn);
     },
     async goLive() {
       if (disposed) return;

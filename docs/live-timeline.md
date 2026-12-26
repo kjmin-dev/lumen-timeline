@@ -125,6 +125,7 @@ const transport = createLiveTransport({
 - **Buffering first.** Appends fragments ahead of the playhead (nearest first) and keeps recent seconds behind it. Missing history behind the playhead is not backfilled (WebKit can paint those frames right after a seek); seeking back fetches it. `prepare(tick)` buffers target fragments before moving the element, since infinite-duration MSE clamps seeks to buffered ranges. Superseded seeks never move the element. Buffers freeze until the target frame presents (or 500 ms post-seek), dropping superseded in-flight fragments.
 - **The element's time.** Element `0` equals tick zero: `timestampOffset` is `-origin` plus 1 µs so rounding cannot push the first frame negative and drop its group.
 - **Holes.** Playback hitting a recording hole skips to the next fragment.
+- **Pausing and failing.** Pausing or playing while a seek buffers decides whether playback continues when it lands. A failed seek rejects and returns to the source shown before it.
 
 Snapshots include `source` (`"edge"` or `"past"`), `live: { edgeTick, atEdge }`, and `recorded`. The [timeline view](vanilla-timeline.md#a-live-transport) uses `live` to extend its ruler and follow the edge until the user pans.
 
