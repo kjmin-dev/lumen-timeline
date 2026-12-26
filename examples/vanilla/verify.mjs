@@ -119,6 +119,58 @@ try {
       console.log(engine + ": marker keys, toolbar, undo, playback continuity and reopen passed");
       await verifyVideoCrossings(page);
       console.log(engine + ": marker crossings and a native seek passed");
+      // An element stops by itself at its end; a loop that ends there goes on.
+      const looped = await page.evaluate(async () => {
+        const { studio } = await import("./app.mjs");
+        const { transport } = studio;
+        const video = document.querySelector("video");
+        const hz = 282240000;
+        const end = Math.floor(video.duration * hz);
+        const start = end - hz;
+        let wraps = 0;
+        let stopped = false;
+        await transport.seek(start);
+        transport.setLoop({ start, end });
+        await transport.play();
+        const done = Promise.withResolvers();
+        let segment = transport.snapshot().segment;
+        const off = transport.subscribe((state) => {
+          if (!state.playing) stopped = true;
+          if (state.segment === segment) return;
+          segment = state.segment;
+          if (++wraps === 2) done.resolve();
+        });
+        const late = setTimeout(() => done.resolve(), 15000);
+        await done.promise;
+        clearTimeout(late);
+        off();
+        const state = transport.snapshot();
+        // Without the loop it ends there. WebKit reports only an element's first end.
+        const ended = Promise.withResolvers();
+        const offEnd = transport.subscribe((next) => {
+          if (!next.playing) ended.resolve(true);
+        });
+        setTimeout(() => ended.resolve(false), 15000);
+        transport.setLoop(null);
+        const ends = await ended.promise;
+        offEnd();
+        transport.pause();
+        return {
+          wraps,
+          stopped,
+          playing: state.playing,
+          inside: state.presentedTick >= start,
+          ends,
+        };
+      });
+      assert.deepEqual(looped, {
+        wraps: 2,
+        stopped: false,
+        playing: true,
+        inside: true,
+        ends: true,
+      });
+      console.log(engine + ": a loop to the end of the video goes on");
     }
     if (dpr === 2) {
       const layout = await page.evaluate(async () => {

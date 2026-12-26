@@ -114,13 +114,7 @@ export class VideoTransport {
     this.listeners = new AbortController();
     const listen = (type: string, fn: () => void): void =>
       video.addEventListener(type, fn, { signal: this.listeners.signal });
-    for (const type of ["waiting", "seeking", "pause", "ended"]) {
-      listen(type, () => {
-        this.running = false;
-        this.lastFrame = undefined;
-        this.invalidate();
-      });
-    }
+    for (const type of ["waiting", "seeking", "pause", "ended"]) listen(type, () => this.stopped());
     listen("playing", () => {
       this.running = true;
     });
@@ -227,6 +221,13 @@ export class VideoTransport {
     const sign = Math.sign(worst);
     if (this.phaseExcursion?.sign !== sign) this.phaseExcursion = { sign, since: audio };
     return audio - this.phaseExcursion.since >= 0.2;
+  }
+
+  /** The element no longer moves on: nothing is booked until frames do again. */
+  stopped(): void {
+    this.running = false;
+    this.lastFrame = undefined;
+    this.invalidate();
   }
 
   invalidate(): void {
