@@ -16,6 +16,20 @@ test("viewport clipping does not invent a trim handle", () => {
   assert.equal(handleAt({ left: 2, right: 40 }, 4, 100), "left");
   assert.equal(handleAt({ left: 2, right: 40 }, 38, 100), "right");
 });
+test("the middle half of a narrow clip moves it", () => {
+  for (const width of [4, 8, 12, 20]) {
+    const at = (share: number): string =>
+      handleAt({ left: 40, right: 40 + width }, 40 + width * share, 100);
+    assert.deepEqual(
+      [0.05, 0.3, 0.5, 0.7, 0.95].map(at),
+      ["left", "move", "move", "move", "right"],
+      width + " px",
+    );
+  }
+  // A wide clip keeps its 6 px handles.
+  assert.equal(handleAt({ left: 40, right: 90 }, 46, 100), "left");
+  assert.equal(handleAt({ left: 40, right: 90 }, 47, 100), "move");
+});
 test("snapping respects CSS tolerance, source options and exact zero movement", () => {
   const c = { id: "a", trackId: "t", start: 10 * hz, duration: hz };
   const read = { clipsIn: () => [{ id: "b", start: 15 * hz, duration: hz }], markersIn: () => [] };

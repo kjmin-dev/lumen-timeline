@@ -123,7 +123,8 @@ interface Drag {
 }
 
 /**
- * The part of a clip's box under `x`. An open clip, whose end follows its
+ * The part of a clip's box under `x`. The handles take at most a quarter of a
+ * narrow clip each, so its middle half still moves it. An open clip, whose end follows its
  * stream, has no right handle: its end is not the user's to drag.
  */
 export function handleAt(
@@ -135,7 +136,7 @@ export function handleAt(
   x: number,
   width: number,
 ): Edge {
-  const inside = Math.min(6, (box.right - box.left) / 2);
+  const inside = Math.min(6, (box.right - box.left) / 4);
   if (box.left >= 0 && box.left < width && Math.abs(x - box.left) <= inside) return "left";
   if (
     box.clip?.open !== true &&

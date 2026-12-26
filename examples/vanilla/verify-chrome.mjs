@@ -526,7 +526,11 @@ try {
   assert.match(await page.locator(".lt-message").textContent(), /destination track was removed/);
   await page.mouse.up();
   assert.deepEqual(await clip("line"), { start: 2, take: null, track: "t0" });
-  console.log(engine + ": a release commits the preview");
+  // The middle of an 8 px clip moves it.
+  await hold(await at(2.1, 97), await at(4.1, 97));
+  await page.mouse.up();
+  near((await clip("sliver")).start, 4, "a narrow clip moves");
+  console.log(engine + ": a release commits the preview, and a narrow clip moves by its middle");
 
   assert.deepEqual(errors, []);
   console.log(engine + ": chrome verification passed");
