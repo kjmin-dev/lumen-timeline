@@ -50,13 +50,7 @@ Every package's tests in `packages/*/test` are type-checked TypeScript. `npm run
 
 The nine packages in `packages` are released together, at one version, and depend on one another at exactly that version. They are [on npm](https://www.npmjs.com/org/lumen-timeline) since 0.1.0; the recorder, the live API and the documentation site stay private.
 
-`npm run pack:check` is the gate, and CI runs it: it packs every package, installs the tarballs in projects outside the repository, imports every entry in Node, type-checks the declarations and bundles them with Vite. To release, set the version in every package and in the dependencies between them, then run `npm ci`, `npm run check` and `npm run pack:check`, and publish the nine by name from an account that can write to the `@lumen-timeline` scope:
-
-```sh
-npm publish -w packages/core -w packages/timeline -w packages/media -w packages/sync -w packages/live -w packages/react -w packages/svelte -w packages/solid -w packages/vue
-```
-
-`npm publish --workspaces` publishes the nine too, but then fails on the documentation site, which has no version.
+A version tag on main releases them: [Releasing](docs/releasing.md) has the steps. `npm run pack:check` is the gate, and CI runs it: it packs every package, installs the tarballs in projects outside the repository, imports every entry in Node, type-checks the declarations and bundles them with Vite.
 
 ## License
 
