@@ -27,6 +27,68 @@ export function sameRecord(a: Entity, b: Entity): boolean {
   );
 }
 
+/** A patch that adds a record names the one it is placed after. */
+interface PlacedPatch<T extends Entity> extends RecordPatch<T> {
+  readonly follows?: string;
+}
+
+/**
+ * Applies the patches of an ordered list. An addition goes after the record it
+ * follows, or to the end when it is not named or absent. `touched` tells which places of `list` a patch names or follows;
+ * every other record is copied as it is. A chain of additions, each following
+ * the last, can be as long as the project, so nothing here recurses.
+ */
+export function placeRecords<T extends Entity>(
+  list: readonly T[],
+  patches: readonly PlacedPatch<T>[],
+  touched?: Uint8Array,
+): readonly T[] {
+  const updated = new Map<string, T>();
+  const removed = new Set<string>();
+  const followers = new Map<string, T[]>();
+  const loose: T[] = [];
+  for (const { id, before, after, follows } of patches) {
+    if (after === undefined) removed.add(id);
+    else if (before !== undefined) updated.set(id, after);
+    else if (follows === undefined) loose.push(after);
+    else {
+      const next = followers.get(follows);
+      if (next) next.push(after);
+      else followers.set(follows, [after]);
+    }
+  }
+  const result: T[] = [];
+  // Places a record, then its followers, each with its own before the next.
+  const place = (record: T): void => {
+    const waiting = [record];
+    for (let next = waiting.pop(); next !== undefined; next = waiting.pop()) {
+      result.push(next);
+      const after = followers.get(next.id);
+      if (!after) continue;
+      followers.delete(next.id);
+      for (let i = after.length - 1; i >= 0; i--) {
+        const follower = after[i];
+        if (follower) waiting.push(follower);
+      }
+    }
+  };
+  for (const [index, record] of list.entries()) {
+    if (touched && !touched[index]) result.push(record);
+    else if (!removed.has(record.id)) place(updated.get(record.id) ?? record);
+  }
+  for (const record of loose) place(record);
+  // What remains follows a record that is not in the list. Placing one takes
+  // its own followers with it.
+  for (;;) {
+    const next = followers.entries().next();
+    if (next.done) break;
+    const [anchor, orphans] = next.value;
+    followers.delete(anchor);
+    for (const record of orphans) place(record);
+  }
+  return result;
+}
+
 /** Looks a record up by ID in the list a transaction started from. */
 export type RecordLookup<T extends Entity> = (id: string) => T | undefined;
 

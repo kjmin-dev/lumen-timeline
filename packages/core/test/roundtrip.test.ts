@@ -72,6 +72,27 @@ function rewind(
   }
 }
 
+test("a transaction of 10,000 clips or tracks commits, undoes and redoes", () => {
+  const count = 10_000;
+  const clips = Array.from({ length: count }, (_, i) => clip("clip-" + i, i * 20));
+  const e = createEditor({ project: project({ clips }) });
+  pass(e.dispatch(commands.removeTrack({ trackId: "voice", removeClips: true })));
+  assert.equal(e.getSnapshot().clips.length, 0);
+  pass(e.history.undo());
+  assert.deepEqual(e.getSnapshot().clips, clips);
+  pass(e.history.redo());
+  assert.equal(e.getSnapshot().clips.length, 0);
+  pass(e.dispatch(clips.map((c) => commands.addClip({ clip: { ...c, trackId: "music" } }))));
+  assert.equal(e.getSnapshot().clips.length, count);
+
+  const tracks = Array.from({ length: count }, (_, i) => ({ id: "track-" + i }));
+  const lanes = createEditor({ project: project({ tracks: [], clips: [] }) });
+  pass(lanes.dispatch(tracks.map((track) => commands.addTrack({ track }))));
+  pass(lanes.history.undo());
+  pass(lanes.history.redo());
+  assert.deepEqual(lanes.getSnapshot().tracks, tracks);
+});
+
 test("a replay may remove a clip its track no longer accepts", () => {
   const { ana, both } = pair(project({ clips: [clip("film", 0, { kind: "video" })] }));
   const states = [ana.getSnapshot()];

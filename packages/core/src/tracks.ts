@@ -1,5 +1,5 @@
 import type { PluginRegistry } from "./plugins.ts";
-import { invertRecords, rebaseRecords, sameRecord } from "./record-patches.ts";
+import { invertRecords, placeRecords, rebaseRecords, sameRecord } from "./record-patches.ts";
 import type {
   JsonObject,
   JsonValue,
@@ -496,39 +496,7 @@ export function applyTracks(
   order?: readonly string[],
 ): readonly Track[] {
   if (!patches.length && !order) return base;
-  const updated = new Map<string, Track>();
-  const removed = new Set<string>();
-  const followers = new Map<string, Track[]>();
-  const loose: Track[] = [];
-  for (const { id, before, after, follows } of patches) {
-    if (after === undefined) removed.add(id);
-    else if (before !== undefined) updated.set(id, after);
-    else if (follows === undefined) loose.push(after);
-    else {
-      const list = followers.get(follows);
-      if (list) list.push(after);
-      else followers.set(follows, [after]);
-    }
-  }
-  const result: Track[] = [];
-  const place = (track: Track): void => {
-    result.push(track);
-    const next = followers.get(track.id);
-    if (!next) return;
-    followers.delete(track.id);
-    for (const follower of next) place(follower);
-  };
-  for (const track of base) {
-    if (!removed.has(track.id)) place(updated.get(track.id) ?? track);
-  }
-  for (const track of loose) place(track);
-  for (;;) {
-    const next = followers.entries().next();
-    if (next.done) break;
-    const [anchor, orphans] = next.value;
-    followers.delete(anchor);
-    for (const track of orphans) place(track);
-  }
+  const result = placeRecords(base, patches);
   if (!order) return Object.freeze(result);
   const byId = new Map(result.map((track) => [track.id, track]));
   requireEdit(

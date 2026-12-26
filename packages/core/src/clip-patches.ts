@@ -1,5 +1,6 @@
 import { jsonEqual } from "./entity-data.ts";
 import { defined } from "./invariant.ts";
+import { placeRecords } from "./record-patches.ts";
 import { mergeExtensions, mergeTextValue } from "./text.ts";
 import type { DeclaredFields } from "./text.ts";
 import { contentEnd, rateOf, roundTick } from "./time.ts";
@@ -494,46 +495,9 @@ export function applyClips(
     return Object.freeze(result);
   }
   // The clips a patch names or follows. Every other clip is copied as it is.
-  const named = positions ? new Uint8Array(clips.length) : null;
+  const named = positions ? new Uint8Array(clips.length) : undefined;
   if (named)
     for (const { id, follows } of patches)
       for (const index of [at(id), at(follows)]) if (index !== undefined) named[index] = 1;
-  const updated = new Map<string, Clip>();
-  const removed = new Set<string>();
-  const followers = new Map<string, Clip[]>();
-  const loose: Clip[] = [];
-  for (const { id, before, after, follows } of patches) {
-    if (after === undefined) removed.add(id);
-    else if (before !== undefined) updated.set(id, after);
-    else if (follows === undefined) loose.push(after);
-    else {
-      const list = followers.get(follows);
-      if (list) list.push(after);
-      else followers.set(follows, [after]);
-    }
-  }
-  const result: Clip[] = [];
-  const place = (clip: Clip): void => {
-    result.push(clip);
-    const next = followers.get(clip.id);
-    if (!next) return;
-    followers.delete(clip.id);
-    for (const follower of next) place(follower);
-  };
-  for (let index = 0; index < clips.length; index++) {
-    const clip = defined(clips[index], "listed clip");
-    if (named && !named[index]) result.push(clip);
-    else if (!removed.has(clip.id)) place(updated.get(clip.id) ?? clip);
-  }
-  for (const clip of loose) place(clip);
-  // What remains follows a clip that is not in the project. Placing one takes
-  // its own followers with it.
-  for (;;) {
-    const next = followers.entries().next();
-    if (next.done) break;
-    const [anchor, orphans] = next.value;
-    followers.delete(anchor);
-    for (const clip of orphans) place(clip);
-  }
-  return Object.freeze(result);
+  return Object.freeze(placeRecords(clips, patches, named));
 }
