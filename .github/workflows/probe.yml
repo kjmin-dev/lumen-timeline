@@ -1,0 +1,15 @@
+name: Runner probe
+on:
+  push:
+    branches: [ci-runner-probe]
+permissions: {}
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 2
+    steps:
+      - run: sw_vers
