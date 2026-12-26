@@ -2,7 +2,7 @@ import { jsonEqual } from "./entity-data.ts";
 import { mergeExtensions, mergeTextValue } from "./text.ts";
 import type { DeclaredFields } from "./text.ts";
 import type { JsonObject } from "./types.ts";
-import { requireEdit } from "./validation.ts";
+import { own, requireEdit, setOwn } from "./validation.ts";
 
 /** A record keyed by a stable ID, such as a marker or a take. */
 export interface Entity {
@@ -25,6 +25,72 @@ export function sameRecord(a: Entity, b: Entity): boolean {
     (Object.keys(a).length === Object.keys(b).length &&
       Object.keys(a).every((key) => Object.hasOwn(b, key) && jsonEqual(a[key], b[key])))
   );
+}
+
+/** A patch that adds a record names the one it is placed after, or `null` for the first place. */
+interface PlacedPatch<T extends Entity> extends RecordPatch<T> {
+  readonly follows?: string | null;
+}
+
+/**
+ * Applies the patches of an ordered list. An addition goes after the record it
+ * follows, first when that is `null`, or to the end when it is not named or
+ * absent. `touched` tells which places of `list` a patch names or follows;
+ * every other record is copied as it is. A chain of additions, each following
+ * the last, can be as long as the project, so nothing here recurses.
+ */
+export function placeRecords<T extends Entity>(
+  list: readonly T[],
+  patches: readonly PlacedPatch<T>[],
+  touched?: Uint8Array,
+): readonly T[] {
+  const updated = new Map<string, T>();
+  const removed = new Set<string>();
+  const followers = new Map<string, T[]>();
+  const first: T[] = [];
+  const loose: T[] = [];
+  for (const { id, before, after, follows } of patches) {
+    if (after === undefined) removed.add(id);
+    else if (before !== undefined) updated.set(id, after);
+    else if (follows === null) first.push(after);
+    else if (follows === undefined) loose.push(after);
+    else {
+      const next = followers.get(follows);
+      if (next) next.push(after);
+      else followers.set(follows, [after]);
+    }
+  }
+  const result: T[] = [];
+  // Places a record, then its followers, each with its own before the next.
+  const place = (record: T): void => {
+    const waiting = [record];
+    for (let next = waiting.pop(); next !== undefined; next = waiting.pop()) {
+      result.push(next);
+      const after = followers.get(next.id);
+      if (!after) continue;
+      followers.delete(next.id);
+      for (let i = after.length - 1; i >= 0; i--) {
+        const follower = after[i];
+        if (follower) waiting.push(follower);
+      }
+    }
+  };
+  for (const record of first) place(record);
+  for (const [index, record] of list.entries()) {
+    if (touched && !touched[index]) result.push(record);
+    else if (!removed.has(record.id)) place(updated.get(record.id) ?? record);
+  }
+  for (const record of loose) place(record);
+  // What remains follows a record that is not in the list. Placing one takes
+  // its own followers with it.
+  for (;;) {
+    const next = followers.entries().next();
+    if (next.done) break;
+    const [anchor, orphans] = next.value;
+    followers.delete(anchor);
+    for (const record of orphans) place(record);
+  }
+  return result;
 }
 
 /** Looks a record up by ID in the list a transaction started from. */
@@ -96,8 +162,11 @@ export function rebaseRecords<T extends Entity>(
       ...Object.keys(after).filter((k) => !Object.hasOwn(before, k)),
     ];
     for (const key of keys) {
-      if (jsonEqual(before[key], after[key])) continue;
-      if (key === "extensions" && !jsonEqual(found[key], before[key])) {
+      const was = own(before, key);
+      const will = own(after, key);
+      const now = own(found, key);
+      if (jsonEqual(was, will)) continue;
+      if (key === "extensions" && !jsonEqual(now, was)) {
         const extensions = mergeExtensions(
           patch.id,
           found.extensions,
@@ -106,24 +175,21 @@ export function rebaseRecords<T extends Entity>(
           declared,
         );
         if (extensions === undefined) Reflect.deleteProperty(merged, key);
-        else Reflect.set(merged, key, extensions);
+        else setOwn(merged, key, extensions);
         continue;
       }
-      if (textFields?.has(key) && !jsonEqual(found[key], before[key])) {
-        const was = before[key];
-        const will = after[key];
-        const now = found[key];
-        if (
-          (was === undefined || typeof was === "string") &&
-          (will === undefined || typeof will === "string") &&
-          typeof now === "string"
-        ) {
-          Reflect.set(merged, key, mergeTextValue(was, will, now));
-          continue;
-        }
+      if (
+        textFields?.has(key) &&
+        !jsonEqual(now, was) &&
+        (was === undefined || typeof was === "string") &&
+        (will === undefined || typeof will === "string") &&
+        typeof now === "string"
+      ) {
+        setOwn(merged, key, mergeTextValue(was, will, now));
+        continue;
       }
-      if (!jsonEqual(found[key], before[key])) conflict(patch.id, "History field changed: " + key);
-      if (Object.hasOwn(after, key)) Reflect.set(merged, key, after[key]);
+      if (!jsonEqual(now, was)) conflict(patch.id, "History field changed: " + key);
+      if (Object.hasOwn(after, key)) setOwn(merged, key, will);
       else Reflect.deleteProperty(merged, key);
     }
     const record = Object.freeze(merged);

@@ -24,6 +24,8 @@ export interface Chunk {
     state: ChunkState;
     buffer: ChannelBufferLike | undefined;
     error: unknown;
+    /** After a failure, the time in `Date.now()` milliseconds before which nothing should read it again. */
+    readonly retryAt: number;
 }
 /** A hold on a chunk. The budget never drops a held chunk. */
 export interface ChunkLease {

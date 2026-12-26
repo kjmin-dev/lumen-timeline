@@ -403,3 +403,20 @@ test("a video audition seeks to the clip, plays it and seeks back at its end", a
     code: "missing-take",
   });
 });
+
+test("a play that ends a video audition gives way to a pause or disposal during its return seek", async (t) => {
+  for (const after of ["pause", "dispose", "play"] as const) {
+    const { video, player } = videoFixture(t);
+    const heard = player.audition({ clipId: "line", takeId: "b" });
+    await land(video);
+    assert.equal(video.starts, 1);
+    const playing = player.play({ until: sec(6) });
+    if (after === "pause") player.pause();
+    if (after === "dispose") player.dispose();
+    await land(video);
+    await playing;
+    assert.equal(await heard, "cancelled");
+    assert.equal(video.starts, after === "play" ? 2 : 1, after);
+    assert.equal(player.snapshot().until, after === "play" ? sec(6) : null, after);
+  }
+});

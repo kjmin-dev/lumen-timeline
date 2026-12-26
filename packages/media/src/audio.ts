@@ -126,6 +126,7 @@ export function createAudioTransport({
       jump(end);
       publish("seeking", seeking.tick, state.precision);
     } else if (state.status === "ended" && position < end) publish("paused");
+    followLoop();
   });
   context.addEventListener("statechange", contextChanged);
 
@@ -195,6 +196,14 @@ export function createAudioTransport({
     if (audition || until !== null || !loop) return null;
     const target = Math.min(end, loop.end);
     return loop.start < target ? target : null;
+  }
+  // Moves the scheduler's stop after the loop, or the extent that bounds it,
+  // changes. A loop that ends at or before playback does not stop it.
+  function followLoop(): void {
+    if (!scheduler.anchor || audition || until !== null) return;
+    const wrap = loopEnd();
+    const from = seeking?.tick ?? currentTick();
+    scheduler.stopAt(wrap !== null && from < wrap ? wrap : Infinity);
   }
   // Playback stops at the sequence end, at a stop tick, at a loop end or at an
   // auditioned clip's end.
@@ -518,20 +527,8 @@ export function createAudioTransport({
         next = Object.freeze({ start: range.start, end: range.end });
       }
       if (loop?.start === next?.start && loop?.end === next?.end) return;
-      const prevEnd = loopEnd();
       loop = next;
-      const nextEnd = loopEnd();
-      if (scheduler.anchor && !audition && until === null) {
-        if (nextEnd !== null && (prevEnd === null || nextEnd < prevEnd)) {
-          if (currentTick() < nextEnd) scheduler.stopAt(nextEnd);
-        } else if (prevEnd !== null && (nextEnd === null || nextEnd > prevEnd)) {
-          land();
-          const from = seeking?.tick ?? currentTick();
-          if (!seeking) position = from;
-          scheduler.invalidate();
-          anchorAt(from);
-        }
-      }
+      followLoop();
       publish(state.status, state.requestedTick, state.precision);
     },
     audition(input): Promise<AuditionResult> {

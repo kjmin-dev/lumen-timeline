@@ -1,6 +1,6 @@
 import { jsonEqual } from "./entity-data.ts";
 import type { JsonObject, JsonValue, TextEdit } from "./types.ts";
-import { isArray, isRecord, requireEdit } from "./validation.ts";
+import { isArray, isRecord, own, requireEdit } from "./validation.ts";
 
 // Text is indexed in UTF-16 code units, as JavaScript strings and the DOM's
 // selectionStart are. An edit never starts or ends inside a surrogate pair.
@@ -566,10 +566,10 @@ export function mergeExtensions(
   const result = new Map<string, JsonValue>(Object.entries(found ?? {}));
   const namespaces = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
   for (const namespace of namespaces) {
-    const was = before?.[namespace];
-    const will = after?.[namespace];
+    const was = own(before, namespace);
+    const will = own(after, namespace);
     if (same(was, will)) continue;
-    const now = found?.[namespace];
+    const now = own(found, namespace);
     let merged: JsonValue | undefined;
     if (same(now, was)) merged = will;
     else {
@@ -594,10 +594,10 @@ function mergePayload(
 ): JsonObject {
   const result = new Map<string, JsonValue>(Object.entries(found));
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    const was = before[key];
-    const will = after[key];
+    const was = own(before, key);
+    const will = own(after, key);
     if (same(was, will)) continue;
-    const now = found[key];
+    const now = own(found, key);
     let merged: JsonValue | undefined;
     if (same(now, was)) merged = will;
     else if (

@@ -7,7 +7,7 @@ import type {
   TimelinePlugin,
   ValidateExtensionContext,
 } from "./types.ts";
-import { freezeJson, isArray, isRecord, requireEdit, validId } from "./validation.ts";
+import { freezeJson, isArray, isRecord, own, requireEdit, validId } from "./validation.ts";
 
 /** Validates and freezes a domain plugin definition. */
 export function definePlugin(plugin: TimelinePlugin): TimelinePlugin {
@@ -156,7 +156,7 @@ export function createPluginRegistry(
     if (fields) {
       requireEdit(isRecord(value), "invalid-extension", id, "Expected an object for " + namespace);
       for (const [key, type] of fields) {
-        const field = value[key];
+        const field = own(value, key);
         requireEdit(
           type !== "text" || field === undefined || typeof field === "string",
           "invalid-extension",

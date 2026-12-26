@@ -74,6 +74,14 @@ export function createRecordingAudio(options: RecordingAudioOptions): RecordingA
     if (!response.ok) throw new Error(key + " answered " + response.status);
     return new Uint8Array(await response.arrayBuffer());
   }
+  /** A page of peaks, or `null` for one that is not stored. */
+  async function peakPage(page: number, track: string): Promise<Float32Array | null> {
+    const key = `peaks/${track}/${String(page).padStart(6, "0")}.f32`;
+    const response = await get(options.url(key), { signal: controller.signal });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(key + " answered " + response.status);
+    return new Float32Array(await response.arrayBuffer());
+  }
   const sampleAt = (micros: number): number =>
     Math.round(((micros - index.origin) * sampleRate) / 1_000_000);
 
@@ -171,16 +179,21 @@ export function createRecordingAudio(options: RecordingAudioOptions): RecordingA
         again = false;
         const target = pairsRecorded();
         if (target <= complete) break;
-        const firstPage = Math.floor(complete / layout.pagePairs);
+        // Retention deletes the pages before the first fragment it keeps.
+        const first = Math.max(0, sampleAt(index.fragments(name)[0]?.timestamp ?? index.origin));
+        const firstPage = Math.floor(
+          Math.max(complete, Math.floor(first / layout.samplesPerPair)) / layout.pagePairs,
+        );
         const lastPage = Math.floor((target - 1) / layout.pagePairs);
         for (let page = firstPage; page <= lastPage; page++) {
-          const key = `peaks/${layout.track}/${String(page).padStart(6, "0")}.f32`;
-          const raw = await bytes(key);
-          fetchedPages++;
-          const values = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
-          pages.set(page, values.slice());
+          const values = await peakPage(page, layout.track);
+          if (values) {
+            fetchedPages++;
+            pages.set(page, values);
+          } else if (page === lastPage) throw new Error("The newest peaks are not stored yet");
         }
-        const peaks = new Float32Array(2 * target);
+        // What no page holds, as before the first one kept, has no peaks.
+        const peaks = new Float32Array(2 * target).fill(NaN);
         for (const [page, values] of pages) {
           const offset = page * layout.pagePairs * 2;
           if (offset >= peaks.length) continue;

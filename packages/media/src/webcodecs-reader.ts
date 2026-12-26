@@ -1,5 +1,5 @@
-import { asBytes, ContainerError, entry } from "./container.ts";
-import type { ByteRangeSource, ContainerTrack } from "./container.ts";
+import { asBytes, ContainerError, entry, jitter } from "./container.ts";
+import type { ByteRangeSource, ContainerTrack, EncodedPacket } from "./container.ts";
 import { openMp4Track } from "./movie-index.ts";
 import type { Mp4AudioTrack } from "./movie-index.ts";
 import { isOgg, openOggTrack } from "./ogg-index.ts";
@@ -180,11 +180,36 @@ function defaultBuffer(
   return new AudioBuffer({ numberOfChannels, length, sampleRate });
 }
 
+/** Packets that decode to one unbroken stretch of media time. */
+interface Run {
+  readonly start: number;
+  end: number;
+  readonly packets: { readonly time: number; readonly packet: EncodedPacket }[];
+}
+
+/** Splits packets where the file leaves a gap between them, or goes back in time. */
+function runsOf(packets: readonly EncodedPacket[], sampleRate: number): Run[] {
+  const runs: Run[] = [];
+  const allowed = jitter(sampleRate);
+  for (const packet of packets) {
+    let run = runs.at(-1);
+    if (!run || Math.abs(packet.time - run.end) > allowed) {
+      run = { start: packet.time, end: packet.time, packets: [] };
+      runs.push(run);
+    }
+    run.packets.push({ time: run.end, packet });
+    run.end += packet.frames;
+  }
+  return runs;
+}
+
 /**
  * Decodes frames `from` to `to` of a track into planar channels. Packets from
  * the roll distance before the first are decoded and dropped, and each decoded
  * block lands where its timestamp says, so a decoder that trims or holds output
- * cannot shift the samples.
+ * cannot shift the samples. Where the file itself has no audio, as before a
+ * late start or in a gap, the result is silent. Each stretch between gaps is
+ * flushed on its own, because decoders run their timestamps on across a gap.
  */
 async function decode(
   track: ContainerTrack,
@@ -204,9 +229,15 @@ async function decode(
   const silent = (): Float32Array[] =>
     Array.from({ length: Math.max(1, track.numberOfChannels) }, () => new Float32Array(length));
   if (mediaTo <= mediaFrom) return silent();
-  const packets = await track.packets(mediaFrom, mediaTo, gap, signal);
+  let all = runsOf(await track.packets(mediaFrom, mediaTo, gap, signal), rate);
+  const short = mediaTo - (all.at(-1)?.end ?? mediaTo);
+  const further = Math.min(mediaTo + jitter(rate), track.frames + shift);
+  // Timestamps that jitter can leave the last packet just short of the end; the next one covers it.
+  if (short > 0 && short <= jitter(rate) && further > mediaTo)
+    all = runsOf(await track.packets(mediaFrom, further, gap, signal), rate);
   if (signal.aborted) throw aborted(signal);
-  if (!packets.length) return silent();
+  const runs = all.filter((run) => run.end > mediaFrom && run.start < mediaTo);
+  if (!runs.length) return silent();
   // Covered frames of the result, as sorted runs, to prove every frame was written.
   const written: [number, number][] = [];
   let failure: unknown = null;
@@ -254,17 +285,19 @@ async function decode(
   signal.addEventListener("abort", abort, { once: true });
   try {
     decoder.configure(config(track));
-    for (const packet of packets) {
-      decoder.decode(
-        new classes.EncodedAudioChunk({
-          type: "key",
-          timestamp: microseconds(packet.time, rate),
-          duration: microseconds(packet.duration, rate),
-          data: packet.data,
-        }),
-      );
+    for (const run of runs) {
+      for (const { time, packet } of run.packets) {
+        decoder.decode(
+          new classes.EncodedAudioChunk({
+            type: "key",
+            timestamp: microseconds(time, rate),
+            duration: microseconds(packet.frames, rate),
+            data: packet.data,
+          }),
+        );
+      }
+      await decoder.flush();
     }
-    await decoder.flush();
   } catch (error) {
     if (signal.aborted) throw aborted(signal);
     throw asError(failure ?? error);
@@ -275,15 +308,18 @@ async function decode(
   if (signal.aborted) throw aborted(signal);
   if (failure) throw asError(failure);
   written.sort((a, b) => a[0] - b[0]);
-  let covered = mediaFrom;
-  for (const [begin, end] of written) {
-    if (begin > covered) break;
-    covered = Math.max(covered, end);
+  for (const run of runs) {
+    const end = Math.min(run.end, mediaTo);
+    let covered = Math.max(run.start, mediaFrom);
+    for (const [first, last] of written) {
+      if (first > covered) break;
+      covered = Math.max(covered, last);
+    }
+    if (covered < end)
+      throw new ContainerError(
+        `${track.codec} decoded frames up to ${covered - shift} of ${from}–${to}, not all of them`,
+      );
   }
-  if (covered < mediaTo)
-    throw new ContainerError(
-      `${track.codec} decoded frames up to ${covered - shift} of ${from}–${to}, not all of them`,
-    );
   return channels ?? silent();
 }
 

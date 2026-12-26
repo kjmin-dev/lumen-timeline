@@ -591,7 +591,7 @@ export async function openOggTrack(
         const pkt = rawPackets[i];
         const duration = durations[i] ?? 0;
         if (!pkt) continue;
-        timed.push({ time, duration, data: pkt.data });
+        timed.push({ time, duration, frames: duration, data: pkt.data });
         time += duration;
       }
 

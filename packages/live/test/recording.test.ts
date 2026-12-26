@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { TICKS_PER_SECOND as hz } from "@lumen-timeline/core";
 import {
+  createRecordingAudio,
   createRecordingIndex,
   followRecording,
   microsToTicks,
@@ -238,4 +239,44 @@ test("a server that does not wait is asked at intervals, and signed URLs are ren
   } finally {
     followed.stop();
   }
+});
+
+test("peaks are read from the first page retention kept", async () => {
+  const pairs = 8192;
+  const index = createRecordingIndex(manifest);
+  // Pages hold 174.8 s: what is left begins in the third, and the fourth is filling.
+  const left = (second: number, at: number) =>
+    fragment("1.m4s", second, { seq: at, peaks: Math.floor(((second + 1) * 48000) / 1024) });
+  index.add([left(400, 900), left(600, 901)]);
+  const asked: number[] = [];
+  const audio = createRecordingAudio({
+    index,
+    url: (key) => new URL(key, "http://api.test/"),
+    fetch: async (input) => {
+      const page = Number(/(\d+)\.f32/.exec(new Request(input).url)?.[1]);
+      asked.push(page);
+      if (page < 2) return new Response(null, { status: 404 });
+      return new Response(new Float32Array(2 * pairs).fill(page / 10));
+    },
+  });
+  await audio.peaksReady;
+  assert.deepEqual(asked, [2, 3]);
+  const peaks = audio.overview()?.peaks;
+  assert.ok(peaks);
+  assert.equal(peaks.length, 2 * Math.floor((601 * 48000) / 1024));
+  assert.ok(Number.isNaN(peaks[0]) && Number.isNaN(peaks[2 * 2 * pairs - 1]));
+  assert.ok(Math.abs((peaks[2 * 2 * pairs] ?? 0) - 0.2) < 1e-6);
+  audio.stop();
+  // A page deleted before its fragments left the index is as good as empty.
+  const late = createRecordingAudio({
+    index,
+    url: (key) => new URL(key, "http://api.test/"),
+    fetch: async (input) =>
+      new Request(input).url.includes("000002")
+        ? new Response(null, { status: 404 })
+        : new Response(new Float32Array(2 * pairs).fill(0.3)),
+  });
+  await late.peaksReady;
+  assert.ok(Math.abs((late.overview()?.peaks[2 * 3 * pairs] ?? 0) - 0.3) < 1e-6);
+  late.stop();
 });

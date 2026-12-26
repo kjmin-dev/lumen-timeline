@@ -42,11 +42,20 @@ export interface RecordingPlayer {
    * holds: a live source's seekable range is what is buffered, and a seek
    * past it lands at its end. The buffers are then left alone until the element
    * has moved and presents its frame. A newer call replaces one still waiting.
+   * Resolves with the tick to move the element to: `tick`, or for one in a hole
+   * of the recording the first after it at which every track is recorded.
    */
-  prepare(tick: Tick): Promise<void>;
+  prepare(tick: Tick): Promise<Tick>;
   diagnostics(): RecordingPlayerDiagnostics;
   dispose(): void;
 }
+
+/** How far short of a hole an element can stop playing: what is left is too little to decode. */
+const SHORT = TICKS_PER_SECOND / 4;
+/** How often the playhead is looked at while playback is under way, in milliseconds. */
+const RECHECK = 250;
+/** How much later than the picture a track may start without holding the element up. */
+const LATE = TICKS_PER_SECOND / 25;
 
 const seconds = (tick: Tick): number => tick / TICKS_PER_SECOND;
 
@@ -264,21 +273,97 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
     return run;
   }
 
+  const rate = index.videoTrack && index.manifest.tracks[index.videoTrack]?.framerate;
+  /** Half a frame, in ticks. */
+  const half = Math.round(TICKS_PER_SECOND / (2 * (rate || 30)));
   /**
-   * Jumps a playhead stuck in a hole of the recording to the next fragment.
-   * Holes are read from the fragments themselves, so one the recorder has not
-   * indexed as a gap yet is jumped too.
+   * The ticks of the fragment of `track` that holds `tick`, or else of the next. Compared in ticks,
+   * since a fragment's own start in ticks can come out just before it in microseconds.
    */
-  function overGap(): void {
-    if (disposed || video.seeking || !index.videoTrack) return;
-    const tick = Math.round(video.currentTime * TICKS_PER_SECOND);
-    if (index.fragmentAt(index.videoTrack, tick)) return;
-    const next = index
-      .fragments(index.videoTrack)
-      .find((fragment) => index.ticksOf(fragment).start > tick);
-    if (!next) return;
-    jumps++;
-    video.currentTime = seconds(index.ticksOf(next).start) + 0.001;
+  function spanFrom(track: string, tick: Tick): TickRange | undefined {
+    for (const fragment of index.fragments(track)) {
+      const span = index.ticksOf(fragment);
+      if (span.end > tick) return span;
+    }
+    return undefined;
+  }
+  /**
+   * The first tick from `tick` on at which every track is recorded, since the element presents
+   * nothing where one is missing, or `undefined` while none is. Holes are read from the fragments
+   * themselves, so one the recorder has not indexed as a gap yet counts too.
+   */
+  function recordedFrom(tick: Tick): Tick | undefined {
+    let at = tick;
+    for (let moved = true; moved;) {
+      moved = false;
+      for (const track of tracks) {
+        const span = spanFrom(track, at);
+        if (!span) return undefined;
+        const { start } = span;
+        if (start <= at || (track !== index.videoTrack && start - at <= LATE)) continue;
+        at = start;
+        moved = true;
+      }
+    }
+    // Half a frame in, so a transport that seeks to the middle of a frame stays past the hole.
+    return at === tick ? tick : at + half;
+  }
+
+  /** Where playback goes on past a hole that begins at `tick` or just after it, if there is one. */
+  function pastHole(tick: Tick): Tick | undefined {
+    let next: Tick | undefined;
+    for (const track of tracks) {
+      const span = spanFrom(track, tick);
+      const end = span && span.start <= tick ? span.end : tick;
+      if (end - tick > SHORT) continue;
+      const on = recordedFrom(end);
+      // Fragments that follow each other can be a rounding apart.
+      if (on !== undefined && on - end > LATE + half) next = Math.max(next ?? 0, on);
+    }
+    return next;
+  }
+
+  // Where the playhead was when it was last looked at, while it plays.
+  let seen: number | undefined;
+  /**
+   * Whether playback is under way and stands still. Chromium can stop at the end of a track that it
+   * holds more of further on without a `waiting` event or a lower `readyState`.
+   */
+  const still = (): boolean =>
+    !disposed &&
+    !video.paused &&
+    !video.seeking &&
+    (video.currentTime === seen || !(video.readyState >= 3));
+  let jumping = false;
+  let recheck: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Moves a playhead that stopped at a hole of the recording past it, once what follows is
+   * buffered: the element can only seek to what it holds. Looks again while playback is under way.
+   */
+  async function overGap(): Promise<void> {
+    clearTimeout(recheck);
+    if (disposed || video.paused) {
+      seen = undefined;
+      return;
+    }
+    recheck = setTimeout(() => {
+      void overGap();
+      seen = video.currentTime;
+    }, RECHECK);
+    if (jumping || goal !== undefined || !opened || !still()) return;
+    const next = pastHole(Math.round(video.currentTime * TICKS_PER_SECOND));
+    if (next === undefined) return;
+    jumping = true;
+    try {
+      const mine = prepares + 1;
+      const to = await prepare(next);
+      // Another seek can have been asked for meanwhile.
+      if (mine !== prepares || !still()) return;
+      jumps++;
+      video.currentTime = seconds(to);
+    } finally {
+      jumping = false;
+    }
   }
 
   /** Ends a seek: what it held back is done now. */
@@ -326,35 +411,46 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
   video.addEventListener("seeking", onSeeking, { signal });
   video.addEventListener("seeked", onSeeked, { signal });
   video.addEventListener("timeupdate", feed, { signal });
-  video.addEventListener("waiting", overGap, { signal });
-  const unsubscribe = index.subscribe(feed);
+  for (const type of ["waiting", "play", "seeked"])
+    video.addEventListener(type, () => void overGap(), { signal });
+  const unsubscribe = index.subscribe(() => {
+    feed();
+    // What follows a hole at the end of the recording is known once it is recorded.
+    void overGap();
+  });
+
+  let prepares = 0;
+  async function prepare(tick: Tick): Promise<Tick> {
+    prepares++;
+    await ready;
+    if (disposed) return tick;
+    const to = recordedFrom(tick) ?? tick;
+    const target = seconds(to);
+    const until = to + TICKS_PER_SECOND;
+    goal = target;
+    prepared = true;
+    settling = true;
+    clearTimeout(late);
+    // Twice, for a fragment that was let go as this seek began.
+    for (let pass = 0; pass < 2; pass++) {
+      const waits: Promise<void>[] = [];
+      for (const track of tracks)
+        for (const fragment of index.fragments(track)) {
+          const span = index.ticksOf(fragment);
+          if (span.end > to && span.start < until) waits.push(ensure(track, fragment));
+        }
+      await Promise.all(waits);
+    }
+    await Promise.all(queues.values());
+    // The caller moves the element now. If it does not, the player goes on where it is.
+    if (goal === target) settleLater();
+    return to;
+  }
 
   return {
     video,
     ready,
-    async prepare(tick) {
-      await ready;
-      if (disposed) return;
-      const target = seconds(tick);
-      const until = tick + TICKS_PER_SECOND;
-      goal = target;
-      prepared = true;
-      settling = true;
-      clearTimeout(late);
-      // Twice, for a fragment that was let go as this seek began.
-      for (let pass = 0; pass < 2; pass++) {
-        const waits: Promise<void>[] = [];
-        for (const track of tracks)
-          for (const fragment of index.fragments(track)) {
-            const span = index.ticksOf(fragment);
-            if (span.end > tick && span.start < until) waits.push(ensure(track, fragment));
-          }
-        await Promise.all(waits);
-      }
-      await Promise.all(queues.values());
-      // The caller moves the element now. If it does not, the player goes on where it is.
-      if (goal === target) settleLater();
-    },
+    prepare,
     diagnostics() {
       const buffered: { [track: string]: [number, number][] } = {};
       for (const [track, buffer] of buffers) {
@@ -372,6 +468,7 @@ export function createRecordingPlayer(options: RecordingPlayerOptions): Recordin
       disposed = true;
       controller.abort();
       clearTimeout(late);
+      clearTimeout(recheck);
       unsubscribe();
       if (media.readyState === "open") {
         try {
@@ -397,7 +494,8 @@ export interface PastTransport {
 /**
  * The recording as a live transport's past: the transport over the player's
  * element, as `createVideoTransport` gives it, and the element's sound. A
- * seek waits for the player to buffer its target before the element moves.
+ * seek waits for the player to buffer its target before the element moves, and
+ * one into a hole of the recording lands where recording resumed.
  */
 export function pastSource(
   transport: PastTransport,
@@ -412,9 +510,9 @@ export function pastSource(
     pause: () => transport.pause(),
     async seek(tick) {
       const mine = ++latest;
-      await player.prepare(tick);
+      const to = await player.prepare(tick);
       if (mine !== latest) return "superseded";
-      return transport.seek(tick);
+      return transport.seek(to);
     },
     setMuted(muted) {
       player.video.muted = muted;

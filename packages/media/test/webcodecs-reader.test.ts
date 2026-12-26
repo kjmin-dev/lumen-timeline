@@ -136,18 +136,12 @@ interface Synthetic {
   readonly wide?: boolean;
   readonly handler?: string;
   readonly mvex?: boolean;
+  /** The sample entry, in place of FLAC's. */
+  readonly entry?: Uint8Array;
 }
 
-/** A FLAC track of `packets` packets of `frames` frames, two to a chunk at 1,000-byte steps. */
-function movie({
-  packets = 8,
-  frames = 4096,
-  elst = null,
-  wide = false,
-  handler = "soun",
-  mvex = false,
-}: Synthetic) {
-  const entry = box(
+const flacEntry = (): Uint8Array =>
+  box(
     "fLaC",
     [0, 0, 0, 0, 0, 0, ...u16(1)],
     [...u32(0), ...u32(0), ...u16(2), ...u16(16), ...u32(0), ...u32((48000 << 16) >>> 0)],
@@ -158,6 +152,17 @@ function movie({
       Array.from({ length: 34 }, () => 0),
     ),
   );
+
+/** A FLAC track of `packets` packets of `frames` frames, two to a chunk at 1,000-byte steps. */
+function movie({
+  packets = 8,
+  frames = 4096,
+  elst = null,
+  wide = false,
+  handler = "soun",
+  mvex = false,
+  entry = flacEntry(),
+}: Synthetic) {
   const chunks = Math.ceil(packets / 2);
   const stbl = box(
     "stbl",
@@ -299,7 +304,9 @@ class Chunk {
   }
 }
 
-function fakeCodecs(options: { trim?: number; dropLast?: boolean; rate?: number } = {}) {
+function fakeCodecs(
+  options: { trim?: number; dropLast?: boolean; rate?: number; frames?: number } = {},
+) {
   const log = { configured: 0, decoded: 0, closed: 0, decoders: 0 };
   class Data implements AudioDataLike {
     readonly numberOfChannels = 2;
@@ -349,11 +356,13 @@ function fakeCodecs(options: { trim?: number; dropLast?: boolean; rate?: number 
       async flush() {
         const queue = this.queue;
         this.queue = [];
+        // Browsers' decoders stamp output by counting on from the first packet, across any gap.
+        let at = Math.round(((queue[0]?.timestamp ?? 0) * this.rate) / 1e6);
         queue.forEach((chunk, i) => {
           if (options.dropLast && i === queue.length - 1) return;
-          const at = Math.round((chunk.timestamp * this.rate) / 1e6);
-          let frames = Math.round((chunk.duration * this.rate) / 1e6);
+          let frames = options.frames ?? Math.round((chunk.duration * this.rate) / 1e6);
           let first = at;
+          at += frames;
           if (i === 0 && options.trim) {
             first += options.trim;
             frames -= options.trim;
@@ -380,11 +389,13 @@ function planar(numberOfChannels: number, length: number, sampleRate: number): C
 const stream = { assetId: "a", streamId: "main", assetVersion: 1 };
 const never = new AbortController().signal;
 const expectRamp = (buffer: ChannelBufferLike, start: number, mediaOffset: number, silent = 0) => {
+  const left = buffer.getChannelData(0);
+  const right = buffer.getChannelData(1);
   for (let i = 0; i < buffer.length; i++) {
     const frame = start + i;
     const value = frame < silent ? 0 : ((frame - silent + mediaOffset) % 4096) / 4096;
-    assert.ok(buffer.getChannelData(0)[i] === value, `frame ${frame}`);
-    assert.ok(buffer.getChannelData(1)[i] === -value, `frame ${frame}, right`);
+    if (left[i] !== value || right[i] !== -value)
+      assert.fail(`frame ${frame}: ${left[i]} and ${right[i]}, not ${value}`);
   }
 };
 
@@ -752,4 +763,391 @@ test("a media cache preloads fragmented MP4, WebM and Ogg streams", async () => 
       media.dispose();
     }
   }
+});
+
+test("a gap between MP4 packets reads as silence, and a packet lasts only what it decodes to", async () => {
+  // Packet 1 is stamped to last 8,192 frames but decodes to 4,096, as FFmpeg stretches a
+  // packet over a gap.
+  const moov = movie({ packets: 4 });
+  const at = moov.findIndex((_, i) => String.fromCharCode(...moov.subarray(i, i + 4)) === "stts");
+  const runs = full("stts", 0, u32(3), ...[1, 4096, 1, 8192, 2, 4096].map(u32));
+  assert.equal(runs.byteLength, 40);
+  // The longer table goes in a rebuilt file: grow each box around it by the difference.
+  const view = new DataView(moov.buffer, moov.byteOffset, moov.byteLength);
+  const grown = runs.byteLength - view.getUint32(at - 4);
+  for (const name of ["trak", "mdia", "minf", "stbl"]) {
+    const outer = moov.findIndex(
+      (_, i) => String.fromCharCode(...moov.subarray(i, i + 4)) === name,
+    );
+    view.setUint32(outer - 4, view.getUint32(outer - 4) + grown);
+  }
+  const old = runs.byteLength - grown;
+  const file = new Uint8Array(4000);
+  file.set(box("moov", moov.subarray(0, at - 4), runs, moov.subarray(at - 4 + old)));
+  // Bytes 1000 to 1201 and 2000 to 2205 hold the packets: FLAC frames of 4,096 samples.
+  assert.ok(file.findLastIndex((byte) => byte !== 0) < 1000);
+  for (const offset of [1000, 1100, 2000, 2102]) file.set([0xff, 0xf8, 0xc9, 0x18, 0, 0], offset);
+  const { classes } = fakeCodecs({ frames: 4096 });
+  const reader = createWebCodecsReader({
+    open: () => memory(file).source,
+    webCodecs: classes,
+    createBuffer: planar,
+  });
+  assert.equal((await reader.describe(stream)).frames, 20480);
+  const buffer = await reader.read({ ...stream, sampleRate: 48000, start: 0, end: 20480 }, never);
+  const left = buffer.getChannelData(0);
+  for (let i = 0; i < 20480; i++)
+    if (left[i] !== (i >= 8192 && i < 12288 ? 0 : (i % 4096) / 4096)) assert.fail(`frame ${i}`);
+});
+
+/** A fragmented FLAC file: `sidx` boxes, then a `moof` and its media for each fragment. */
+function fragmented(
+  fragments: readonly { readonly track: number; readonly packets: number }[],
+  indexed: readonly { readonly id: number; readonly durations: readonly number[] }[],
+): Uint8Array {
+  let time = 0;
+  const parts = fragments.map(({ track: id, packets }) => {
+    const size = 84 + packets * 8;
+    const moof = box(
+      "moof",
+      full("mfhd", 0, u32(1)),
+      box(
+        "traf",
+        box("tfhd", [0, 2, 0, 0], u32(id)),
+        full("tfdt", 0, u32(time)),
+        box(
+          "trun",
+          [0, 0, 3, 1],
+          u32(packets),
+          u32(size + 8),
+          ...Array.from({ length: packets }, () => [...u32(4096), ...u32(6)]),
+        ),
+      ),
+    );
+    assert.equal(moof.byteLength, size);
+    if (id === 7) time += packets * 4096;
+    const frames = Array.from({ length: packets }, () => [0xff, 0xf8, 0xc9, 0x18, 0, 0]).flat();
+    return new Uint8Array([...moof, ...box("mdat", frames)]);
+  });
+  const index = indexed.map(({ id, durations }, i) =>
+    full(
+      "sidx",
+      0,
+      u32(id),
+      u32(48000),
+      u32(0),
+      // Each index is followed by those after it.
+      u32(indexed.slice(i + 1).reduce((sum, next) => sum + 32 + next.durations.length * 12, 0)),
+      u16(0),
+      u16(durations.length),
+      ...durations.flatMap((duration, k) => [
+        u32(parts[k]?.byteLength ?? 0),
+        u32(duration),
+        u32(0),
+      ]),
+    ),
+  );
+  const moov = box("moov", movie({ packets: 0, mvex: true }));
+  return new Uint8Array([moov, ...index, ...parts].flatMap((part) => [...part]));
+}
+
+test("fragments are found by their own track's index, or measured when only another track has one", async () => {
+  const layout = [
+    { track: 7, packets: 4 },
+    { track: 7, packets: 4 },
+    { track: 7, packets: 2 },
+    { track: 1, packets: 1 },
+  ];
+  const own = { id: 7, durations: [16384, 16384, 8192, 0] };
+  // The video runs on past the audio, or stops before it.
+  for (const length of [30000, 9000]) {
+    const video = { id: 1, durations: [length, length, length, length] };
+    for (const indexed of [[video, own], [own, video], [video]]) {
+      const { classes } = fakeCodecs();
+      const reader = createWebCodecsReader({
+        open: () => memory(fragmented(layout, indexed)).source,
+        webCodecs: classes,
+        createBuffer: planar,
+      });
+      assert.equal((await reader.describe(stream)).frames, 40960);
+      for (const [start, end] of [
+        [0, 40960],
+        [20000, 30000],
+        [36864, 40960],
+      ] as const)
+        expectRamp(
+          await reader.read({ ...stream, sampleRate: 48000, start, end }, never),
+          start,
+          0,
+        );
+    }
+  }
+});
+
+test("a sidx reference that spans several fragments reads them all", async () => {
+  const layout = [
+    { track: 7, packets: 4 },
+    { track: 7, packets: 4 },
+  ];
+  const bytes = fragmented(layout, [{ id: 7, durations: [32768] }]);
+  // The one reference covers both fragments.
+  const at = bytes.findIndex((_, i) => String.fromCharCode(...bytes.subarray(i, i + 4)) === "sidx");
+  const view = new DataView(bytes.buffer);
+  view.setUint32(at + 28, bytes.byteLength - (at + 40));
+  const { classes } = fakeCodecs();
+  const reader = createWebCodecsReader({
+    open: () => memory(bytes).source,
+    webCodecs: classes,
+    createBuffer: planar,
+  });
+  assert.equal((await reader.describe(stream)).frames, 32768);
+  expectRamp(
+    await reader.read({ ...stream, sampleRate: 48000, start: 0, end: 32768 }, never),
+    0,
+    0,
+  );
+});
+
+test("QuickTime's AAC description is found inside its wave box", () => {
+  const config = [0x11, 0x90];
+  const esds = full(
+    "esds",
+    0,
+    [0x03, 22, 0, 1, 0],
+    [0x04, 17, 0x40, 0x15, ...Array.from({ length: 11 }, () => 0)],
+    [0x05, 2, ...config],
+  );
+  // Version 1 adds four fields, and `wave` may end with four zero bytes.
+  for (const end of [[], [0, 0, 0, 0], [0, 0, 0, 8, 0, 0, 0, 0]]) {
+    const entry = box(
+      "mp4a",
+      [0, 0, 0, 0, 0, 0, ...u16(1)],
+      [...u16(1), ...u16(0), ...u32(0), ...u16(2), ...u16(16), ...u32(0)],
+      u32((48000 << 16) >>> 0),
+      Array.from({ length: 16 }, () => 0),
+      box("wave", box("frma", text("mp4a")), esds, end),
+    );
+    const t = parseMovie(movie({ entry }));
+    assert.equal(t.codec, "mp4a.40.2");
+    assert.deepEqual([...(t.description ?? [])], config);
+  }
+});
+
+test("a packet count the file cannot hold is refused before memory is taken for it", async () => {
+  const bytes = fragmented([{ track: 7, packets: 1 }], []);
+  const at = bytes.findIndex((_, i) => String.fromCharCode(...bytes.subarray(i, i + 4)) === "trun");
+  const view = new DataView(bytes.buffer);
+  const moov = box("moov", movie({ packets: 4 }));
+  const size = moov.findIndex((_, i) => String.fromCharCode(...moov.subarray(i, i + 4)) === "stsz");
+  const table = new DataView(moov.buffer);
+  table.setUint32(size + 8, 1);
+  for (const count of [2 ** 32 - 1, 2 ** 23]) {
+    // Per-packet records that run past the box, then none at all.
+    view.setUint32(at + 8, count);
+    for (const flags of [0x301, 0x001]) {
+      view.setUint32(at + 4, flags);
+      for (const known of [true, false])
+        await assert.rejects(describe(memory(bytes, known).source), Mp4Error);
+    }
+    table.setUint32(size + 12, count);
+    for (const known of [true, false])
+      await assert.rejects(describe(memory(moov, known).source), /do not fit/);
+  }
+});
+
+function describe(source: ByteRangeSource) {
+  const { classes } = fakeCodecs();
+  return createWebCodecsReader({ open: () => source, webCodecs: classes }).describe(stream);
+}
+
+// Builders for WebM files the fixtures do not cover.
+const vint = (n: number): number[] => {
+  const bytes = u64(n);
+  bytes[0] = 1;
+  return bytes;
+};
+const unknown = [1, 255, 255, 255, 255, 255, 255, 255];
+const element = (id: number, ...parts: (number[] | Uint8Array)[]): Uint8Array => {
+  const length = parts.reduce((sum, part) => sum + part.length, 0);
+  return join(idBytes(id), vint(length), ...parts);
+};
+const idBytes = (id: number): number[] => u32(id).slice(u32(id).findIndex((byte) => byte > 0));
+function join(...parts: (number[] | Uint8Array)[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+interface WebmLayout {
+  /** The 20 ms packets each cluster holds, by their number in the stream. */
+  readonly clusters: readonly (readonly number[])[];
+  readonly unknownSizes?: boolean;
+  /** Clusters named in the Cues, which come first. No Cues without them. */
+  readonly cued?: readonly number[];
+  /** Bytes of video at the start of each cluster. */
+  readonly video?: number;
+  /** Milliseconds to move packet timestamps by, as a recorder's clock does. */
+  readonly stray?: (packet: number) => number;
+}
+
+/** A WebM of Opus packets with no pre-skip, each at its number times 20 ms. */
+function webm({
+  clusters,
+  unknownSizes = false,
+  cued,
+  video = 0,
+  stray = () => 0,
+}: WebmLayout): Uint8Array {
+  const opusHead = [...text("OpusHead"), 1, 2, 0, 0, 0x80, 0xbb, 0, 0, 0, 0, 0];
+  const tracks = element(
+    0x1654ae6b,
+    element(0xae, element(0xd7, [2]), element(0x83, [1]), element(0x86, text("V_VP8"))),
+    element(
+      0xae,
+      element(0xd7, [1]),
+      element(0x83, [2]),
+      element(0x86, text("A_OPUS")),
+      element(0x63a2, opusHead),
+    ),
+  );
+  const filler = new Uint8Array(video).fill(0x55);
+  const starts = clusters.map((packets) => (packets[0] ?? 0) * 20);
+  const blocks = clusters.map((packets, c) => {
+    const start = starts[c] ?? 0;
+    const body = join(
+      element(0xe7, u32(start)),
+      ...(video ? [element(0xa3, [0x82, 0, 0, 0x80], filler)] : []),
+      ...packets.map((n) =>
+        element(0xa3, [0x81], u16(n * 20 - start + stray(n)), [0x80], [0xfc, n & 255]),
+      ),
+    );
+    return join(idBytes(0x1f43b675), unknownSizes ? unknown : vint(body.length), body);
+  });
+  const cues = (offsets: readonly number[]): Uint8Array =>
+    cued
+      ? element(
+          0x1c53bb6b,
+          ...cued.map((c) =>
+            element(
+              0xbb,
+              element(0xb3, u32(starts[c] ?? 0)),
+              element(0xb7, element(0xf7, [2]), element(0xf1, u32(offsets[c] ?? 0))),
+            ),
+          ),
+        )
+      : new Uint8Array();
+  let at = tracks.length + cues([]).length;
+  const offsets = blocks.map((block) => {
+    at += block.length;
+    return at - block.length;
+  });
+  const segment = join(tracks, cues(offsets), ...blocks);
+  return join(element(0x1a45dfa3), idBytes(0x18538067), unknown, segment);
+}
+const packetsFrom = (first: number, count: number): number[] =>
+  Array.from({ length: count }, (_, i) => first + i);
+
+function webmReader(bytes: Uint8Array, known = true) {
+  const { classes } = fakeCodecs({ frames: 960 });
+  const { source, reads } = memory(bytes, known);
+  const reader = createWebCodecsReader({
+    open: () => source,
+    webCodecs: classes,
+    createBuffer: planar,
+  });
+  const read = (start: number, end: number) =>
+    reader.read({ ...stream, sampleRate: 48000, start, end }, never);
+  return { reader, reads, read };
+}
+
+test("WebM clusters of unknown size and clusters no cue names are all read", async () => {
+  const clusters = Array.from({ length: 6 }, (_, c) => packetsFrom(c * 50, 50));
+  for (const layout of [
+    { clusters, unknownSizes: true },
+    { clusters, cued: [0] },
+    { clusters, cued: [2, 4] },
+    { clusters, unknownSizes: true, cued: [3] },
+  ])
+    for (const known of [true, false]) {
+      const { reader, read } = webmReader(webm(layout), known);
+      assert.equal((await reader.describe(stream)).frames, 288000);
+      for (const [start, end] of [
+        [0, 288000],
+        [40000, 60000],
+        [270000, 288000],
+      ] as const)
+        expectRamp(await read(start, end), start, 0);
+    }
+});
+
+test("a long WebM recording opens and reads by searching for clusters, not reading them all", async () => {
+  const clusters = Array.from({ length: 64 }, (_, c) => packetsFrom(c * 50, 50));
+  for (const layout of [
+    { clusters, unknownSizes: true, video: 200_000 },
+    { clusters, cued: [0], video: 200_000 },
+  ]) {
+    const bytes = webm(layout);
+    const { reader, reads, read } = webmReader(bytes);
+    const total = () => reads.reduce((sum, range) => sum + range.end - range.start, 0);
+    assert.equal((await reader.describe(stream)).frames, 64 * 48000);
+    assert.ok(reads.length <= 6, `${reads.length} reads to open`);
+    assert.ok(total() < bytes.byteLength / 10, `${total()} bytes to open`);
+    reads.length = 0;
+    expectRamp(await read(1_500_000, 1_548_000), 1_500_000, 0);
+    assert.ok(total() < bytes.byteLength / 3, `${total()} bytes for a second`);
+    const first = total();
+    reads.length = 0;
+    await read(1_500_000, 1_548_000);
+    // What the search found is kept.
+    assert.ok(reads.length === 1 && total() < first, `${reads.length} reads again`);
+  }
+});
+
+test("WebM packets keep their timestamps: a late start and a gap are silent", async () => {
+  // Audio starts at half a second and stops for a second within and between clusters.
+  const clusters = [packetsFrom(25, 25), [...packetsFrom(50, 10), ...packetsFrom(110, 40)]];
+  clusters.push(packetsFrom(200, 50));
+  const sounds = (frame: number): boolean =>
+    clusters.some((packets) => packets.includes(Math.floor(frame / 960)));
+  for (const layout of [{ clusters }, { clusters, unknownSizes: true }]) {
+    const { reader, read } = webmReader(webm(layout));
+    assert.equal((await reader.describe(stream)).frames, 240000);
+    for (const [start, end] of [
+      [0, 240000],
+      [50000, 110000],
+      [150000, 200000],
+    ] as const) {
+      const left = (await read(start, end)).getChannelData(0);
+      for (let i = 0; i < left.length; i++) {
+        const frame = start + i;
+        if (left[i] !== (sounds(frame) ? (frame % 4096) / 4096 : 0)) assert.fail(`frame ${frame}`);
+      }
+    }
+  }
+});
+
+test("a recorder's straying timestamps leave no holes between WebM packets", async () => {
+  const clusters = Array.from({ length: 4 }, (_, c) => packetsFrom(c * 50, 50));
+  const bytes = webm({ clusters, unknownSizes: true, stray: (n) => (n % 50 ? (n * 7) % 5 : 0) });
+  const { reader, read } = webmReader(bytes);
+  assert.equal((await reader.describe(stream)).frames, 192000);
+  expectRamp(await read(0, 192000), 0, 0);
+});
+
+test("a WebM file cut short fails instead of ending early", async () => {
+  const bytes = fixtureFile("tone-opus.webm");
+  await assert.rejects(
+    describe(memory(bytes.subarray(0, bytes.byteLength - 1000)).source),
+    ContainerError,
+  );
+  const clusters = Array.from({ length: 4 }, (_, c) => packetsFrom(c * 50, 50));
+  const recording = webm({ clusters, unknownSizes: true });
+  await assert.rejects(
+    describe(memory(recording.subarray(0, recording.byteLength - 3)).source),
+    ContainerError,
+  );
 });

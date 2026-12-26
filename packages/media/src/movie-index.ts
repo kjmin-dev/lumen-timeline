@@ -3,7 +3,14 @@
  * M4A, MOV), including fragmented MP4 (`sidx` and per-fragment `moof` boxes),
  * so packets can be fetched by byte range and decoded with WebCodecs.
  */
-import { asBytes, ContainerError, entry, mergeByteRanges } from "./container.ts";
+import {
+  asBytes,
+  ContainerError,
+  entry,
+  flacPacketSamples,
+  mergeByteRanges,
+  opusPacketSamples,
+} from "./container.ts";
 import type { ByteRangeSource, ContainerTrack, EncodedPacket } from "./container.ts";
 
 export { entry };
@@ -110,6 +117,19 @@ class Reader {
     }
     return boxes;
   }
+  /**
+   * The boxes after a sample entry's fields. QuickTime may end them with a
+   * terminator of four zero bytes, or a box of size zero.
+   */
+  extensions(start: number, end: number): Box[] {
+    let at = start;
+    while (end - at >= 8 && this.u32(at) !== 0) {
+      const size = this.u32(at);
+      if (size < 8 || at + size > end) break;
+      at += size;
+    }
+    return end - at < 8 || this.u32(at) === 0 ? this.boxes(start, at) : this.boxes(start, end);
+  }
   child(parent: Box, type: string): Box | undefined {
     return this.boxes(parent.start, parent.end).find((box) => box.type === type);
   }
@@ -162,6 +182,59 @@ export function audioObjectType(config: Uint8Array): number {
   if (first !== 31) return first;
   if (config.length < 2) throw new Mp4Error("Truncated AudioSpecificConfig");
   return 32 + (((entry(config, 0) & 0x07) << 3) | (entry(config, 1) >> 5));
+}
+
+/**
+ * Samples an AAC packet decodes to at `sampleRate`, or undefined for an object
+ * type whose frames have another length. SBR doubles the core's rate.
+ */
+function aacFrames(config: Uint8Array, sampleRate: number): number | undefined {
+  let at = 0;
+  const bits = (n: number): number => {
+    let value = 0;
+    for (let i = 0; i < n; i++, at++)
+      value = value * 2 + ((entry(config, at >> 3) >> (7 - (at & 7))) & 1);
+    return value;
+  };
+  const objectType = (): number => {
+    const type = bits(5);
+    return type === 31 ? 32 + bits(6) : type;
+  };
+  const rates = [
+    96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
+  ];
+  const rate = (): number => {
+    const index = bits(4);
+    return index === 15 ? bits(24) : (rates[index] ?? 0);
+  };
+  let type = objectType();
+  const core = rate();
+  bits(4);
+  if (type === 5 || type === 29) {
+    rate();
+    type = objectType();
+  }
+  const ratio = sampleRate / core;
+  if (type < 1 || type > 4 || (ratio !== 1 && ratio !== 2)) return undefined;
+  return (bits(1) ? 960 : 1024) * ratio;
+}
+
+/** Samples a packet decodes to, which a stretched `duration` may exceed. */
+function decodedFrames(
+  codec: string,
+  aac: number | undefined,
+  sampleRate: number,
+  data: Uint8Array,
+  duration: number,
+): number {
+  try {
+    if (codec === "opus") return Math.round((opusPacketSamples(data) * sampleRate) / 48000);
+    if (codec === "flac") return flacPacketSamples(data);
+  } catch {
+    // The decoder reports a packet it cannot read.
+    return duration;
+  }
+  return aac ?? duration;
 }
 
 /** An Ogg identification header from an `dOps` box, without its pre-skip. */
@@ -243,7 +316,18 @@ interface Tables {
   readonly sizes: Uint32Array;
 }
 
-function tables(r: Reader, stbl: Box): Tables {
+/** The most packets a track of equal sizes may have: a day of AAC at 48 kHz. */
+const maxPackets = 2 ** 22;
+/** The most packets a fragment may have when no table lists them. */
+const maxFragmentPackets = 2 ** 20;
+
+/** Refuses a packet count that no table bounds and the file cannot hold. */
+function checkPackets(count: number, size: number, fileSize: number | undefined, max: number) {
+  if ((count > 0 && !size) || count > max || (fileSize !== undefined && count * size > fileSize))
+    throw new Mp4Error(`${count} packets of ${size} bytes do not fit the file`);
+}
+
+function tables(r: Reader, stbl: Box, fileSize: number | undefined): Tables {
   const stts = r.need(stbl, "stts");
   const stsc = r.need(stbl, "stsc");
   const stsz = r.child(stbl, "stsz");
@@ -255,12 +339,14 @@ function tables(r: Reader, stbl: Box): Tables {
   if (stsz) {
     const fixed = r.u32(stsz.start + 4);
     count = r.u32(stsz.start + 8);
-    if (!fixed) r.check(stsz.start + 12, count * 4);
+    if (fixed) checkPackets(count, fixed, fileSize, maxPackets);
+    else r.check(stsz.start + 12, count * 4);
     sizeAt = fixed ? () => fixed : (i) => r.u32(stsz.start + 12 + i * 4);
   } else if (stz2) {
     const field = r.u8(stz2.start + 7);
     count = r.u32(stz2.start + 8);
     const at = stz2.start + 12;
+    r.check(at, Math.ceil((count * field) / 8));
     if (field === 16) sizeAt = (i) => r.u16(at + i * 2);
     else if (field === 8) sizeAt = (i) => r.u8(at + i);
     else if (field === 4) sizeAt = (i) => (r.u8(at + (i >> 1)) >> (i & 1 ? 0 : 4)) & 0xf;
@@ -350,12 +436,18 @@ interface ParsedMoov {
   readonly numberOfChannels: number;
   readonly edit: Edits;
   readonly opusPreSkip: number;
+  /** Samples each AAC packet decodes to, when known. */
+  readonly aacFrames: number | undefined;
   readonly preroll: number;
   readonly packets: Tables;
   readonly defaults: TrackDefaults;
 }
 
-function parseMoovInternal(moov: Uint8Array, trackId?: number): ParsedMoov {
+function parseMoovInternal(
+  moov: Uint8Array,
+  trackId: number | undefined,
+  fileSize: number | undefined,
+): ParsedMoov {
   const r = new Reader(moov);
   const root: Box = { type: "moov", start: 0, end: moov.byteLength };
   const mvex = r.child(root, "mvex");
@@ -399,13 +491,20 @@ function parseMoovInternal(moov: Uint8Array, trackId?: number): ParsedMoov {
     let description: Uint8Array | undefined;
     let preroll: number;
     let opusPreSkip = 0;
+    let aac: number | undefined;
     if (sample.type === "mp4a") {
-      const box = r.boxes(children, sample.end).find((b) => b.type === "esds");
+      const extensions = r.extensions(children, sample.end);
+      // QuickTime wraps the descriptor in a `wave` box.
+      const wave = extensions.find((b) => b.type === "wave");
+      const box = [...extensions, ...(wave ? r.extensions(wave.start, wave.end) : [])].find(
+        (b) => b.type === "esds",
+      );
       if (!box) throw new Mp4Error("mp4a without esds");
       const { oti, config } = esds(r, box);
       if (oti !== 0x40) throw new Mp4Error(`Unsupported mp4a object type 0x${oti.toString(16)}`);
       codec = `mp4a.40.${audioObjectType(config)}`;
       description = config;
+      aac = aacFrames(config, scale);
       // Each AAC frame overlaps the previous one; SBR needs more history.
       preroll = 2;
     } else if (sample.type === "Opus") {
@@ -429,7 +528,7 @@ function parseMoovInternal(moov: Uint8Array, trackId?: number): ParsedMoov {
       codec = "flac";
       preroll = 0;
     } else throw new Mp4Error(`Unsupported audio sample entry ${sample.type}`);
-    const packets = tables(r, sampleTable);
+    const packets = tables(r, sampleTable, fileSize);
     const defaults = trexDefaults.get(id) ?? { defaultSampleDuration: 0, defaultSampleSize: 0 };
     if (preroll === -1) {
       const typical = packets.durations[0] || defaults.defaultSampleDuration || 960;
@@ -447,6 +546,7 @@ function parseMoovInternal(moov: Uint8Array, trackId?: number): ParsedMoov {
       numberOfChannels: channels,
       edit,
       opusPreSkip,
+      aacFrames: aac,
       preroll,
       packets,
       defaults,
@@ -460,7 +560,10 @@ function parseMoovInternal(moov: Uint8Array, trackId?: number): ParsedMoov {
  * non-fragmented `moov` box's payload.
  */
 export function parseMovie(moov: Uint8Array, trackId?: number): Mp4AudioTrack {
-  const parsed = parseMoovInternal(moov, trackId);
+  return movieTrack(parseMoovInternal(moov, trackId, undefined));
+}
+
+function movieTrack(parsed: ParsedMoov): Mp4AudioTrack {
   if (parsed.fragmented) throw new Mp4Error("Fragmented MP4 requires fragments");
   const { edit, packets } = parsed;
   const last = packets.times.length - 1;
@@ -598,6 +701,8 @@ interface SidxReference {
 }
 
 interface ParsedSidx {
+  /** The track whose times the references give. */
+  readonly referenceId: number;
   readonly timescale: number;
   readonly earliestPresentationTime: number;
   readonly references: readonly SidxReference[];
@@ -606,6 +711,7 @@ interface ParsedSidx {
 function parseSidx(payload: Uint8Array, boxEnd: number): ParsedSidx {
   const r = new Reader(payload);
   const version = r.u8(0);
+  const referenceId = r.u32(4);
   const timescale = r.u32(8);
   if (timescale <= 0) throw new Mp4Error("sidx timescale must be positive");
   let at = 12;
@@ -625,7 +731,7 @@ function parseSidx(payload: Uint8Array, boxEnd: number): ParsedSidx {
     references.push({ isSidx, offset: cursor, size, duration });
     cursor += size;
   }
-  return { timescale, earliestPresentationTime, references };
+  return { referenceId, timescale, earliestPresentationTime, references };
 }
 
 /** Parses one `moof` box for `trackId`, returning its packets and any `roll` pre-roll distance. */
@@ -635,6 +741,7 @@ function parseMoof(
   trackId: number,
   defaults: TrackDefaults,
   fallbackDecodeTime: number,
+  fileSize: number | undefined,
 ): { readonly tables: Tables; readonly roll: number } {
   const r = new Reader(moof);
   const root: Box = { type: "moof", start: 0, end: moof.byteLength };
@@ -691,6 +798,10 @@ function parseMoof(
       const hasSize = (flags & 0x000200) !== 0;
       const hasFlags = (flags & 0x000400) !== 0;
       const hasCts = (flags & 0x000800) !== 0;
+      const record = [hasDuration, hasSize, hasFlags, hasCts].filter(Boolean).length * 4;
+      if (record) r.check(at, count * record);
+      if (!hasSize)
+        checkPackets(timesList.length + count, defaultSize, fileSize, maxFragmentPackets);
       for (let i = 0; i < count; i++) {
         const duration = hasDuration ? r.u32(at) : defaultDuration;
         if (hasDuration) at += 4;
@@ -729,6 +840,33 @@ function parseMoof(
   };
 }
 
+/** Where a table's last packet ends in media time, or 0 without packets. */
+function tableEnd({ times, durations }: Tables): number {
+  const last = times.length - 1;
+  return last < 0 ? 0 : entry(times, last) + entry(durations, last);
+}
+
+function joinTables(parts: readonly Tables[]): Tables {
+  const only = parts[0];
+  if (only && parts.length === 1) return only;
+  const total = parts.reduce((sum, table) => sum + table.times.length, 0);
+  const joined: Tables = {
+    times: new Float64Array(total),
+    durations: new Uint32Array(total),
+    offsets: new Float64Array(total),
+    sizes: new Uint32Array(total),
+  };
+  let at = 0;
+  for (const table of parts) {
+    joined.times.set(table.times, at);
+    joined.durations.set(table.durations, at);
+    joined.offsets.set(table.offsets, at);
+    joined.sizes.set(table.sizes, at);
+    at += table.times.length;
+  }
+  return joined;
+}
+
 interface FragmentRecord {
   readonly offset: number;
   readonly size: number;
@@ -749,21 +887,24 @@ async function indexFragments(
   signal?: AbortSignal,
 ): Promise<{
   readonly fragments: FragmentRecord[];
-  readonly fromSidx: boolean;
-  readonly totalPresDuration: number;
+  /** Whether every fragment's span is this track's own, not another track's `sidx`. */
+  readonly exact: boolean;
+  /** The end of the track's last fragment in media time. */
+  readonly mediaEnd: number;
 }> {
   let buf = initialBuf;
   let base = initialBase;
   const fragments: FragmentRecord[] = [];
-  let fromSidx = false;
-  let totalPresDuration = 0;
+  let exact = true;
+  let trackEnd = tableEnd(parsed.packets);
+  let trackBytes = 0;
   let cursor = afterMoov;
+  // The first `sidx` of a run of them, kept in case none indexes this track.
+  let other: { readonly box: TopBoxHeader; readonly sidx: ParsedSidx } | null = null;
   const scale = parsed.sampleRate;
   const shift = parsed.edit.present ? parsed.edit.mediaStart : 0;
 
-  async function ingestSidx(box: TopBoxHeader): Promise<number> {
-    const payload = await readBoxPayload(source, box, buf, base, signal);
-    const sidx = parseSidx(payload, box.offset + box.length);
+  async function ingestSidx(box: TopBoxHeader, sidx: ParsedSidx): Promise<number> {
     let presTime = Math.round((sidx.earliestPresentationTime * scale) / sidx.timescale);
     let maxEnd = box.offset + box.length;
     for (const ref of sidx.references) {
@@ -773,7 +914,7 @@ async function indexFragments(
         if (!sub || sub.box.type !== "sidx") throw new Mp4Error("sidx reference is not a sidx");
         buf = sub.buf;
         base = sub.base;
-        maxEnd = Math.max(maxEnd, await ingestSidx(sub.box));
+        maxEnd = Math.max(maxEnd, await ingestSidx(sub.box, await readSidx(sub.box)));
         continue;
       }
       const dur = Math.round((ref.duration * scale) / sidx.timescale);
@@ -787,42 +928,59 @@ async function indexFragments(
         tables: null,
       });
       presTime += dur;
-      totalPresDuration = Math.max(totalPresDuration, presTime);
+      trackEnd = Math.max(trackEnd, mediaEnd);
     }
     return maxEnd;
   }
 
+  async function readSidx(box: TopBoxHeader): Promise<ParsedSidx> {
+    const payload = await readBoxPayload(source, box, buf, base, signal);
+    return parseSidx(payload, box.offset + box.length);
+  }
+
   for (;;) {
     const next = await readTopHeader(source, cursor, buf, base, signal);
-    if (!next) break;
-    buf = next.buf;
-    base = next.base;
-    const { box } = next;
-    if (box.type === "sidx") {
-      fromSidx = true;
-      cursor = await ingestSidx(box);
+    if (next) {
+      buf = next.buf;
+      base = next.base;
+    }
+    const box = next?.box;
+    if (box?.type === "sidx") {
+      // A file with several tracks has a `sidx` for each, one after another.
+      const sidx = await readSidx(box);
+      cursor = box.offset + box.length;
+      if (sidx.referenceId === parsed.trackId) {
+        other = null;
+        cursor = await ingestSidx(box, sidx);
+      } else other ??= { box, sidx };
       continue;
     }
+    if (other && (!box || box.type === "moof")) {
+      // Only another track is indexed: its references locate the fragments, not their times.
+      exact = false;
+      const { box: at, sidx } = other;
+      other = null;
+      cursor = Math.max(cursor, await ingestSidx(at, sidx));
+      continue;
+    }
+    if (!box) break;
     if (box.type === "moof") {
-      if (fromSidx) {
-        // Already indexed by an earlier global sidx; stop scanning.
-        break;
-      }
       const moofBytes = await readBoxPayload(source, box, buf, base, signal);
-      const prevEnd = fragments.at(-1)?.mediaEnd ?? 0;
+      const prevEnd = fragments.at(-1)?.mediaEnd ?? trackEnd;
       const { tables: fragTables } = parseMoof(
         moofBytes,
         box.offset,
         parsed.trackId,
         parsed.defaults,
         prevEnd,
+        source.size,
       );
+      for (const size of fragTables.sizes) trackBytes += size;
+      if (source.size !== undefined && trackBytes > source.size)
+        throw new Mp4Error("Fragments hold more bytes than the file");
       const count = fragTables.times.length;
       const mediaStart = count > 0 ? entry(fragTables.times, 0) : prevEnd;
-      const mediaEnd =
-        count > 0
-          ? entry(fragTables.times, count - 1) + entry(fragTables.durations, count - 1)
-          : prevEnd;
+      const mediaEnd = count > 0 ? tableEnd(fragTables) : prevEnd;
       fragments.push({
         offset: box.offset,
         size: box.length,
@@ -830,7 +988,7 @@ async function indexFragments(
         mediaEnd,
         tables: fragTables,
       });
-      totalPresDuration = Math.max(totalPresDuration, mediaEnd);
+      trackEnd = Math.max(trackEnd, mediaEnd);
       cursor = box.offset + box.length;
       continue;
     }
@@ -838,7 +996,7 @@ async function indexFragments(
     cursor = box.offset + box.length;
   }
 
-  return { fragments, fromSidx, totalPresDuration };
+  return { fragments, exact, mediaEnd: trackEnd };
 }
 
 /** Fetches packets `start..last` from an in-memory `Tables` index via merged byte-range reads. */
@@ -848,6 +1006,7 @@ async function fetchTablePackets(
   start: number,
   last: number,
   gap: number,
+  framesOf: (data: Uint8Array, duration: number) => number,
   signal: AbortSignal,
 ): Promise<readonly EncodedPacket[]> {
   const spans: { start: number; end: number }[] = [];
@@ -875,9 +1034,11 @@ async function fetchTablePackets(
   for (let i = start; i <= last; i++) {
     const data = bytes.get(i);
     if (!data) throw new Mp4Error("Missing packet bytes");
+    const duration = entry(table.durations, i);
     result.push({
       time: entry(table.times, i),
-      duration: entry(table.durations, i),
+      duration,
+      frames: framesOf(data, duration),
       data,
     });
   }
@@ -892,10 +1053,12 @@ export async function openMp4Track(
   signal?: AbortSignal,
 ): Promise<ContainerTrack> {
   const located = await locateMovie(source, initialHead, true, signal);
-  const parsed = parseMoovInternal(located.moov, trackId);
+  const parsed = parseMoovInternal(located.moov, trackId, source.size);
+  const framesOf = (data: Uint8Array, duration: number): number =>
+    decodedFrames(parsed.codec, parsed.aacFrames, parsed.sampleRate, data, duration);
 
   if (!parsed.fragmented) {
-    const track = parseMovie(located.moov, trackId);
+    const track = movieTrack(parsed);
     return {
       trackId: track.trackId,
       codec: track.codec,
@@ -910,7 +1073,7 @@ export async function openMp4Track(
         const first = packetAt(track, mediaFrom);
         const last = Math.min(packetAt(track, mediaTo - 1), track.times.length - 1);
         const start = Math.max(0, first - track.preroll);
-        return fetchTablePackets(source, track, start, last, gap, readSignal);
+        return fetchTablePackets(source, track, start, last, gap, framesOf, readSignal);
       },
     };
   }
@@ -923,19 +1086,11 @@ export async function openMp4Track(
     located.base,
     signal,
   );
-  const { fragments, fromSidx, totalPresDuration } = indexed;
+  const { fragments } = indexed;
   const stblCount = parsed.packets.times.length;
   if (!fragments.length && !stblCount) throw new Mp4Error("Fragmented MP4 contains no fragments");
 
   const mediaStart = parsed.edit.present ? parsed.edit.mediaStart : parsed.opusPreSkip;
-  let available: number;
-  if (parsed.edit.present) {
-    available = fromSidx ? totalPresDuration : Math.max(0, totalPresDuration - mediaStart);
-  } else {
-    available = Math.max(0, totalPresDuration - mediaStart);
-  }
-  const presented =
-    parsed.edit.duration === undefined ? available : Math.min(parsed.edit.duration, available);
   let preroll = parsed.preroll;
   const inflight = new Map<number, Promise<Tables>>();
 
@@ -953,36 +1108,39 @@ export async function openMp4Track(
           let base = frag.offset;
           let at = frag.offset;
           const limit = frag.offset + frag.size;
-          for (;;) {
-            if (at >= limit) throw new Mp4Error("Fragment without moof box");
+          // A `sidx` reference may span several `moof` boxes.
+          const parts: Tables[] = [];
+          let decodeTime = index > 0 ? (fragments[index - 1]?.mediaEnd ?? frag.mediaStart) : 0;
+          let found = false;
+          while (at < limit) {
             const next = await readTopHeader(source, at, head, base);
             if (!next) throw new Mp4Error("Truncated fragment");
             head = next.buf;
             base = next.base;
-            if (next.box.type === "moof") {
-              const payload = await readBoxPayload(source, next.box, head, base);
-              const fallbackTime =
-                index > 0 ? (fragments[index - 1]?.mediaEnd ?? frag.mediaStart) : 0;
-              const parsedFrag = parseMoof(
-                payload,
-                next.box.offset,
-                parsed.trackId,
-                parsed.defaults,
-                fallbackTime,
-              );
-              preroll = Math.max(preroll, parsedFrag.roll);
-              const count = parsedFrag.tables.times.length;
-              if (count > 0) {
-                frag.mediaStart = entry(parsedFrag.tables.times, 0);
-                frag.mediaEnd =
-                  entry(parsedFrag.tables.times, count - 1) +
-                  entry(parsedFrag.tables.durations, count - 1);
-              }
-              frag.tables = parsedFrag.tables;
-              return parsedFrag.tables;
-            }
             at = next.box.offset + next.box.length;
+            if (next.box.type !== "moof") continue;
+            found = true;
+            const parsedMoof = parseMoof(
+              await readBoxPayload(source, next.box, head, base),
+              next.box.offset,
+              parsed.trackId,
+              parsed.defaults,
+              decodeTime,
+              source.size,
+            );
+            preroll = Math.max(preroll, parsedMoof.roll);
+            if (!parsedMoof.tables.times.length) continue;
+            parts.push(parsedMoof.tables);
+            decodeTime = tableEnd(parsedMoof.tables);
           }
+          if (!found) throw new Mp4Error("Fragment without moof box");
+          const joined = joinTables(parts);
+          if (joined.times.length) {
+            frag.mediaStart = entry(joined.times, 0);
+            frag.mediaEnd = tableEnd(joined);
+          }
+          frag.tables = joined;
+          return joined;
         } finally {
           inflight.delete(index);
         }
@@ -993,6 +1151,21 @@ export async function openMp4Track(
     readSignal?.throwIfAborted();
     return result;
   }
+
+  let mediaEnd = indexed.mediaEnd;
+  if (!indexed.exact) {
+    // Another track's index does not say where this one ends: its last fragment does.
+    mediaEnd = tableEnd(parsed.packets);
+    for (let i = fragments.length - 1; i >= 0; i--) {
+      const end = tableEnd(await loadFragment(i));
+      if (!end) continue;
+      mediaEnd = Math.max(mediaEnd, end);
+      break;
+    }
+  }
+  const available = Math.max(0, mediaEnd - mediaStart);
+  const presented =
+    parsed.edit.duration === undefined ? available : Math.min(parsed.edit.duration, available);
 
   return {
     trackId: parsed.trackId,
@@ -1015,17 +1188,28 @@ export async function openMp4Track(
 
       // Load covering fragments and walk backward as needed to cover `preroll` packets.
       const loaded = new Map<number, Tables>();
+      const covering = fragments.length ? lastFrag - firstFrag + 1 : 0;
       await Promise.all(
-        Array.from({ length: lastFrag - firstFrag + 1 }, (_, k) => firstFrag + k).map(
-          async (idx) => {
-            loaded.set(idx, await loadFragment(idx, readSignal));
-          },
-        ),
+        Array.from({ length: covering }, (_, k) => firstFrag + k).map(async (idx) => {
+          loaded.set(idx, await loadFragment(idx, readSignal));
+        }),
       );
       let startFrag = firstFrag;
+      const startsLate = (): boolean => {
+        for (let idx = startFrag; idx <= lastFrag; idx++) {
+          const start = loaded.get(idx)?.times[0];
+          if (start !== undefined) return start > mediaFrom;
+        }
+        return true;
+      };
+      // Spans from another track's index are near, not exact.
+      while (startFrag > 0 && startsLate()) {
+        startFrag--;
+        loaded.set(startFrag, await loadFragment(startFrag, readSignal));
+      }
       const countBefore = (): number => {
         let total = 0;
-        for (let idx = startFrag; idx <= firstFrag; idx++) {
+        for (let idx = startFrag; idx <= lastFrag; idx++) {
           const tbl = loaded.get(idx);
           if (!tbl) continue;
           for (let i = 0; i < tbl.times.length; i++) {
@@ -1041,9 +1225,7 @@ export async function openMp4Track(
       // If the last loaded fragment ends before mediaTo (e.g. sidx rounding), pull next.
       while (lastFrag < fragments.length - 1) {
         const tbl = loaded.get(lastFrag);
-        const n = tbl?.times.length ?? 0;
-        const end = n > 0 && tbl ? entry(tbl.times, n - 1) + entry(tbl.durations, n - 1) : 0;
-        if (end >= mediaTo) break;
+        if (tbl && tableEnd(tbl) >= mediaTo) break;
         lastFrag++;
         loaded.set(lastFrag, await loadFragment(lastFrag, readSignal));
       }
@@ -1055,25 +1237,13 @@ export async function openMp4Track(
         const tbl = loaded.get(idx);
         if (tbl && tbl.times.length > 0) parts.push(tbl);
       }
-      const totalPackets = parts.reduce((sum, tbl) => sum + tbl.times.length, 0);
+      const combined = joinTables(parts);
+      const totalPackets = combined.times.length;
       if (!totalPackets) return [];
-      const times = new Float64Array(totalPackets);
-      const durations = new Uint32Array(totalPackets);
-      const offsets = new Float64Array(totalPackets);
-      const sizes = new Uint32Array(totalPackets);
-      let pos = 0;
-      for (const tbl of parts) {
-        times.set(tbl.times, pos);
-        durations.set(tbl.durations, pos);
-        offsets.set(tbl.offsets, pos);
-        sizes.set(tbl.sizes, pos);
-        pos += tbl.times.length;
-      }
-      const combined: Tables = { times, durations, offsets, sizes };
       const first = packetAtTable(combined, mediaFrom);
       const last = Math.min(packetAtTable(combined, mediaTo - 1), totalPackets - 1);
       const start = Math.max(0, first - preroll);
-      return fetchTablePackets(source, combined, start, last, gap, readSignal);
+      return fetchTablePackets(source, combined, start, last, gap, framesOf, readSignal);
     },
   };
 }

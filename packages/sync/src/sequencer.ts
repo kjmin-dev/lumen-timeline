@@ -51,6 +51,13 @@ export function createSequencer({
     log.push(entry);
     actors.set(entry.actor, Math.max(actors.get(entry.actor) ?? 0, entry.n));
   }
+  // Names the newest entry. A project, or a state that does not name its newest, gets a name of
+  // its own, so a session with another history at the same revision does not pass for current.
+  const kept = log.at(-1);
+  let newest =
+    resumed?.last ??
+    (kept?.revision === editor.getSnapshot().revision ? kept.id : undefined) ??
+    randomActor();
   // Rejections each actor may still ask about again, newest last.
   const rejections = new Map<string, RejectedMessage>();
   const connections = new Set<Connection>();
@@ -96,7 +103,7 @@ export function createSequencer({
       known <= snapshot.revision
     ) {
       for (const entry of log) if (entry.revision > known) send(connection, entry);
-      send(connection, { type: "joined", actor, revision: snapshot.revision, n });
+      send(connection, { type: "joined", actor, revision: snapshot.revision, n, last: newest });
       return;
     }
     send(connection, {
@@ -106,6 +113,7 @@ export function createSequencer({
       project: snapshot,
       actors: Object.fromEntries(actors),
       n,
+      last: newest,
     });
   }
 
@@ -160,13 +168,17 @@ export function createSequencer({
       reject(connection, actor, n, "unchanged", null, "The transaction changed nothing");
       return;
     }
+    const name = randomActor();
     const entry: AcceptedMessage = {
       type: "accepted",
       revision: result.revision,
       actor,
       n,
       commands: result.commands,
+      id: name,
+      after: newest,
     };
+    newest = name;
     log.push(entry);
     trim();
     for (const other of connections) send(other, entry);
@@ -194,6 +206,7 @@ export function createSequencer({
       project: editor.getSnapshot(),
       actors: Object.fromEntries(actors),
       log: [...log],
+      last: newest,
     }),
     dispose() {
       disposed = true;

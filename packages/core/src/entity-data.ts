@@ -6,12 +6,7 @@ import type {
   EntityRecords,
   JsonValue,
 } from "./types.ts";
-import { freezeJson, isArray, isRecord, requireEdit, validId } from "./validation.ts";
-
-type Dictionary<T> = { readonly [key: string]: T };
-
-const own = <T>(object: Dictionary<T> | undefined, key: string): T | undefined =>
-  object && Object.hasOwn(object, key) ? object[key] : undefined;
+import { freezeJson, isArray, isRecord, own, requireEdit, validId } from "./validation.ts";
 
 // Canonical sparse maps omit empty buckets, including on JSON import.
 export function normalizeEntityData(data: JsonValue | undefined): EntityData | undefined {

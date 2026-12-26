@@ -165,7 +165,7 @@ test("under confirmed, an edit is held until accepted and enters history then", 
   assert.equal(ana.session.pending, 0);
 });
 
-test("under confirmed, an accepted undo that the editor's own history answers differently is put right at once", () => {
+test("under confirmed, undo waits for held edits, so it takes back the entry it names", () => {
   const net = network({ size: 2, policy: "confirmed" });
   net.settle();
   const [ana, ben] = net.peers;
@@ -174,20 +174,82 @@ test("under confirmed, an accepted undo that the editor's own history answers di
   const nextOf = () => editor.getSnapshot().clips.find((clip) => clip.id === "next")?.start;
   editor.dispatch(move(10));
   net.settle();
-  // Both are held. The undo names the bed's move, the only entry there is yet.
+  // The second move is held, so the newest entry of the history is not the newest edit yet.
   editor.dispatch(commands.moveClips({ clipIds: ["next"], delta: 7 }));
-  editor.history.undo();
-  assert.equal(ana.session.pending, 2);
-  // To the sequencer and back to Ana alone: nothing of Ben's helps her document along.
-  ana.link.flush();
-  ana.link.flush();
-  assert.equal(ana.session.pending, 0);
-  // Her history undid its newest entry, the second move, where the sequencer
-  // undid the first. The visible document follows the sequencer.
-  assert.deepEqual([bedOf(ana), nextOf()], [0, 607]);
-  assert.deepEqual(documentOf(editor.getSnapshot()), documentOf(net.sequencer.getSnapshot()));
+  const early = editor.history.undo();
+  assert.ok(!early.ok && !early.held);
+  assert.deepEqual([early.code, early.target], ["read-only", "held"]);
+  assert.equal(ana.session.pending, 1);
   net.settle();
-  assert.deepEqual([bedOf(ben), bedOf(ana), nextOf()], [0, 0, 607]);
+  // Answered, each undo and redo is of the edit it names.
+  assert.ok(!editor.history.undo().ok);
+  assert.equal(ana.session.pending, 1, "an undo is held");
+  const twice = editor.history.undo();
+  assert.equal(twice.ok ? undefined : twice.code, "read-only", "and a second waits for it");
+  net.settle();
+  assert.deepEqual([bedOf(ana), nextOf()], [10, 600]);
+  editor.history.undo();
+  net.settle();
+  assert.deepEqual([bedOf(ana), nextOf()], [0, 600]);
+  editor.history.redo();
+  net.settle();
+  editor.history.redo();
+  net.settle();
+  assert.deepEqual([bedOf(ana), bedOf(ben), nextOf()], [10, 10, 607]);
+  // An edit that stays out of the history does not hold an undo up.
+  editor.dispatch(commands.addMarker({ start: 5 }), { history: "ignore" });
+  const undo = editor.history.undo();
+  assert.ok(!undo.ok && undo.held);
+  net.settle();
+  assert.equal(nextOf(), 600);
+});
+
+test("an edit made in answer to another's, or to a report, is sent like any other", () => {
+  const net = network({ size: 2 });
+  net.settle();
+  const [ana, ben] = net.peers;
+  assert.ok(ana && ben);
+  const editor = editorOf(ana);
+  const note = (value: number) =>
+    commands.setEntityData({ scope: "seen", id: "bed", key: "start", value });
+  let answers = 0;
+  editor.subscribe(
+    (snapshot) => snapshot.clips.find((clip) => clip.id === "bed")?.start ?? 0,
+    (start) => {
+      answers++;
+      assert.ok(editor.dispatch(note(start)).ok);
+    },
+  );
+  // One edit of Ana's own is pending, and is replayed over what her subscriber adds.
+  editor.dispatch(commands.addMarker({ start: 5 }));
+  editorOf(ben).dispatch(move(10));
+  ben.link.flush();
+  net.settle();
+  assert.equal(answers, 1);
+  assert.deepEqual(net.sequencer.getSnapshot().entityData, { seen: { bed: { start: 10 } } });
+  for (const peer of net.peers)
+    assert.deepEqual(
+      documentOf(editorOf(peer).getSnapshot()),
+      documentOf(net.sequencer.getSnapshot()),
+    );
+
+  // Dropped after a reconnection, an edit is replaced by one that fits.
+  ana.session.disconnect();
+  editor.dispatch(commands.moveClips({ clipIds: ["line"], delta: 250 }));
+  let replaced = false;
+  ana.session.subscribe((report) => {
+    if (report.type !== "dropped") return;
+    replaced = editor.dispatch(commands.moveClips({ clipIds: ["line"], delta: -50 })).ok;
+    assert.equal(ana.session.pending, 1);
+  });
+  editorOf(ben).dispatch(commands.moveClips({ clipIds: ["next"], delta: -250 }));
+  ben.link.flush();
+  net.relink(ana);
+  net.settle();
+  assert.ok(replaced);
+  const lineOf = net.sequencer.getSnapshot().clips.find((clip) => clip.id === "line")?.start;
+  assert.equal(lineOf, 50);
+  assert.deepEqual(documentOf(editor.getSnapshot()), documentOf(net.sequencer.getSnapshot()));
 });
 
 test("a transaction that no longer fits is dropped or rejected and leaves the author's document", () => {
@@ -209,6 +271,180 @@ test("a transaction that no longer fits is dropped or rejected and leaves the au
     documentOf(editorOf(ben).getSnapshot()),
     documentOf(net.sequencer.getSnapshot()),
   );
+});
+
+test("undo skips edits that were rejected, dropped or rolled back", () => {
+  const net = network({ size: 2 });
+  net.settle();
+  const [ana, ben] = net.peers;
+  assert.ok(ana && ben);
+  const editor = editorOf(ana);
+  const startOf = (id: string) => editor.getSnapshot().clips.find((clip) => clip.id === id)?.start;
+  const line = (delta: number) => commands.moveClips({ clipIds: ["line"], delta });
+  const types = () => ana.reports.map((report) => report.type);
+  editor.dispatch(move(10));
+  net.settle();
+  // Ben takes the place Ana moves her line to, and she edits on before she hears of it.
+  editorOf(ben).dispatch(commands.moveClips({ clipIds: ["next"], delta: -250 }));
+  ben.link.flush();
+  editor.dispatch(line(250));
+  editor.dispatch(move(5));
+  assert.equal(editor.history.undoDepth, 3);
+  net.settle();
+  assert.ok(types().includes("rejected"));
+  assert.deepEqual([startOf("line"), bedOf(ana), editor.history.undoDepth], [100, 15, 2]);
+  // Dropped before it is sent, below another edit too.
+  ana.session.disconnect();
+  editor.dispatch(line(50));
+  editor.dispatch(move(5));
+  editorOf(ben).dispatch(commands.moveClips({ clipIds: ["next"], delta: -50 }));
+  ben.link.flush();
+  net.relink(ana);
+  net.settle();
+  assert.ok(types().includes("dropped"));
+  assert.deepEqual([startOf("line"), bedOf(ana), editor.history.undoDepth], [100, 20, 3]);
+  for (const start of [15, 10, 0]) {
+    assert.ok(editor.history.undo().ok);
+    assert.equal(bedOf(ana), start);
+  }
+  assert.equal(editor.history.canUndo, false);
+  net.settle();
+  assert.deepEqual([bedOf(ben), ana.session.pending], [0, 0]);
+
+  const online = network({ size: 1, policy: "online" });
+  online.settle();
+  const [cat] = online.peers;
+  assert.ok(cat);
+  const alone = editorOf(cat);
+  alone.dispatch(move(10));
+  online.settle();
+  // An edit and the undo of the one before it both roll back.
+  alone.history.undo();
+  alone.dispatch(commands.addMarker({ start: 5 }));
+  assert.deepEqual([alone.history.undoDepth, alone.history.redoDepth], [1, 0]);
+  cat.session.disconnect();
+  online.clock.advance(600);
+  assert.ok(cat.reports.some((report) => report.type === "rolled-back"));
+  assert.equal(bedOf(cat), 10);
+  online.relink(cat);
+  online.settle();
+  assert.equal(alone.history.undoDepth, 1);
+  assert.ok(alone.history.undo().ok);
+  assert.equal(bedOf(cat), 0);
+});
+
+test("a rollback as a session rejoins asks at once what became of the edit", () => {
+  const net = network({ size: 1, policy: "online" });
+  net.settle();
+  const [ana] = net.peers;
+  assert.ok(ana);
+  const editor = editorOf(ana);
+  editor.dispatch(move(10));
+  net.settle();
+  editor.dispatch(commands.addMarker({ start: 5 }));
+  ana.session.disconnect();
+  // The hello says the edit will be sent again, and the deadline passes before its answer.
+  net.clock.advance(480);
+  net.relink(ana);
+  net.clock.advance(30);
+  assert.ok(ana.reports.some((report) => report.type === "rolled-back"));
+  ana.link.flush();
+  ana.link.flush();
+  assert.equal(ana.session.status, "connected");
+  assert.equal(editor.history.undo().ok, false, "not before it is known");
+  for (let i = 0; i < 6; i++) net.pump();
+  assert.equal(editor.history.undoDepth, 1);
+  assert.ok(editor.history.undo().ok);
+  assert.equal(bedOf(ana), 0);
+});
+
+test("an edit given up here that the sequencer had applied is the user's to undo", () => {
+  for (const policy of ["online", "confirmed"] as const) {
+    const net = network({ size: 1, policy });
+    net.settle();
+    const [ana] = net.peers;
+    assert.ok(ana);
+    const editor = editorOf(ana);
+    editor.dispatch(move(10));
+    net.settle();
+    for (const [edit, start] of [
+      [() => editor.dispatch(move(5)), 15],
+      [() => editor.history.undo(), 10],
+      [() => editor.history.undo(), 0],
+    ] as const) {
+      edit();
+      ana.link.flush();
+      ana.session.disconnect();
+      net.clock.advance(600);
+      net.relink(ana);
+      net.settle();
+      assert.equal(bedOf(ana), start, policy);
+    }
+    assert.ok(ana.reports.some((r) => r.type === "rolled-back" || r.type === "discarded"));
+    assert.deepEqual([editor.history.undoDepth, editor.history.redoDepth], [0, 2], policy);
+  }
+});
+
+test("a rejected undo or redo can be made again", () => {
+  let refuse = false;
+  const net = network({
+    size: 1,
+    review: ({ commands: list }) =>
+      refuse && list.some((command) => command.type === "replay")
+        ? { reject: "Not now" }
+        : undefined,
+  });
+  net.settle();
+  const [ana] = net.peers;
+  assert.ok(ana);
+  const editor = editorOf(ana);
+  const depths = () => [editor.history.undoDepth, editor.history.redoDepth];
+  editor.dispatch(move(10));
+  net.settle();
+  refuse = true;
+  // The next edit clears redo, and with it the entry whose undo is not answered yet.
+  editor.history.undo();
+  editor.dispatch(commands.addMarker({ start: 5 }));
+  assert.deepEqual(depths(), [1, 0]);
+  net.settle();
+  assert.deepEqual([bedOf(ana), ...depths()], [10, 2, 0]);
+  // An undo and its redo, both refused.
+  editor.history.undo();
+  editor.history.redo();
+  net.settle();
+  assert.deepEqual([bedOf(ana), ...depths()], [10, 2, 0]);
+  refuse = false;
+  assert.ok(editor.history.undo().ok);
+  assert.ok(editor.history.undo().ok);
+  net.settle();
+  assert.deepEqual([bedOf(ana), ...depths()], [0, 0, 2]);
+  refuse = true;
+  editor.history.redo();
+  net.settle();
+  assert.deepEqual([bedOf(ana), ...depths()], [0, 0, 2]);
+  refuse = false;
+  assert.ok(editor.history.redo().ok);
+  net.settle();
+  assert.deepEqual([bedOf(ana), ...depths()], [10, 1, 1]);
+});
+
+test("a rejection that is lost is known from the entries that came without it", () => {
+  const net = network({ size: 1, review: ({ n }) => (n === 2 ? { reject: "No" } : undefined) });
+  net.settle();
+  const [ana] = net.peers;
+  assert.ok(ana);
+  const editor = editorOf(ana);
+  editor.dispatch(move(10));
+  net.settle();
+  editor.dispatch(commands.addMarker({ start: 5 }));
+  ana.link.flush();
+  ana.link.configure({ loss: 1 });
+  ana.link.flush();
+  net.settle();
+  assert.ok(ana.reports.some((report) => report.type === "settled"));
+  assert.equal(editor.getSnapshot().markers, undefined);
+  assert.ok(editor.history.undo().ok);
+  assert.equal(bedOf(ana), 0);
 });
 
 test("a transaction the host's review refuses is reported and rolled back", () => {

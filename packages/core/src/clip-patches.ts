@@ -1,10 +1,11 @@
 import { jsonEqual } from "./entity-data.ts";
 import { defined } from "./invariant.ts";
+import { placeRecords } from "./record-patches.ts";
 import { mergeExtensions, mergeTextValue } from "./text.ts";
 import type { DeclaredFields } from "./text.ts";
 import { contentEnd, rateOf, roundTick } from "./time.ts";
 import type { Clip, ClipFieldChanges, ClipPatch, Tick } from "./types.ts";
-import { requireEdit } from "./validation.ts";
+import { own, requireEdit, setOwn } from "./validation.ts";
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
@@ -67,8 +68,9 @@ export function clipFieldChanges(patch: ClipPatch): ClipFieldChanges {
   const to = placementOf(after);
   const fields: [string, { before: unknown; after: unknown }][] = [];
   for (const key of otherFields(before, after)) {
-    if (!jsonEqual(before[key], after[key]))
-      fields.push([key, Object.freeze({ before: before[key], after: after[key] })]);
+    const was = own(before, key);
+    const will = own(after, key);
+    if (!jsonEqual(was, will)) fields.push([key, Object.freeze({ before: was, after: will })]);
   }
   return Object.freeze({
     placement: Object.freeze({
@@ -103,6 +105,8 @@ export class ClipDraft {
   readonly edited: Map<string, Clip | undefined>;
   readonly owners: Map<string, number>;
   readonly groups: Map<number, Clip[]>;
+  /** Base clips removed from their place. One added again under its ID is a new clip here. */
+  readonly detached: Set<string>;
   /** Clips added without an `after` anchor (or after another appended clip). */
   readonly appended: Clip[];
 
@@ -112,6 +116,7 @@ export class ClipDraft {
     this.edited = new Map();
     this.owners = new Map();
     this.groups = new Map();
+    this.detached = new Set();
     this.appended = [];
   }
 
@@ -119,6 +124,11 @@ export class ClipDraft {
     if (this.edited.has(id)) return this.edited.get(id);
     const index = this.positions.get(id);
     return index === undefined ? undefined : this.clips[index];
+  }
+
+  /** The base place whose group holds this clip, or undefined for an appended one. */
+  private ownerOf(id: string): number | undefined {
+    return this.owners.get(id) ?? (this.detached.has(id) ? undefined : this.positions.get(id));
   }
 
   /** Each clip this transaction touched so far, with the clips that now stand in its place. */
@@ -148,7 +158,7 @@ export class ClipDraft {
   add(clip: Clip, afterId?: string): void {
     const frozen = Object.freeze(clip);
     if (afterId !== undefined) {
-      const owner = this.owners.get(afterId) ?? this.positions.get(afterId);
+      const owner = this.ownerOf(afterId);
       if (owner !== undefined) {
         let group = this.groups.get(owner);
         if (!group) {
@@ -176,7 +186,7 @@ export class ClipDraft {
 
   /** Removes a live clip from the draft. */
   remove(clip: Clip): void {
-    const owner = this.owners.get(clip.id) ?? this.positions.get(clip.id);
+    const owner = this.ownerOf(clip.id);
     if (owner !== undefined) {
       let group = this.groups.get(owner);
       if (!group) {
@@ -191,12 +201,13 @@ export class ClipDraft {
     }
     this.edited.set(clip.id, undefined);
     this.owners.delete(clip.id);
+    this.detached.add(clip.id);
   }
 
   // `clip` is the current version of a clip from `get`.
   replace(clip: Clip, after: readonly Clip[]): void {
     const frozen = after.map((next) => Object.freeze(next));
-    const owner = this.owners.get(clip.id) ?? this.positions.get(clip.id);
+    const owner = this.ownerOf(clip.id);
     if (owner !== undefined) {
       let group = this.groups.get(owner);
       if (!group) {
@@ -215,46 +226,47 @@ export class ClipDraft {
     for (const next of frozen) this.edited.set(next.id, next);
   }
 
-  // In project order. Each modified original clip leads its group (or emits a
-  // removal patch with the previous base clip in `follows`); every added clip
-  // names the clip it follows.
+  // In project order, one patch per ID. Each modified original clip leads its
+  // group (or emits a removal patch with the previous base clip in `follows`);
+  // every added clip names the clip it follows. A base clip removed and added
+  // again under its ID is an update, which keeps its place in the project.
   patches(): readonly ClipPatch[] {
     const patches: ClipPatch[] = [];
+    const update = (before: Clip, after: Clip): void => {
+      if (!sameFields(before, after)) patches.push(Object.freeze({ id: before.id, before, after }));
+    };
     const ordered = [...this.groups].sort(([a], [b]) => a - b);
+    // The last clip standing at or before the group handled last.
+    let last: { readonly index: number; readonly tail: string | null } | undefined;
     for (const [index, group] of ordered) {
       const original = defined(this.clips[index], "original clip");
-      const prevBase = index > 0 ? this.clips[index - 1]?.id : undefined;
-      const kept = group.some((clip) => clip.id === original.id);
-      if (!kept) {
+      const current = this.get(original.id);
+      const prevBase = this.clips[index - 1]?.id ?? null;
+      let previous: string | null = original.id;
+      if (current) update(original, current);
+      else {
         patches.push(
           Object.freeze({
             id: original.id,
             before: original,
             after: undefined,
-            ...(prevBase === undefined ? {} : { follows: prevBase }),
+            follows: prevBase,
           }),
         );
+        previous = last?.index === index - 1 ? last.tail : prevBase;
       }
-      let previous: string | undefined = kept ? original.id : prevBase;
       for (const clip of group) {
-        if (clip.id === original.id) {
-          if (!sameFields(original, clip))
-            patches.push(Object.freeze({ id: clip.id, before: original, after: clip }));
-        } else {
-          patches.push(
-            Object.freeze({
-              id: clip.id,
-              before: undefined,
-              after: clip,
-              ...(previous === undefined ? {} : { follows: previous }),
-            }),
-          );
-        }
+        if (this.positions.has(clip.id)) continue;
+        patches.push(
+          Object.freeze({ id: clip.id, before: undefined, after: clip, follows: previous }),
+        );
         previous = clip.id;
       }
+      last = { index, tail: previous };
     }
     let tail: string | undefined;
     for (const clip of this.appended) {
+      if (this.positions.has(clip.id)) continue;
       patches.push(
         Object.freeze({
           id: clip.id,
@@ -393,8 +405,11 @@ function merge(found: Clip, before: Clip, after: Clip, declared: DeclaredFields)
     merged.activeTakeId = active;
   }
   for (const key of otherFields(before, after)) {
-    if (candidateFields.has(key) || jsonEqual(before[key], after[key])) continue;
-    if (key === "extensions" && !jsonEqual(found[key], before[key])) {
+    const was = own(before, key);
+    const will = own(after, key);
+    const now = own(found, key);
+    if (candidateFields.has(key) || jsonEqual(was, will)) continue;
+    if (key === "extensions" && !jsonEqual(now, was)) {
       const extensions = mergeExtensions(
         found.id,
         found.extensions,
@@ -416,8 +431,8 @@ function merge(found: Clip, before: Clip, after: Clip, declared: DeclaredFields)
       merged.name = mergeTextValue(before.name, after.name, found.name);
       continue;
     }
-    if (!jsonEqual(found[key], before[key])) conflict(found.id, "History field changed: " + key);
-    if (Object.hasOwn(after, key)) merged[key] = after[key];
+    if (!jsonEqual(now, was)) conflict(found.id, "History field changed: " + key);
+    if (Object.hasOwn(after, key)) setOwn(merged, key, will);
     else delete merged[key];
   }
   return Object.freeze(merged);
@@ -467,10 +482,10 @@ export function rebase(
 
 /**
  * Applies patches whose `before` states match the clips. A new clip goes after
- * the clip it follows, or to the end when that clip is absent. `positions`
- * holds the index of every clip in `clips`, where the caller keeps them: the
- * patches then cost a copy of the list and the clips they name, not a lookup
- * per clip.
+ * the clip it follows, first when that is `null`, or to the end when it is
+ * absent. `positions` holds the index of every clip in `clips`, where the
+ * caller keeps them: the patches then cost a copy of the list and the clips
+ * they name, not a lookup per clip.
  */
 export function applyClips(
   clips: readonly Clip[],
@@ -490,46 +505,10 @@ export function applyClips(
     return Object.freeze(result);
   }
   // The clips a patch names or follows. Every other clip is copied as it is.
-  const named = positions ? new Uint8Array(clips.length) : null;
+  const named = positions ? new Uint8Array(clips.length) : undefined;
   if (named)
     for (const { id, follows } of patches)
-      for (const index of [at(id), at(follows)]) if (index !== undefined) named[index] = 1;
-  const updated = new Map<string, Clip>();
-  const removed = new Set<string>();
-  const followers = new Map<string, Clip[]>();
-  const loose: Clip[] = [];
-  for (const { id, before, after, follows } of patches) {
-    if (after === undefined) removed.add(id);
-    else if (before !== undefined) updated.set(id, after);
-    else if (follows === undefined) loose.push(after);
-    else {
-      const list = followers.get(follows);
-      if (list) list.push(after);
-      else followers.set(follows, [after]);
-    }
-  }
-  const result: Clip[] = [];
-  const place = (clip: Clip): void => {
-    result.push(clip);
-    const next = followers.get(clip.id);
-    if (!next) return;
-    followers.delete(clip.id);
-    for (const follower of next) place(follower);
-  };
-  for (let index = 0; index < clips.length; index++) {
-    const clip = defined(clips[index], "listed clip");
-    if (named && !named[index]) result.push(clip);
-    else if (!removed.has(clip.id)) place(updated.get(clip.id) ?? clip);
-  }
-  for (const clip of loose) place(clip);
-  // What remains follows a clip that is not in the project. Placing one takes
-  // its own followers with it.
-  for (;;) {
-    const next = followers.entries().next();
-    if (next.done) break;
-    const [anchor, orphans] = next.value;
-    followers.delete(anchor);
-    for (const clip of orphans) place(clip);
-  }
-  return Object.freeze(result);
+      for (const index of [at(id), at(follows ?? undefined)])
+        if (index !== undefined) named[index] = 1;
+  return Object.freeze(placeRecords(clips, patches, named));
 }

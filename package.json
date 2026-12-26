@@ -80,6 +80,7 @@
     "verify:live-past": "node examples/live/verify-past.mjs",
     "verify:live-recovery": "node examples/live/verify-recovery.mjs",
     "verify:live-faults": "node examples/live/verify-faults.mjs",
+    "verify:live-holes": "node examples/live/verify-holes.mjs",
     "verify:live-join": "node examples/live/verify-join.mjs",
     "verify:live-clips": "node examples/live/verify-clips.mjs",
     "verify:docs-examples": "node examples/docs/verify.mjs",

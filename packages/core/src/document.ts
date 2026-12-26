@@ -134,7 +134,9 @@ export interface Placement {
   readonly rate: number;
 }
 
-/** Parses a direct clip source binding. */
+const sourceFields: ReadonlySet<string> = new Set(["assetId", "streamId", "sourceAtContentZero"]);
+
+/** Parses a direct clip source binding. Its other JSON fields stay. */
 export function parseClipSource(id: string, value: unknown): ClipSource | undefined {
   if (value === undefined) return undefined;
   requireEdit(
@@ -155,7 +157,11 @@ export function parseClipSource(id: string, value: unknown): ClipSource | undefi
     id,
     "A clip source requires asset and stream IDs and an optional tick offset within seven days",
   );
+  const others = Object.entries(value).flatMap(([key, item]: [string, unknown]) =>
+    item === undefined || sourceFields.has(key) ? [] : [[key, freezeJson(item)] as const],
+  );
   return Object.freeze({
+    ...Object.fromEntries(others),
     assetId,
     streamId,
     ...(sourceAtContentZero === undefined ? {} : { sourceAtContentZero }),
