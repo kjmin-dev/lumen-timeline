@@ -2,7 +2,9 @@
 // docs/plans/live-timeline.md. The page measures it as the demo does, from the clock the publisher
 // put in the catalog; the trace also knows when each frame was handed to the publisher, and holds
 // that clock against it. Reported, with no target; it fails when nothing is measured or when the
-// broadcast's clock is off by more than two frames.
+// broadcast's clock is more than two frames off the first frame's hand-over, which is what the
+// publisher sets it by. Later frames can run ahead of it or behind: on a busy machine the encoder
+// gives the first ones late and then catches up.
 //
 // With MOQ_LISTEN_VERSION=moq-transport-18 the relay speaks only that draft of the IETF's
 // transport, which is what Cloudflare's relay speaks, so the publisher and the page do too.
@@ -30,6 +32,8 @@ try {
   const query = new URLSearchParams({ relay: relay.watch.href, broadcast });
   await page.goto(`${site.url}/edge.html?${query}`);
   await page.waitForFunction(() => window.lumenLive, null, { timeout: 30_000 });
+  // Read now, since the publisher keeps only the latest fragments.
+  const [first] = publisher.fragments;
   // The first seconds hold what the relay had kept and the player's delay settling.
   await page.waitForTimeout(8000);
   await page.evaluate(() => window.lumenLive.latency.reset());
@@ -53,14 +57,16 @@ try {
   // each frame's hand-over says.
   const zero = shown.at - (shown.frame * 1000) / FRAME_RATE;
   const lag = middle(publisher.fragments.slice(-600).map(({ media, at }) => at - media)) - zero;
+  const offset = first.at - first.media - zero;
   const round = (value) => value.toFixed(0);
   console.log(
     `${engine}, ${transport}${wanted ? ", " + wanted : ""}: ${report.count} frames, publication to display ` +
       `median ${round(report.median)} ms, p95 ${round(report.p95)} ms by the broadcast's clock, ` +
       `which has a frame published ${round(lag)} ms before it was handed over; ` +
-      `median ${round(report.median - lag)} ms, p95 ${round(report.p95 - lag)} ms from the hand-over`,
+      `median ${round(report.median - lag)} ms, p95 ${round(report.p95 - lag)} ms from the hand-over; ` +
+      `the clock is ${round(-offset)} ms behind the first frame's`,
   );
-  assert.ok(Math.abs(lag) <= 2000 / FRAME_RATE, `the broadcast's clock is ${round(lag)} ms off`);
+  assert.ok(Math.abs(offset) <= 2000 / FRAME_RATE, `the clock is ${round(-offset)} ms off`);
   assert.deepEqual(errors, []);
   console.log("verify-latency: ok");
 } finally {

@@ -53,7 +53,8 @@ export interface MoqEdge {
  * timestamp of the frame the player last drew, which it reports as
  * `renderer.out.timestamp` in the same animation frame as the drawing. The page
  * has no `WebSocketStream` while an edge is open: Chromium's crashes the page
- * when a connection over it drops.
+ * when a connection over it drops. In Chromium the connection prefers
+ * `moq-transport` to `moq-lite`, for the same reason, and is the edge's own.
  */
 export declare function createMoqEdge(options: MoqEdgeOptions): MoqEdge;
 export interface IndexFeedOptions {
