@@ -24,9 +24,34 @@ export interface HistoryEntry {
   readonly inverseTrackOrder?: readonly string[];
 }
 
-interface StoredEntry extends HistoryEntry {
-  readonly bytes: number;
+/** A recorded transaction and where it stands. The commits that recorded and moved it share it. */
+interface Slot {
+  entry: HistoryEntry;
+  bytes: number;
+  /** Counts up with each record, to put an entry back among the others. */
+  readonly order: number;
+  /** Its undos and redos so far. It is done after an even number of them and undone after an odd. */
+  moves: number;
+  /** Moves forgotten below a later one, the record's included as 0. */
+  readonly forgotten: Set<number>;
+  /**
+   * `cleared` when a later transaction cleared it from redo. Only a commit still refers to it
+   * then, and `null` when it is gone for good.
+   */
+  at: "past" | "future" | "cleared" | null;
+  /** The history it belongs to: `clear` starts another. */
+  readonly era: object;
 }
+
+/** What one commit did to an entry: recorded it, for move 0, or undid or redid it. */
+export interface HistoryMove {
+  readonly slot: Slot;
+  readonly index: number;
+  forgotten: boolean;
+}
+
+/** Whether a move is an undo, whose commit goes from the entry's result back to its start. */
+export const undoes = (move: HistoryMove): boolean => move.index % 2 === 1;
 
 export interface History {
   readonly undoDepth: number;
@@ -34,14 +59,13 @@ export interface History {
   readonly estimatedBytes: number;
   peek(mode: "undo" | "redo"): HistoryEntry | undefined;
   /** Moves the newest entry across. The caller has checked that it exists. */
-  advance(mode: "undo" | "redo"): void;
-  /** Records an entry and returns it as stored, or undefined when limits keep nothing. */
-  record(entry: HistoryEntry): HistoryEntry | undefined;
-  /**
-   * Replaces a stored entry's records where it stands, in either stack, and
-   * returns the replacement. Undefined when the entry is no longer held.
-   */
-  amend(entry: HistoryEntry, next: HistoryEntry): HistoryEntry | undefined;
+  advance(mode: "undo" | "redo"): HistoryMove;
+  /** Records an entry, or returns undefined when limits keep nothing. */
+  record(entry: HistoryEntry): HistoryMove | undefined;
+  /** Replaces the records of a move's entry where it stands. Returns whether a stack holds it. */
+  amend(move: HistoryMove, next: HistoryEntry): boolean;
+  /** Puts an entry where it would be without the move. Returns whether that changed a stack. */
+  forget(move: HistoryMove): boolean;
   discard(direction: "undo" | "redo"): boolean;
   clear(): void;
 }
@@ -80,10 +104,29 @@ export function createHistory(options: HistoryLimits = {}): History {
     null,
     "History limits must be nonnegative safe integers",
   );
-  const past: StoredEntry[] = [];
-  const future: StoredEntry[] = [];
+  const past: Slot[] = [];
+  const future: Slot[] = [];
   const weigh = estimator();
   let estimatedBytes = 0;
+  let order = 0;
+  let era = {};
+
+  function evict(): void {
+    // One atomic edit may exceed the byte budget. Keep the newest edit intact.
+    while (past.length > 1 && (past.length > maxEntries || estimatedBytes > maxBytes)) {
+      const oldest = defined(past.shift(), "oldest entry");
+      estimatedBytes -= oldest.bytes;
+      oldest.at = null;
+    }
+  }
+  function remove(slot: Slot): boolean {
+    const stack = slot.at === "past" ? past : slot.at === "future" ? future : [];
+    const index = stack.indexOf(slot);
+    if (index < 0) return false;
+    stack.splice(index, 1);
+    estimatedBytes -= slot.bytes;
+    return true;
+  }
 
   return {
     get undoDepth() {
@@ -95,36 +138,71 @@ export function createHistory(options: HistoryLimits = {}): History {
     get estimatedBytes() {
       return estimatedBytes;
     },
-    peek: (mode) => (mode === "undo" ? past : future).at(-1),
+    peek: (mode) => (mode === "undo" ? past : future).at(-1)?.entry,
     advance(mode) {
-      if (mode === "undo") future.push(defined(past.pop(), "undo entry"));
-      else past.push(defined(future.pop(), "redo entry"));
+      const slot = defined((mode === "undo" ? past : future).pop(), mode + " entry");
+      slot.at = mode === "undo" ? "future" : "past";
+      (mode === "undo" ? future : past).push(slot);
+      return { slot, index: ++slot.moves, forgotten: false };
     },
     record(entry) {
       const bytes = maxEntries && maxBytes ? weigh(entry) : 0;
-      for (const item of future) estimatedBytes -= item.bytes;
+      for (const slot of future) {
+        estimatedBytes -= slot.bytes;
+        slot.at = "cleared";
+      }
       future.length = 0;
       if (!bytes) return undefined;
-      const stored = { ...entry, bytes };
-      past.push(stored);
+      const slot: Slot = {
+        entry,
+        bytes,
+        order: order++,
+        moves: 0,
+        forgotten: new Set(),
+        at: "past",
+        era,
+      };
+      past.push(slot);
       estimatedBytes += bytes;
-      // One atomic edit may exceed the byte budget. Keep the newest edit intact.
-      while (past.length > 1 && (past.length > maxEntries || estimatedBytes > maxBytes)) {
-        estimatedBytes -= defined(past.shift(), "oldest entry").bytes;
-      }
-      return past.includes(stored) ? stored : undefined;
+      evict();
+      return { slot, index: 0, forgotten: false };
     },
-    amend(entry, next) {
-      for (const stack of [past, future]) {
-        const index = stack.findIndex((item) => item === entry);
-        const old = stack[index];
-        if (!old) continue;
-        const stored = { ...next, bytes: weigh(next) };
-        stack[index] = stored;
-        estimatedBytes += stored.bytes - old.bytes;
-        return stored;
+    amend({ slot, forgotten }, next) {
+      if (forgotten || slot.at === null) return false;
+      const bytes = weigh(next);
+      const held = slot.at !== "cleared";
+      if (held) estimatedBytes += bytes - slot.bytes;
+      slot.entry = next;
+      slot.bytes = bytes;
+      return held;
+    },
+    forget(move) {
+      const { slot, index } = move;
+      if (move.forgotten || slot.at === null || slot.era !== era) return false;
+      move.forgotten = true;
+      // The last move left decides, so forgetting an undo below its redo moves nothing.
+      slot.forgotten.add(index);
+      while (slot.forgotten.delete(slot.moves)) slot.moves--;
+      // An undo needs a record or a redo below it, or it undid nothing.
+      let done = slot.moves % 2 === 1 ? slot.moves - 1 : slot.moves;
+      while (done >= 0 && slot.forgotten.has(done)) done -= 2;
+      if (done < 0) {
+        const held = remove(slot);
+        slot.at = null;
+        return held;
       }
-      return undefined;
+      const to = slot.moves === done ? "past" : "future";
+      if (slot.at === to || (slot.at === "cleared" && to === "future")) return false;
+      const held = remove(slot);
+      slot.at = to;
+      const stack = to === "past" ? past : future;
+      const at = stack.findIndex((other) =>
+        to === "past" ? other.order > slot.order : other.order < slot.order,
+      );
+      stack.splice(at < 0 ? stack.length : at, 0, slot);
+      estimatedBytes += slot.bytes;
+      evict();
+      return held || stack.includes(slot);
     },
     discard(direction) {
       requireEdit(
@@ -133,15 +211,17 @@ export function createHistory(options: HistoryLimits = {}): History {
         null,
         "Choose undo or redo",
       );
-      const entry = (direction === "undo" ? past : future).pop();
-      if (!entry) return false;
-      estimatedBytes -= entry.bytes;
+      const slot = (direction === "undo" ? past : future).pop();
+      if (!slot) return false;
+      estimatedBytes -= slot.bytes;
+      slot.at = null;
       return true;
     },
     clear() {
       past.length = 0;
       future.length = 0;
       estimatedBytes = 0;
+      era = {};
     },
   };
 }

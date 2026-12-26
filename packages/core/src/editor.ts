@@ -15,8 +15,8 @@ import { DataDraft, applyData, invertData, jsonEqual } from "./entity-data.ts";
 import { expectClip, expectData } from "./expect.ts";
 import { defined } from "./invariant.ts";
 import { MarkerDraft, applyMarkers, invertMarkers, rebaseMarkers } from "./markers.ts";
-import { createHistory } from "./history.ts";
-import type { HistoryEntry } from "./history.ts";
+import { createHistory, undoes } from "./history.ts";
+import type { HistoryEntry, HistoryMove } from "./history.ts";
 import { migrate, openMigrated } from "./migrate.ts";
 import { createPluginRegistry } from "./plugins.ts";
 import type { PluginRegistry } from "./plugins.ts";
@@ -453,10 +453,7 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
   // The history entry each commit recorded, or moved by undo or redo.
   // A rebased commit keeps the kind of the commit it replays, so an undo's
   // entry stays an undo's however many times it is rebased.
-  const entries = new WeakMap<
-    EditCommit,
-    { readonly entry: HistoryEntry; readonly kind: "record" | "undo" | "redo" }
-  >();
+  const entries = new WeakMap<EditCommit, HistoryMove>();
 
   // Fills in every ID a command would otherwise leave the editor to generate,
   // so the commands of a commit replay to the same IDs in another editor.
@@ -1566,27 +1563,22 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
       // Validation, conflict checks, staging and the gate finish before any observable write.
       let amended = false;
       if (moving) {
-        const kind = mode === "undo" ? "undo" : "redo";
-        history.advance(kind);
-        entries.set(result, { entry: moving, kind });
+        entries.set(result, history.advance(mode === "undo" ? "undo" : "redo"));
       } else if (rebases) {
         // The entry keeps its direction: an undo's entry redoes the inverse.
-        const link = entries.get(rebases);
-        const stored =
-          link &&
-          history.amend(
-            link.entry,
-            link.kind === "undo"
+        const move = entries.get(rebases);
+        if (move) {
+          amended = history.amend(
+            move,
+            undoes(move)
               ? entryOf(staged.backward, staged.forward)
               : entryOf(staged.forward, staged.backward),
           );
-        if (link && stored) {
-          entries.set(result, { entry: stored, kind: link.kind });
-          amended = true;
+          entries.set(result, move);
         }
       } else if (policy === "record") {
         const stored = history.record(entryOf(staged.forward, staged.backward));
-        if (stored) entries.set(result, { entry: stored, kind: "record" });
+        if (stored) entries.set(result, stored);
       }
       recount(delta);
       rules = nextRules;
@@ -1818,10 +1810,16 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
         if (removed) notify(null, true);
         return removed;
       },
+      forget(commit) {
+        const move = entries.get(commit);
+        const moved = move !== undefined && history.forget(move);
+        if (moved) notify(null, true);
+        return moved;
+      },
       clear() {
-        if (history.undoDepth + history.redoDepth === 0) return;
+        const held = history.undoDepth + history.redoDepth > 0;
         history.clear();
-        notify(null, true);
+        if (held) notify(null, true);
       },
     },
     subscribe(select, listen) {

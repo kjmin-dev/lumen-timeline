@@ -46,7 +46,7 @@ The same sequencer object serves each arrangement. The host picks one.
 | Peers                | one peer, chosen by the host         | WebRTC data channel      | The host decides who leads and what happens when the leader leaves.       |
 | Host server          | the host's process                   | WebSocket, HTTP or other | The host wraps the sequencer in its own server and storage.               |
 
-When the sequencer changes, the new one starts from the highest revision any editor reports. Entries never differ between editors, since one sequencer issued them, so the longest confirmed log is complete up to its end. Each entry names its actor and sequence number, so the new sequencer rebuilds the per-actor counts it needs to ignore a resent transaction from the log itself.
+When the sequencer changes, the new one starts from the highest revision any editor reports. Entries never differ between editors, since one sequencer issued them, so the longest confirmed log is complete up to its end. _A sequencer restored from older state breaks that, so entries now carry names, and a session that holds others starts over from a snapshot._ Each entry names its actor and sequence number, so the new sequencer rebuilds the per-actor counts it needs to ignore a resent transaction from the log itself.
 
 ## Confirmation policy
 

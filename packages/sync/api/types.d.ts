@@ -24,6 +24,8 @@ export interface SnapshotMessage {
     readonly actors: ActorTable;
     /** The actor's last processed sequence number. */
     readonly n: number;
+    /** The `id` of the entry that made `revision`. Absent from a sequencer that names none. */
+    readonly last?: string | undefined;
 }
 /** The accepted entries the editor lacked came first; it is now current. */
 export interface JoinedMessage {
@@ -31,6 +33,8 @@ export interface JoinedMessage {
     readonly actor: string;
     readonly revision: number;
     readonly n: number;
+    /** The `id` of the entry that made `revision`: a session that holds another starts over. */
+    readonly last?: string | undefined;
 }
 /** A hello for another project. */
 export interface RefusedMessage {
@@ -51,6 +55,12 @@ export interface AcceptedMessage {
     readonly actor: string;
     readonly n: number;
     readonly commands: readonly EditCommand[];
+    /**
+     * Names this entry, and `after` the one it follows. A revision is only a count: a sequencer
+     * restored from an older state issues the same ones again for other entries, whose names differ.
+     */
+    readonly id?: string | undefined;
+    readonly after?: string | undefined;
 }
 /** The transaction did not fit. `unchanged` when it would have changed nothing. */
 export interface RejectedMessage {
@@ -80,6 +90,8 @@ export interface SequencerState {
     readonly actors: ActorTable;
     /** Accepted entries up to `project.revision`, oldest first. */
     readonly log: readonly AcceptedMessage[];
+    /** The `id` of the entry that made `project.revision`. */
+    readonly last?: string | undefined;
 }
 /** A submitted transaction, as the host's review sees it before it applies. */
 export interface Submission {

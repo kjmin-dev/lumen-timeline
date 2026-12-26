@@ -395,3 +395,155 @@ test("a large ignored batch updates only data selectors once, while toolbar cont
   pass(e.dispatch(move("a", 1)));
   assert.equal(depths.length, 5);
 });
+
+test("forgetting a commit leaves history as if it had not happened", () => {
+  const e = createEditor({ project });
+  const states: [number, number][] = [];
+  e.history.subscribe(({ undoDepth, redoDepth }) => states.push([undoDepth, redoDepth]));
+  const [a, b, c] = ["a", "b", "c"].map((id) => commit(e.dispatch(set(id, "k", 1))));
+  assert.ok(a && b && c);
+  const depths = () => [e.history.undoDepth, e.history.redoDepth];
+  /** The clips whose data undo takes back in turn, and then redo brings back. */
+  const undone = () => {
+    const order: string[] = [];
+    while (e.history.canUndo) order.push(commit(e.history.undo()).dataPatches[0]?.id ?? "");
+    return order;
+  };
+  const before = e.getSnapshot();
+  states.length = 0;
+
+  // A recorded entry goes from under newer ones, once, and only history says so.
+  const bytes = e.history.estimatedBytes;
+  assert.equal(e.history.forget(b), true);
+  assert.equal(e.history.forget(b), false);
+  assert.equal(e.getSnapshot(), before);
+  assert.deepEqual(states, [[2, 0]]);
+  assert.ok(e.history.estimatedBytes < bytes);
+
+  // An undo's entry returns to its place, here below one that is done.
+  const undoC = commit(e.history.undo());
+  const undoA = commit(e.history.undo());
+  assert.deepEqual(depths(), [0, 2]);
+  assert.equal(e.history.forget(undoC), true);
+  assert.equal(e.history.forget(undoA), true);
+  assert.deepEqual(depths(), [2, 0]);
+  // The document still lacks both. Put back as the host would, it is undone in order.
+  commit(e.dispatch([set("a", "k", 1), set("c", "k", 1)], ignore));
+  assert.deepEqual(undone(), ["c", "a"]);
+
+  // A redo's entry returns to redo, below the ones undone after it.
+  const redoA = commit(e.history.redo());
+  assert.deepEqual(depths(), [1, 1]);
+  assert.equal(e.history.forget(redoA), true);
+  assert.deepEqual(depths(), [0, 2]);
+  assert.equal(commit(e.dispatch(remove("a", "k"), ignore)).history, "ignore");
+  assert.equal(commit(e.history.redo()).dataPatches[0]?.id, "a");
+  assert.equal(commit(e.history.redo()).dataPatches[0]?.id, "c");
+});
+
+test("forgetting some moves of an entry leaves it where the others put it", () => {
+  const start = () => {
+    const e = createEditor({ project });
+    const done = commit(e.dispatch(set("a", "k", 1)));
+    const undo = commit(e.history.undo());
+    const redo = commit(e.history.redo());
+    return { e, done, undo, redo, depths: () => [e.history.undoDepth, e.history.redoDepth] };
+  };
+  // The redo follows an undo that did not happen: it changed nothing, whichever goes first.
+  for (const last of [false, true]) {
+    const { e, undo, redo, depths } = start();
+    assert.equal(e.history.forget(last ? redo : undo), last);
+    assert.deepEqual(depths(), last ? [0, 1] : [1, 0]);
+    assert.equal(e.history.forget(last ? undo : redo), last);
+    assert.deepEqual(depths(), [1, 0]);
+  }
+  // Without the record, the redo still did it. Without either, there is nothing to undo or redo.
+  const { e, done, undo, redo, depths } = start();
+  assert.equal(e.history.forget(done), false);
+  assert.deepEqual(depths(), [1, 0]);
+  assert.equal(e.history.forget(redo), true);
+  assert.deepEqual(depths(), [0, 0]);
+  assert.equal(e.history.forget(undo), false);
+  // An undone entry goes from redo with its record, and its undo does not bring it back.
+  const twice = commit(e.dispatch(set("b", "k", 1)));
+  const back = commit(e.history.undo());
+  assert.equal(e.history.forget(twice), true);
+  assert.equal(e.history.forget(back), false);
+  assert.deepEqual(depths(), [0, 0]);
+  // Moves after a forgotten one count on from where the entry stands.
+  const next = start();
+  next.e.history.forget(next.redo);
+  commit(next.e.dispatch(remove("a", "k"), ignore));
+  const again = commit(next.e.history.redo());
+  assert.equal(next.e.history.forget(next.redo), false);
+  assert.deepEqual(next.depths(), [1, 0]);
+  assert.equal(next.e.history.forget(again), true);
+  assert.deepEqual(next.depths(), [0, 1]);
+});
+
+test("an entry cleared from redo returns when its undo is forgotten, unless history let go of it", () => {
+  const edit = (e: ReturnType<typeof createEditor>, id: string) =>
+    commit(e.dispatch(set(id, "k", 1)));
+  const e = createEditor({ project, history: { maxEntries: 3 } });
+  edit(e, "a");
+  edit(e, "b");
+  const undo = commit(e.history.undo());
+  edit(e, "c");
+  assert.deepEqual([e.history.undoDepth, e.history.redoDepth], [2, 0]);
+  assert.equal(e.history.forget(undo), true);
+  commit(e.dispatch(set("b", "k", 1), ignore));
+  const order = [0, 1, 2].map(() => commit(e.history.undo()).dataPatches[0]?.id);
+  assert.deepEqual(order, ["c", "b", "a"]);
+
+  // Back in a full history, the oldest entry makes room. One older than all is not kept.
+  const full = createEditor({ project, history: { maxEntries: 2 } });
+  edit(full, "a");
+  const first = commit(full.history.undo());
+  edit(full, "b");
+  const second = commit(full.history.undo());
+  edit(full, "c");
+  assert.equal(full.history.forget(second), true);
+  assert.equal(full.history.undoDepth, 2);
+  assert.equal(full.history.forget(first), false);
+  assert.equal(full.history.undoDepth, 2);
+
+  // What a host dropped, or an editor it disposed of, stays gone.
+  for (const drop of ["discard", "clear", "clear when empty", "dispose"] as const) {
+    const host = createEditor({ project });
+    edit(host, "a");
+    const back = commit(host.history.undo());
+    if (drop === "discard") host.history.discard("redo");
+    else if (drop === "clear") host.history.clear();
+    else if (drop === "dispose") host.dispose();
+    else {
+      edit(host, "b");
+      host.history.discard("undo");
+      host.history.clear();
+    }
+    assert.equal(host.history.forget(back), false, drop);
+    assert.equal(host.history.undoDepth + host.history.redoDepth, 0, drop);
+  }
+  // Nor does it know an ignored commit, or another editor's.
+  const other = createEditor({ project });
+  assert.equal(other.history.forget(commit(other.dispatch(set("a", "k", 1), ignore))), false);
+  assert.equal(other.history.forget(undo), false);
+});
+
+test("a rebased commit is forgotten as the one it replays", () => {
+  const e = createEditor({ project });
+  const edit = commit(e.dispatch(move("b", 1)));
+  const undo = commit(e.history.undo());
+  commit(e.dispatch(set("x", "k", 1)));
+  // Rebuilt on another document, the cleared entry takes the replay's records.
+  const other = createEditor({ project });
+  commit(other.dispatch(set("other", "k", 1)));
+  commit(e.replace(other.getSnapshot()));
+  const moved = commit(e.dispatch(edit.commands, { rebases: edit }));
+  const back = commit(e.dispatch(undo.commands, { rebases: undo }));
+  assert.equal(e.history.undoDepth, 1);
+  assert.equal(e.history.forget(back), true);
+  assert.equal(e.history.forget(undo), false, "one move, whichever commit names it");
+  assert.equal(e.history.undoDepth, 2);
+  assert.equal(e.history.forget(moved), true);
+  assert.equal(e.history.undoDepth, 1);
+});
