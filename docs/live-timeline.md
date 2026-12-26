@@ -45,6 +45,7 @@ mountTimeline(element, { editor, transport });
 - **Sound.** `setMuted` and `setPaused` drive the player's signals. The transport mutes the outgoing source before unmuting the incoming one.
 - **Stalls.** `@moq/watch` cannot recover from a silent or failed decoder, so the edge restarts after 3 s without a frame while playing, visible, and connected to a live broadcast. Repeated failures back off 2× up to 30 s. `edge.restarts()` returns the count. Use `watchStall` for other players.
 - **WebSocket.** Falls back to WebSocket where QUIC is blocked. `WebSocketStream` is removed while an edge is open to avoid a Chromium 156–159 crash when a peer disconnects mid-write; `edge.close()` restores it.
+- **Protocol in Chromium.** Chromium (151–162 tested) can crash the page when a relay goes away under a `moq-lite` session over WebTransport. Relay restarts under test crashed 6–27% of pages over `moq-lite` and about 1 in 2,000 over `moq-transport`, so the edge asks for `moq-transport` first there, on a connection of its own. A relay that speaks only `moq-lite` still works, at the higher rate. Only a fixed Chromium, or WebSocket, rules the crash out. `moq-transport` starts with a larger buffer ([Latency](#latency)).
 
 ## The recording
 
@@ -152,7 +153,7 @@ The response returns the clip object path, `start`, `end`, fragment list, and au
 
 `createLatencyMeter({ subscribe, publishedAt })` reports median and p95 publish-to-draw latency over the latest 1,800 frames. `edge.publishedAt()` reads the publisher's catalog clock for the frame on screen. `estimateClockOffset(new URL("/api/time", api))` measures viewer-to-server clock offset within half the fastest RTT (leaving only server-to-publisher drift).
 
-`npm run verify:live-latency` runs against a local relay (shared clock) and confirms catalog timestamps match publisher hand-over within 6 ms.
+`npm run verify:live-latency` runs against a local relay (shared clock) and confirms the catalog clock is within two frames of the first frame's hand-over to the publisher.
 
 | Relay                      | Engine   | Wire         | Protocol         | Frames | Median | p95    |
 | -------------------------- | -------- | ------------ | ---------------- | ------ | ------ | ------ |
@@ -161,7 +162,7 @@ The response returns the clip object path, `start`, `end`, fragment list, and au
 
 From publisher hand-over to draw animation frame on a 4-core Linux container with headless Chromium (excludes encoding and display). Cloudflare's relay and Safari are unmeasured.
 
-The 80 ms delta is `@moq/watch`'s jitter buffer: `moq-lite` reports RTT so it holds `max(20 ms, 1.25 × RTT)`; `moq-transport` reports none so it holds 100 ms. Override with `createMoqEdge({ delay })` (ms).
+The 80 ms delta is `@moq/watch`'s jitter buffer: `moq-lite` reports RTT so it holds `max(20 ms, 1.25 × RTT)`; `moq-transport` reports none so it holds 100 ms. Override with `createMoqEdge({ delay })` (ms). Since the edge asks for `moq-transport` first in Chromium, the `moq-lite` row is what `@moq/watch` does by itself; draft 22, which `moq-relay` picks now, measures the same as draft 18.
 
 ## Over draft 18 of the IETF's transport
 
@@ -177,7 +178,7 @@ Each trace spawns its own relay, fixture, recorder, and server and accepts `chro
 | `npm run verify:live-growth`   | Synthetic 2-hour recording grows under a following view ([timeline guide](vanilla-timeline.md#a-live-transport)).                                                                                                                                         |
 | `npm run verify:live-past`     | 100 seeded seeks + 40 seeks to evicted media show only prior or target frame; 40 bursts of 5 seeks settle on the last; 100 seeded source/seek switches with stalled requests never double-play audio and keep the presented source audible while playing. |
 | `npm run verify:live-recovery` | Relay drops and restarts while following and after panning: keeps selection/position, resumes live, and matches recording holes 1:1 with index gaps.                                                                                                      |
-| `npm run verify:live-faults`   | Silent and failed decoders recover in a few seconds with one restart each; WebSocket survives 3 dropped connections without `WebSocketStream`.                                                                                                            |
+| `npm run verify:live-faults`   | Silent and failed decoders recover in a few seconds with one restart each; WebSocket survives 3 dropped connections without `WebSocketStream`; 6 pages survive 12 drops over WebTransport (Chromium).                                                     |
 | `npm run verify:live-holes`    | Playback crosses 3 s and 11 s holes, seeks into them land after them, and playback resumes when recording does, with and without sound.                                                                                                                   |
 | `npm run verify:live-clips`    | 3 marked ranges: cut aligns to keyframe, clip starts on that frame, duration matches fragment sum, audio aligns within 1 AAC frame, clip mounts on timeline.                                                                                              |
 | `npm run verify:live-latency`  | Publish-to-draw latency and catalog clock vs. publisher hand-over (CI also tests `moq-transport-18`).                                                                                                                                                     |

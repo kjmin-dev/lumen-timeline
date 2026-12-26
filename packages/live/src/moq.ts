@@ -80,11 +80,39 @@ function hideWebSocketStream(): () => void {
 }
 
 /**
+ * All that `@moq/net` speaks over WebTransport, which a relay picks the first it knows from:
+ * the drafts of `moq-transport` ahead of `moq-lite`, where `@moq/net` puts them behind.
+ */
+const DRAFTS_FIRST = [
+  ...[22, 21, 20, 19, 18, 17, 16, 15].map((draft) => `moqt-${draft}`),
+  "moq-lite-06",
+  "moq-lite-05",
+  "moq-lite-04",
+  "moq-lite-03",
+  "moql",
+];
+
+/**
+ * What the connection offers over WebTransport, or `undefined` for the order
+ * of `@moq/net`. Chromium, in every version tried from 151 to 162, can crash
+ * the page when a relay that goes away ends its session while a stream still
+ * waits for data. Relay restarts under test crashed 6 to 27 pages in a hundred
+ * over `moq-lite` and one in some 2,000 over `moq-transport`, so there
+ * `moq-lite` is left to relays that speak nothing else. The defect is the
+ * browser's, in `IncomingStream::ProcessClose`, and a page cannot rule it out.
+ */
+function webTransportOptions(): { protocols: string[] } | undefined {
+  // Every Chromium browser says so, headless ones too. Those on iOS are WebKit, and do not.
+  return /Chrome\//.test(navigator.userAgent) ? { protocols: DRAFTS_FIRST } : undefined;
+}
+
+/**
  * Plays a broadcast at its live edge with `@moq/watch` and presents the media
  * timestamp of the frame the player last drew, which it reports as
  * `renderer.out.timestamp` in the same animation frame as the drawing. The page
  * has no `WebSocketStream` while an edge is open: Chromium's crashes the page
- * when a connection over it drops.
+ * when a connection over it drops. In Chromium the connection prefers
+ * `moq-transport` to `moq-lite`, for the same reason, and is the edge's own.
  */
 export function createMoqEdge(options: MoqEdgeOptions): MoqEdge {
   const { Signals, Net } = Watch;
@@ -93,7 +121,12 @@ export function createMoqEdge(options: MoqEdgeOptions): MoqEdge {
   const address = new Signals.Signal<URL | undefined>(options.url);
   const enabled = new Signals.Signal(true);
   const showWebSocketStream = hideWebSocketStream();
-  const connection = new Net.Connection({ url: address, enabled: true });
+  const webtransport = webTransportOptions();
+  const connection = new Net.Connection({
+    url: address,
+    enabled: true,
+    ...(webtransport && { webtransport }),
+  });
   const player = new Watch.Player({
     origin: connection.origin,
     probe: connection.probe,
