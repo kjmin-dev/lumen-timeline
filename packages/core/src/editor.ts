@@ -44,6 +44,7 @@ import {
   clipReach,
   contentAt,
   contentLength,
+  fitContentIn,
   rateOf,
   splitClip,
   timelineLength,
@@ -250,6 +251,14 @@ function retimed(clip: Clip, command: RetimeCommand): Clip | undefined {
       "Duration must be a positive tick count",
     );
     rate = length === clip.duration ? from : settle((from * clip.duration) / length);
+  }
+  // The clip covered no more than its content bounds, so only rounding can take
+  // it past them. A length that follows gives up its last tick, and a rate that
+  // follows is the one that ends at the bound.
+  const room = clip.contentBounds && clip.contentBounds.end - clip.contentIn;
+  if (room !== undefined && rate !== 1 && contentLength(length, rate) > room) {
+    if (command.rate !== undefined) length--;
+    else rate = room / length;
   }
   if (rate === from && length === clip.duration) return undefined;
   const next: Mutable<Clip> = {
@@ -944,7 +953,11 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
                   ...clip,
                   start: clip.start + command.delta,
                   duration: clip.duration - command.delta,
-                  contentIn: contentAt(clip, clip.start + command.delta),
+                  contentIn: fitContentIn(
+                    clip,
+                    contentAt(clip, clip.start + command.delta),
+                    clip.duration - command.delta,
+                  ),
                 },
               ]
             : [{ ...clip, duration: clip.duration + command.delta }];
@@ -989,7 +1002,16 @@ export function createEditor({ project, history: limits, actor, plugins }: Edito
         const [leftRaw, rightRaw] =
           clip.open === true
             ? splitOpen(clip, at, rightId, atContent ?? contentAt(clip, at), activeRules.minimum)
-            : splitClip(clip, at, rightId, atContent);
+            : splitClip(
+                clip,
+                at,
+                rightId,
+                fitContentIn(
+                  clip,
+                  atContent ?? contentAt(clip, at),
+                  clip.start + clip.duration - at,
+                ),
+              );
         if (Object.keys(clip.extensions ?? {}).length) {
           const splitExt = registry.split(clip, leftRaw, rightRaw, at);
           const withExt = (half: Clip, ext: JsonObject | undefined): Clip => {

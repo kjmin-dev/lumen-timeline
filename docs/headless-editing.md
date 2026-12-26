@@ -197,7 +197,7 @@ contentEnd(right); // Its last content position: contentIn + duration × rate.
 
 - **Retime.** `retimeClip({ clipId, rate | duration, anchor? })` preserves content span and adjusts timeline length. `anchor` defaults to `"start"` (moves end); `"end"` moves start. No-ops return `unchanged`. Supported in preview.
 - **Other edits.** Move preserves `rate`. Trim moves the content edge at the clip's rate. Split copies `rate`, starting the right half at the cut's content position; recording `atContent` replays accurately after concurrent retimes.
-- **Rounding.** Non-1 rates round timeline-to-content to the nearest tick (half away from zero); `contentAt(clip, tick)` matches the editor and planner. Left-trimming can shift content end by 1 tick (1/5880 sample at 48 kHz). Rate 1 is exact.
+- **Rounding.** Non-1 rates round timeline-to-content to the nearest tick (half away from zero); `contentAt(clip, tick)` matches the editor and planner. Left-trimming can shift content end by 1 tick (1/5880 sample at 48 kHz). Where rounding alone would pass `contentBounds`, split and left trim shift the content start by that tick, and retime drops the last timeline tick. Rate 1 is exact.
 - **Validation.** Load and `addClip` omit rate `1`. `invalid-rate` rejects out-of-range/non-number rates, both or neither of `rate`/`duration`, and durations that push `rate` out of range. `contentBounds` checks content end at clip rate (`source-bounds`).
 - **History.** Non-1 placement replays atomically (start, duration, contentIn, rate): undoing a retime after an unrelated move returns `history-conflict`. `clipFieldChanges` reports `fields.rate`.
 

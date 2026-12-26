@@ -1,4 +1,4 @@
-import type { Clip, Tick } from "./types.ts";
+import type { Clip, ContentBounds, Tick } from "./types.ts";
 export declare const TICKS_PER_SECOND = 282240000;
 /** The longest project and the furthest source position: seven days of ticks. */
 export declare const MAX_TICK: number;
@@ -50,6 +50,18 @@ export type ClipWindow = Pick<Clip, "start" | "duration" | "contentIn"> & {
 };
 /** The content position a clip plays at timeline tick `tick`. */
 export declare function contentAt(clip: ClipWindow, tick: Tick): Tick;
+/**
+ * The content position a cut or a left trim starts a clip of `duration` at,
+ * near `contentIn`. With a rate, the content before and after a cut round
+ * apart and can add up to a little more than the clip covered. The start gives
+ * way by that much, so the end stays within the clip's `contentBounds`, and
+ * trimming back out by the same length may then miss the start of the bounds by
+ * the same tick. A start further out than that is left for validation to reject.
+ */
+export declare function fitContentIn(clip: {
+    readonly rate?: number | undefined;
+    readonly contentBounds?: ContentBounds;
+}, contentIn: Tick, duration: Tick): Tick;
 /** A clip's content end: the content position at its timeline end. */
 export declare function contentEnd(clip: ClipWindow): Tick;
 /** A take's source mapping and availability, normalized to project ticks. */
