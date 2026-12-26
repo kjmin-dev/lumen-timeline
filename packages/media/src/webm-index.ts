@@ -8,6 +8,7 @@ import {
   ContainerError,
   entry,
   flacPacketSamples,
+  jitter,
   mergeByteRanges,
   opusPacketSamples,
   parseFlacStreamInfo,
@@ -42,14 +43,39 @@ const ID_CUES = 0x1c53bb6b;
 const ID_CUE_POINT = 0xbb;
 const ID_CUE_TIME = 0xb3;
 const ID_CUE_TRACK_POSITIONS = 0xb7;
-const ID_CUE_TRACK = 0xf7;
 const ID_CUE_CLUSTER_POSITION = 0xf1;
 const ID_CLUSTER = 0x1f43b675;
+const ID_TAGS = 0x1254c367;
+const ID_CHAPTERS = 0x1043a770;
+const ID_ATTACHMENTS = 0x1941a469;
+const ID_CRC32 = 0xbf;
+const ID_VOID = 0xec;
 const ID_CLUSTER_TIMESTAMP = 0xe7;
 const ID_SIMPLE_BLOCK = 0xa3;
 const ID_BLOCK_GROUP = 0xa0;
 const ID_BLOCK = 0xa1;
 const ID_DISCARD_PADDING = 0x75a2;
+
+/** Elements that end a Cluster of unknown size, because only a Segment holds them. */
+const segmentLevel: ReadonlySet<number> = new Set([
+  ID_CLUSTER,
+  ID_CUES,
+  ID_SEEK_HEAD,
+  ID_INFO,
+  ID_TRACKS,
+  ID_TAGS,
+  ID_CHAPTERS,
+  ID_ATTACHMENTS,
+  ID_EBML,
+  ID_SEGMENT,
+]);
+
+/** A stretch between two indexed clusters longer than this is searched for one in between. */
+const longRange = 1024 * 1024;
+/** Bytes read at a time to look for a cluster. */
+const searchWindow = 256 * 1024;
+/** Stretches read back from the end of the file for the track's last packet. */
+const endSearches = 16;
 
 const utf8 = new TextDecoder();
 
@@ -339,31 +365,87 @@ function parseBlock(
   return { timestamp: clusterTs + relative, discardPaddingNs, frames };
 }
 
-function parseClusterBlocks(bytes: Uint8Array, trackId: number): RawBlock[] {
-  const el = readElement(bytes, 0, bytes.byteLength);
-  if (!el || el.id !== ID_CLUSTER) throw new ContainerError("Expected WebM Cluster");
-  let clusterTs = 0;
+/**
+ * The track's blocks in a stretch of the Segment that starts at a Cluster. A
+ * Cluster of unknown size ends where the next Segment-level element starts.
+ * With `partial`, a stretch cut short gives the blocks before the cut.
+ */
+function parseBlocks(bytes: Uint8Array, trackId: number, partial = false): RawBlock[] {
   const blocks: RawBlock[] = [];
-  for (const child of children(bytes, el.start, el.end)) {
-    if (child.id === ID_CLUSTER_TIMESTAMP) {
-      clusterTs = readUint(bytes, child.start, child.end);
-    } else if (child.id === ID_SIMPLE_BLOCK) {
-      const parsed = parseBlock(bytes, child.start, child.end, clusterTs, trackId, 0);
-      if (parsed) blocks.push(parsed);
-    } else if (child.id === ID_BLOCK_GROUP) {
-      let blockEl: Element | null = null;
-      let discard = 0;
-      for (const item of children(bytes, child.start, child.end)) {
-        if (item.id === ID_BLOCK) blockEl = item;
-        else if (item.id === ID_DISCARD_PADDING) discard = readInt(bytes, item.start, item.end);
+  const limit = bytes.byteLength;
+  let at = 0;
+  try {
+    while (at < limit) {
+      const el = readElement(bytes, at, limit);
+      if (!el) break;
+      if (at === 0 && el.id !== ID_CLUSTER) throw new ContainerError("Expected WebM Cluster");
+      if (el.id === ID_EBML || el.id === ID_SEGMENT)
+        throw new ContainerError("WebM file with more than one Segment");
+      if (el.id !== ID_CLUSTER) {
+        at = el.end;
+        continue;
       }
-      if (blockEl) {
-        const parsed = parseBlock(bytes, blockEl.start, blockEl.end, clusterTs, trackId, discard);
-        if (parsed) blocks.push(parsed);
+      let clusterTs = 0;
+      at = el.start;
+      while (at < el.end) {
+        const child = readElement(bytes, at, el.end);
+        if (!child || (el.unknownSize && segmentLevel.has(child.id))) break;
+        if (child.id === ID_CLUSTER_TIMESTAMP) {
+          clusterTs = readUint(bytes, child.start, child.end);
+        } else if (child.id === ID_SIMPLE_BLOCK) {
+          const parsed = parseBlock(bytes, child.start, child.end, clusterTs, trackId, 0);
+          if (parsed) blocks.push(parsed);
+        } else if (child.id === ID_BLOCK_GROUP) {
+          let blockEl: Element | null = null;
+          let discard = 0;
+          for (const item of children(bytes, child.start, child.end)) {
+            if (item.id === ID_BLOCK) blockEl = item;
+            else if (item.id === ID_DISCARD_PADDING) discard = readInt(bytes, item.start, item.end);
+          }
+          if (blockEl) {
+            const { start, end } = blockEl;
+            const parsed = parseBlock(bytes, start, end, clusterTs, trackId, discard);
+            if (parsed) blocks.push(parsed);
+          }
+        }
+        at = child.end;
       }
     }
+  } catch (error) {
+    if (!partial || !(error instanceof ContainerError)) throw error;
   }
   return blocks;
+}
+
+interface ClusterHeader {
+  /** Its end relative to its start, or null for an unknown size. */
+  readonly size: number | null;
+  /** The Cluster's Timestamp in Segment ticks. */
+  readonly timestamp: number;
+}
+
+/** The Cluster header at `at`, or null when the bytes there are not one, or not all of one. */
+function clusterHeader(bytes: Uint8Array, at: number): ClusterHeader | null {
+  try {
+    const id = readVint(bytes, at, true);
+    if (id.value !== ID_CLUSTER) return null;
+    const size = readVint(bytes, at + id.length, false);
+    let child = at + id.length + size.length;
+    for (let n = 0; n < 4; n++) {
+      const el = readElement(bytes, child, bytes.byteLength);
+      if (!el || el.unknownSize) return null;
+      if (el.id === ID_CLUSTER_TIMESTAMP)
+        return {
+          size: size.unknown ? null : id.length + size.length + size.value,
+          timestamp: readUint(bytes, el.start, el.end),
+        };
+      if (el.id !== ID_CRC32 && el.id !== ID_VOID) return null;
+      child = el.end;
+    }
+  } catch {
+    // Bytes that only look like a Cluster.
+  }
+  return null;
 }
 
 function frameDurationSamples(frame: Uint8Array, track: WebmTrackMeta): number {
@@ -373,13 +455,18 @@ function frameDurationSamples(frame: Uint8Array, track: WebmTrackMeta): number {
   return 1024;
 }
 
+/** A stretch of the Segment from one indexed Cluster to the next, or to the end. */
 interface ClusterRef {
   readonly offset: number;
   readonly end: number;
   /** Cue/Cluster timestamp in Segment ticks. */
   readonly timestamp: number;
-  /** Exact or estimated media start sample (at track.sampleRate). */
-  mediaStart: number;
+  /** The timestamp as a media sample. The track's packets here start near it. */
+  readonly mediaStart: number;
+  /** Where the track's first packet here starts, once a read has followed on to it. */
+  start: number | null;
+  /** Whether a search found no other cluster inside. */
+  whole: boolean;
 }
 
 /** Reads an EBML element header at `at` and returns its header + full byte range. */
@@ -428,6 +515,18 @@ async function readSpanBytes(
   return readExact(source, start, end, signal);
 }
 
+/** The payload size an element at `at` declares, or null when it is unknown. */
+function declaredSize(
+  unknown: boolean,
+  bytes: Uint8Array,
+  base: number,
+  at: number,
+): number | null {
+  if (unknown) return null;
+  const id = readVint(bytes, at - base, true);
+  return readVint(bytes, at - base + id.length, false).value;
+}
+
 /** Opens a WebM or Matroska audio track as a `ContainerTrack`. */
 export async function openWebmTrack(
   source: ByteRangeSource,
@@ -449,7 +548,10 @@ export async function openWebmTrack(
   buf = segment.buf;
   base = segment.base;
   const segStart = segment.dataStart;
-  const segEnd = segment.end;
+  const declared = declaredSize(segment.unknownSize, buf, base, ebml.end);
+  if (source.size !== undefined && declared !== null && segStart + declared > source.size)
+    throw new ContainerError("Truncated WebM file");
+  let segEnd = segment.end;
 
   // 2. Walk Segment top-level elements before the first Cluster to read SeekHead, Info, Tracks.
   const seekPositions = new Map<number, number>();
@@ -526,6 +628,18 @@ export async function openWebmTrack(
   if (!track) throw new ContainerError("WebM file without Tracks");
   const selectedTrack = track;
 
+  if (firstClusterOffset < 0) throw new ContainerError("WebM file contains no clusters");
+  if (segEnd === Number.MAX_SAFE_INTEGER) {
+    // Neither the source nor the Segment says where the file ends: read on until it does.
+    let at = Math.max(firstClusterOffset, initialHead.byteLength);
+    for (;;) {
+      const chunk = asBytes(await source.read(at, at + searchWindow, signal));
+      at += chunk.byteLength;
+      if (chunk.byteLength < searchWindow) break;
+    }
+    segEnd = at;
+  }
+
   // 3. Build cluster index from Cues (preferred) or a Cluster header walk.
   let cuesElOffset = cuesOffset;
   let cuesElEnd = cuesEnd;
@@ -544,54 +658,45 @@ export async function openWebmTrack(
     }
   }
 
-  const clusters: ClusterRef[] = [];
+  let clusters: ClusterRef[] = [];
+  const samplesPerTick = (timestampScale * selectedTrack.sampleRate) / 1e9;
+  const refOf = (offset: number, end: number, timestamp: number): ClusterRef => ({
+    offset,
+    end,
+    timestamp,
+    mediaStart: Math.max(0, Math.round(timestamp * samplesPerTick)),
+    start: null,
+    whole: false,
+  });
   if (cuesElOffset >= 0 && cuesElEnd > cuesElOffset) {
     const cuesBytes = await readSpanBytes(source, cuesElOffset, cuesElEnd, buf, base, signal);
-    const matching: { offset: number; timestamp: number }[] = [];
-    const fallback: { offset: number; timestamp: number }[] = [];
+    const cued: { offset: number; timestamp: number }[] = [];
     for (const point of children(cuesBytes, 0, cuesBytes.byteLength)) {
       if (point.id !== ID_CUE_POINT) continue;
       let cueTime = 0;
       for (const item of children(cuesBytes, point.start, point.end)) {
         if (item.id === ID_CUE_TIME) cueTime = readUint(cuesBytes, item.start, item.end);
         else if (item.id === ID_CUE_TRACK_POSITIONS) {
-          let cueTrack = 0;
-          let pos = -1;
           for (const field of children(cuesBytes, item.start, item.end)) {
-            if (field.id === ID_CUE_TRACK) cueTrack = readUint(cuesBytes, field.start, field.end);
-            else if (field.id === ID_CUE_CLUSTER_POSITION)
-              pos = readUint(cuesBytes, field.start, field.end);
-          }
-          if (pos >= 0) {
-            const ref = { offset: segStart + pos, timestamp: cueTime };
-            if (cueTrack === selectedTrack.trackId) matching.push(ref);
-            fallback.push(ref);
+            if (field.id !== ID_CUE_CLUSTER_POSITION) continue;
+            const offset = segStart + readUint(cuesBytes, field.start, field.end);
+            // Cues of every track help, since each names a cluster.
+            if (offset > firstClusterOffset && offset < segEnd)
+              cued.push({ offset, timestamp: cueTime });
           }
         }
       }
     }
-    const chosen = matching.length ? matching : fallback;
-    chosen.sort((a, b) => a.offset - b.offset);
-    // Deduplicate clusters that have several cue points.
-    const unique: { offset: number; timestamp: number }[] = [];
-    for (const ref of chosen) {
-      if (unique.at(-1)?.offset === ref.offset) continue;
-      unique.push(ref);
-    }
-    const clusterLimit =
-      cuesStartByte > (unique.at(-1)?.offset ?? 0) ? Math.min(cuesStartByte, segEnd) : segEnd;
-    for (let i = 0; i < unique.length; i++) {
-      const current = unique[i];
-      if (!current) continue;
-      const nextOffset = unique[i + 1]?.offset ?? clusterLimit;
-      clusters.push({
-        offset: current.offset,
-        end: nextOffset,
-        timestamp: current.timestamp,
-        mediaStart: 0,
-      });
-    }
-  } else if (firstClusterOffset >= 0) {
+    // Cues need not name every cluster, nor the first.
+    cued.push({ offset: firstClusterOffset, timestamp: 0 });
+    cued.sort((a, b) => a.offset - b.offset || a.timestamp - b.timestamp);
+    const unique = cued.filter((ref, i) => ref.offset !== cued[i - 1]?.offset);
+    const lastOffset = unique.at(-1)?.offset ?? 0;
+    const limit = cuesStartByte > lastOffset ? Math.min(cuesStartByte, segEnd) : segEnd;
+    clusters = unique.map((ref, i) =>
+      refOf(ref.offset, unique[i + 1]?.offset ?? limit, ref.timestamp),
+    );
+  } else {
     // Fallback when a WebM has no Cues: walk Cluster headers skipping their payloads.
     let at = firstClusterOffset;
     while (at < segEnd) {
@@ -600,167 +705,160 @@ export async function openWebmTrack(
       buf = el.buf;
       base = el.base;
       if (el.id === ID_CLUSTER) {
-        const probe = await readSpanBytes(
-          source,
-          el.dataStart,
-          Math.min(el.dataStart + 32, el.end),
-          buf,
-          base,
-          signal,
-        );
-        let ts = 0;
-        for (const child of children(probe, 0, probe.byteLength)) {
-          if (child.id === ID_CLUSTER_TIMESTAMP) {
-            ts = readUint(probe, child.start, child.end);
-            break;
-          }
-        }
-        clusters.push({ offset: at, end: el.end, timestamp: ts, mediaStart: 0 });
+        const probeEnd = Math.min(at + 64, segEnd);
+        const probe = await readSpanBytes(source, at, probeEnd, buf, base, signal);
+        clusters.push(refOf(at, el.end, clusterHeader(probe, 0)?.timestamp ?? 0));
+        // The rest of the file, whose clusters are searched for as reads need them.
+        if (el.unknownSize) break;
       }
       at = el.end;
     }
   }
-  if (!clusters.length) throw new ContainerError("WebM file contains no clusters");
 
-  // 4. Measure muxer timestamp shift from the first cluster (reusing `initialHead`
-  // so Cluster 0 costs zero extra reads when it sits inside the initial 64 KiB).
-  const samplesPerTick = (timestampScale * selectedTrack.sampleRate) / 1e9;
-  const firstCluster = clusters[0];
-  let tsShiftSamples = 0;
-  let typicalDuration = selectedTrack.kind === "opus" ? 960 : 1024;
-  if (firstCluster) {
-    const probeEnd = Math.min(firstCluster.end, firstCluster.offset + 4096);
-    const probeBytes = await readSpanBytes(
-      source,
-      firstCluster.offset,
-      probeEnd,
-      initialHead,
-      0,
-      signal,
-    );
-    // Parse the first cluster if it fit in the 4 KiB probe, otherwise scan its first two blocks.
-    if (firstCluster.end - firstCluster.offset <= probeBytes.byteLength) {
-      const blocks = parseClusterBlocks(probeBytes, selectedTrack.trackId);
-      const b0 = blocks[0];
-      const f0 = b0?.frames[0];
-      if (f0) typicalDuration = frameDurationSamples(f0, selectedTrack);
-      const b1 = blocks[1];
-      if (b0 && b1) {
-        const b0Dur = b0.frames.reduce((s, f) => s + frameDurationSamples(f, selectedTrack), 0);
-        const rawDelta = Math.round((b1.timestamp - b0.timestamp) * samplesPerTick);
-        if (Math.abs(rawDelta - b0Dur) <= Math.ceil(samplesPerTick) + 1)
-          tsShiftSamples = rawDelta - b0Dur;
+  /** The first cluster that starts in `[from, to)` of a stretch. */
+  async function findCluster(
+    from: number,
+    to: number,
+    within: ClusterRef,
+    readSignal?: AbortSignal,
+  ): Promise<{ readonly offset: number; readonly timestamp: number } | null> {
+    // Windows overlap by a header's length, so none is cut in two.
+    for (let at = from; at < to; at += searchWindow) {
+      const end = Math.min(at + searchWindow + 64, within.end);
+      const bytes = await readExact(source, at, end, readSignal);
+      const starts = Math.min(searchWindow, to - at, bytes.byteLength);
+      for (let i = bytes.indexOf(0x1f); i >= 0 && i < starts; i = bytes.indexOf(0x1f, i + 1)) {
+        const header = clusterHeader(bytes, i);
+        if (!header || header.timestamp < within.timestamp - 0x8000) continue;
+        if (header.size !== null && at + i + header.size > within.end) continue;
+        return { offset: at + i, timestamp: header.timestamp };
       }
-    } else {
-      // Cluster larger than 4 KiB: scan its first two blocks directly from probeBytes.
-      const cid = readVint(probeBytes, 0, true);
-      const csz = readVint(probeBytes, cid.length, false);
-      let at = cid.length + csz.length;
-      let clusterTs = firstCluster.timestamp;
-      const seen: RawBlock[] = [];
-      while (at < probeBytes.byteLength && seen.length < 2) {
-        const id = readVint(probeBytes, at, true);
-        if (at + id.length >= probeBytes.byteLength) break;
-        const sz = readVint(probeBytes, at + id.length, false);
-        const bodyStart = at + id.length + sz.length;
-        const bodyEnd = bodyStart + sz.value;
-        if (bodyEnd > probeBytes.byteLength) break;
-        if (id.value === ID_CLUSTER_TIMESTAMP) clusterTs = readUint(probeBytes, bodyStart, bodyEnd);
-        else if (id.value === ID_SIMPLE_BLOCK) {
-          const parsed = parseBlock(
-            probeBytes,
-            bodyStart,
-            bodyEnd,
-            clusterTs,
-            selectedTrack.trackId,
-            0,
-          );
-          if (parsed) seen.push(parsed);
-        } else if (id.value === ID_BLOCK_GROUP) {
-          let blockEl: Element | null = null;
-          let discard = 0;
-          for (const item of children(probeBytes, bodyStart, bodyEnd)) {
-            if (item.id === ID_BLOCK) blockEl = item;
-            else if (item.id === ID_DISCARD_PADDING)
-              discard = readInt(probeBytes, item.start, item.end);
-          }
-          if (blockEl) {
-            const parsed = parseBlock(
-              probeBytes,
-              blockEl.start,
-              blockEl.end,
-              clusterTs,
-              selectedTrack.trackId,
-              discard,
-            );
-            if (parsed) seen.push(parsed);
-          }
-        }
-        at = bodyEnd;
-      }
-      const b0 = seen[0];
-      const f0 = b0?.frames[0];
-      if (f0) typicalDuration = frameDurationSamples(f0, selectedTrack);
-      const b1 = seen[1];
-      if (b0 && b1) {
-        const b0Dur = b0.frames.reduce((s, f) => s + frameDurationSamples(f, selectedTrack), 0);
-        const rawDelta = Math.round((b1.timestamp - b0.timestamp) * samplesPerTick);
-        if (Math.abs(rawDelta - b0Dur) <= Math.ceil(samplesPerTick) + 1)
-          tsShiftSamples = rawDelta - b0Dur;
-      }
+    }
+    return null;
+  }
+
+  function split(ref: ClusterRef, at: { readonly offset: number; readonly timestamp: number }) {
+    const index = clusters.indexOf(ref);
+    // Another read may have split it already.
+    if (index < 0) return;
+    clusters.splice(index, 1, { ...ref, end: at.offset }, refOf(at.offset, ref.end, at.timestamp));
+  }
+
+  /** Halves the long stretches at the edges of `[from, to)`, so a read skips what it does not need. */
+  async function refine(from: number, to: number, readSignal: AbortSignal): Promise<void> {
+    for (;;) {
+      const ref = clusters.find((c, i) => {
+        const next = clusters[i + 1]?.mediaStart ?? Infinity;
+        return (
+          !c.whole &&
+          c.end - c.offset > longRange &&
+          c.mediaStart < to &&
+          next > from &&
+          (c.mediaStart < from || next > to)
+        );
+      });
+      if (!ref) return;
+      const middle = Math.floor((ref.offset + ref.end) / 2);
+      const head = await readExact(source, ref.offset, ref.offset + 64, readSignal);
+      const size = clusterHeader(head, 0)?.size ?? 0;
+      const after = Math.max(middle, ref.offset + size);
+      const found = await findCluster(after, ref.end, ref, readSignal);
+      if (found) split(ref, found);
+      else ref.whole = true;
     }
   }
 
-  // Convert each cluster's timestamp into media sample time, snapping to the
-  // codec's frame grid when Matroska's timestamp scale is coarser than one sample.
-  const clusterSampleStart = (timestamp: number, index: number): number => {
-    if (index === 0) return 0;
-    const raw = Math.round(timestamp * samplesPerTick) - tsShiftSamples;
-    if (samplesPerTick > 1) {
-      const quantum = selectedTrack.kind === "opus" ? 120 : typicalDuration;
-      const snapped = Math.round(raw / quantum) * quantum;
-      if (Math.abs(raw - snapped) <= Math.ceil(samplesPerTick)) return Math.max(0, snapped);
-    }
-    return Math.max(0, raw);
+  // 4. Where the track's first packet stands. Matroska's timestamps are usually
+  // rounded to a millisecond, so times snap to the codec's frame grid from there.
+  const headBlocks =
+    firstClusterOffset < initialHead.byteLength
+      ? parseBlocks(initialHead.subarray(firstClusterOffset), selectedTrack.trackId, true)
+      : [];
+  const firstBlock = headBlocks[0];
+  const firstFrame = firstBlock?.frames[0];
+  const typicalDuration = firstFrame
+    ? frameDurationSamples(firstFrame, selectedTrack)
+    : selectedTrack.kind === "opus"
+      ? 960
+      : 1024;
+  // Every Opus frame lasts a multiple of 2.5 ms; other codecs' frames count from the first.
+  const quantum = selectedTrack.kind === "opus" ? 120 : typicalDuration;
+  const origin =
+    selectedTrack.kind === "opus"
+      ? 0
+      : firstBlock
+        ? Math.round(firstBlock.timestamp * samplesPerTick)
+        : null;
+  const sampleAt = (timestamp: number): number => {
+    const raw = Math.round(timestamp * samplesPerTick);
+    if (samplesPerTick <= 1 || origin === null) return Math.max(0, raw);
+    const snapped = origin + Math.round((raw - origin) / quantum) * quantum;
+    return Math.max(0, Math.abs(raw - snapped) <= Math.ceil(samplesPerTick * 1.5) ? snapped : raw);
   };
-  for (let i = 0; i < clusters.length; i++) {
-    const c = clusters[i];
-    if (c) c.mediaStart = clusterSampleStart(c.timestamp, i);
+  const continues = Math.max(jitter(selectedTrack.sampleRate), Math.ceil(samplesPerTick * 1.5));
+  /**
+   * Times the packets of blocks in order. A block continues the one before it
+   * unless its timestamp says there is a gap. `after` is where those before ended.
+   */
+  function placed(
+    blocks: readonly RawBlock[],
+    after: number | null,
+  ): { readonly packets: EncodedPacket[]; readonly end: number | null; readonly kept: number } {
+    const packets: EncodedPacket[] = [];
+    let end = after;
+    let kept = after ?? 0;
+    for (const block of blocks) {
+      const stamped = sampleAt(block.timestamp);
+      let time: number = end !== null && Math.abs(stamped - end) <= continues ? end : stamped;
+      for (const frame of block.frames) {
+        const duration = frameDurationSamples(frame, selectedTrack);
+        packets.push({ time, duration, frames: duration, data: frame });
+        time += duration;
+      }
+      const discard =
+        block.discardPaddingNs > 0
+          ? Math.round((block.discardPaddingNs * selectedTrack.sampleRate) / 1e9)
+          : 0;
+      end = time;
+      kept = Math.max(kept, time - discard);
+    }
+    return { packets, end, kept };
   }
 
-  // Parse the last cluster to obtain exact total frames (respecting DiscardPadding),
-  // reading its bytes once and trimming to its exact EBML size.
-  let totalMediaSamples =
-    infoDuration !== undefined ? Math.round(infoDuration * samplesPerTick) : 0;
-  const lastIdx = clusters.length - 1;
-  const lastRef = clusters[lastIdx];
-  if (lastRef) {
-    const lastBytes = await readSpanBytes(source, lastRef.offset, lastRef.end, buf, base, signal);
-    const lastEl = readElement(lastBytes, 0, lastBytes.byteLength);
-    if (lastEl && lastEl.id === ID_CLUSTER) {
-      const exactEnd = lastRef.offset + lastEl.end;
-      clusters[lastIdx] = { ...lastRef, end: exactEnd };
-      const lastBlocks = parseClusterBlocks(
-        lastBytes.subarray(0, lastEl.end),
-        selectedTrack.trackId,
-      );
-      let time = lastRef.mediaStart;
-      let lastEnd = time;
-      for (const block of lastBlocks) {
-        let blockDur = 0;
-        for (const frame of block.frames) blockDur += frameDurationSamples(frame, selectedTrack);
-        const discard =
-          block.discardPaddingNs > 0
-            ? Math.round((block.discardPaddingNs * selectedTrack.sampleRate) / 1e9)
-            : 0;
-        lastEnd = time + Math.max(0, blockDur - discard);
-        time += blockDur;
+  // 5. The end of the track's last packet gives its exact length (respecting
+  // DiscardPadding). It is looked for from the end of the file back.
+  let totalMediaSamples: number | null = null;
+  for (let n = 0, end = segEnd; n < endSearches; n++) {
+    let ref: ClusterRef | undefined = clusters.findLast((c) => c.offset < end);
+    if (!ref) break;
+    for (let size = searchWindow; !ref.whole && ref.end - ref.offset > size; size *= 4) {
+      const found = await findCluster(ref.end - size, ref.end, ref, signal);
+      if (!found) {
+        if (size > longRange) break;
+        continue;
       }
-      if (lastBlocks.length > 0) totalMediaSamples = lastEnd;
+      split(ref, found);
+      ref = clusters.find((c) => c.offset === found.offset) ?? ref;
+      break;
     }
+    const bytes = await readSpanBytes(source, ref.offset, ref.end, buf, base, signal);
+    const blocks = parseBlocks(bytes, selectedTrack.trackId);
+    if (blocks.length) {
+      totalMediaSamples = placed(blocks, null).kept;
+      break;
+    }
+    end = ref.offset;
+    if (end <= firstClusterOffset) break;
+  }
+  if (totalMediaSamples === null) {
+    // The audio stops long before the file does; past its end the track reads as silence.
+    const last = clusters.at(-1)?.timestamp ?? 0;
+    totalMediaSamples = Math.round(Math.max(infoDuration ?? 0, last) * samplesPerTick);
   }
 
   const frames = Math.max(0, totalMediaSamples - selectedTrack.mediaStart);
+  /** A block's timestamp lies at most this far from its cluster's. */
+  const reach = 0x8000 * samplesPerTick;
 
   return {
     trackId: selectedTrack.trackId,
@@ -778,54 +876,87 @@ export async function openWebmTrack(
         mediaFrom -
           Math.max(selectedTrack.prerollSamples, selectedTrack.prerollPackets * typicalDuration),
       );
+      await refine(targetStart, mediaTo, readSignal);
       // Locate clusters covering [targetStart, mediaTo).
-      let firstClusterIdx = 0;
-      for (let i = 0; i < clusters.length; i++) {
-        if ((clusters[i]?.mediaStart ?? 0) <= targetStart) firstClusterIdx = i;
+      const list = clusters.slice();
+      let first = 0;
+      for (let i = 0; i < list.length; i++) {
+        if ((list[i]?.mediaStart ?? 0) <= targetStart) first = i;
         else break;
       }
-      let lastClusterIdx = firstClusterIdx;
-      while (
-        lastClusterIdx + 1 < clusters.length &&
-        (clusters[lastClusterIdx + 1]?.mediaStart ?? 0) < mediaTo
-      ) {
-        lastClusterIdx++;
-      }
+      let last = first;
+      while (last + 1 < list.length && (list[last + 1]?.mediaStart ?? 0) < mediaTo) last++;
 
       // Fetch the covering clusters via merged byte ranges.
-      const spans: { start: number; end: number }[] = [];
-      for (let i = firstClusterIdx; i <= lastClusterIdx; i++) {
-        const c = clusters[i];
-        if (c) spans.push({ start: c.offset, end: c.end });
-      }
-      const ranges = mergeByteRanges(spans, gap);
-      const reads = await Promise.all(
-        ranges.map(async (range) => ({
-          range,
-          view: await readExact(source, range.start, range.end, readSignal),
-        })),
-      );
-
-      // Parse blocks across the fetched clusters, tracking exact cumulative sample times.
-      const all: EncodedPacket[] = [];
-      let prevEnd: number | null = null;
-      for (let i = firstClusterIdx; i <= lastClusterIdx; i++) {
-        const c = clusters[i];
-        if (!c) continue;
-        const found = reads.find((r) => c.offset >= r.range.start && c.end <= r.range.end);
-        if (!found) throw new ContainerError("Missing WebM cluster bytes");
-        const slice = found.view.subarray(c.offset - found.range.start, c.end - found.range.start);
-        const blocks = parseClusterBlocks(slice, selectedTrack.trackId);
-        let time: number = prevEnd ?? c.mediaStart;
-        for (const block of blocks) {
-          for (const frame of block.frames) {
-            const duration = frameDurationSamples(frame, selectedTrack);
-            all.push({ time, duration, data: frame });
-            time += duration;
-          }
+      const blocks = new Map<number, readonly RawBlock[]>();
+      const load = async (from: number, to: number): Promise<void> => {
+        const wanted = list.slice(from, to + 1);
+        const ranges = mergeByteRanges(
+          wanted.map((c) => ({ start: c.offset, end: c.end })),
+          gap,
+        );
+        const reads = await Promise.all(
+          ranges.map(async (range) => ({
+            range,
+            view: await readExact(source, range.start, range.end, readSignal),
+          })),
+        );
+        wanted.forEach((c, i) => {
+          const found = reads.find((r) => c.offset >= r.range.start && c.end <= r.range.end);
+          if (!found) throw new ContainerError("Missing WebM cluster bytes");
+          const slice = found.view.subarray(
+            c.offset - found.range.start,
+            c.end - found.range.start,
+          );
+          blocks.set(from + i, parseBlocks(slice, selectedTrack.trackId));
+        });
+      };
+      // Times packets across the fetched clusters, exact from block to block.
+      const place = (): { readonly packets: EncodedPacket[]; readonly end: number } => {
+        const packets: EncodedPacket[] = [];
+        let end: number | null = null;
+        for (let i = first; i <= last; i++) {
+          const c = list[i];
+          const own = blocks.get(i) ?? [];
+          // A start an earlier read found by following on from the cluster before.
+          if (end === null && own.length) end = c?.start ?? null;
+          const result = placed(own, end);
+          for (const packet of result.packets) packets.push(packet);
+          end = result.end;
+          const next = list[i + 1];
+          const following = blocks.get(i + 1)?.[0];
+          if (
+            next &&
+            following &&
+            end !== null &&
+            Math.abs(sampleAt(following.timestamp) - end) <= continues
+          )
+            next.start = end;
         }
-        prevEnd = time;
+        return { packets, end: end ?? 0 };
+      };
+      await load(first, last);
+      let result = place();
+      // Interleaving can leave a cluster's first or last audio in its neighbour.
+      while (
+        first > 0 &&
+        (result.packets[0]?.time ?? Infinity) > targetStart &&
+        (list[first]?.mediaStart ?? 0) + reach >= targetStart
+      ) {
+        first--;
+        await load(first, first);
+        result = place();
       }
+      while (
+        last + 1 < list.length &&
+        result.end < mediaTo &&
+        (list[last + 1]?.mediaStart ?? Infinity) < mediaTo + reach
+      ) {
+        last++;
+        await load(last, last);
+        result = place();
+      }
+      const all = result.packets;
       if (!all.length) return [];
 
       // Trim to the packets covering [mediaFrom, mediaTo) plus pre-roll.
