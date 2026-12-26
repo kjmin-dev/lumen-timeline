@@ -299,3 +299,86 @@ test("a clip's gain multiplies its track's on the voice, and changing it books o
   assert.equal(transport.diagnostics("line").reservation, undefined);
   assert.ok(transport.diagnostics("bed").reservation);
 });
+
+/** Voices sounding at the context's current time. */
+const sounding = (context: FakeContext): number =>
+  context.nodes.filter(
+    (node) =>
+      node.when <= context.currentTime && (node.stops.at(-1) ?? Infinity) > context.currentTime,
+  ).length;
+
+test("voices play on when a loop or the extent moves past where they were cut", (t: TestContext) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const start = (project: Project) => {
+    const editor = createEditor({ project });
+    const context = new FakeContext(rate);
+    const transport = createAudioTransport({
+      editor,
+      context,
+      output: sink,
+      catalog,
+      resolveBuffer: () => ({ sampleRate: rate, length: rate * 10 }),
+    });
+    t.after(() => {
+      transport.dispose();
+      editor.dispose();
+    });
+    const at = (time: number) => {
+      while (context.currentTime < time) {
+        context.currentTime = context.outputTime = Math.min(time, context.currentTime + 0.05);
+        t.mock.timers.tick(25);
+      }
+    };
+    return { editor, context, transport, at };
+  };
+  const project = baseProject();
+  const clip = project.clips[1];
+  // Without a duration of its own, the sequence ends with the clip.
+  const alone = (seconds: number): Project => ({
+    schemaVersion: project.schemaVersion,
+    tracks: project.tracks,
+    clips: [{ ...clip, duration: sec(seconds) }],
+  });
+
+  {
+    // The loop shrinks to behind the playhead: playback goes on past the old end.
+    const { context, transport, at } = start(alone(8));
+    transport.setLoop({ start: 0, end: sec(5) });
+    void transport.play();
+    at(3);
+    transport.setLoop({ start: 0, end: sec(2) });
+    const nodes = context.nodes.length;
+    at(6);
+    assert.equal(transport.snapshot().presentedTick > sec(5), true);
+    assert.equal(sounding(context), 1);
+    assert.equal(context.nodes.length, nodes);
+  }
+  {
+    // The extent grows under a loop that reaches past it.
+    const { editor, context, transport, at } = start(alone(3));
+    transport.setLoop({ start: 0, end: sec(8) });
+    void transport.play();
+    at(1);
+    const grow = commands.trimClip({ clipId: clip.id, edge: "right", delta: sec(4) });
+    assert.ok(editor.dispatch(grow).ok);
+    at(5);
+    assert.equal(transport.snapshot().status, "playing");
+    assert.equal(sounding(context), 1);
+    // It wraps at the new extent, where the voice is cut.
+    at(7.2);
+    assert.ok(transport.snapshot().presentedTick < sec(1));
+    assert.equal(sounding(context), 1);
+  }
+  {
+    // A stop later than the loop end books what the loop had cut.
+    const { context, transport, at } = start(alone(8));
+    transport.setLoop({ start: 0, end: sec(2) });
+    void transport.play();
+    at(1);
+    void transport.play({ until: sec(5) });
+    at(3);
+    assert.equal(sounding(context), 1);
+    at(5.1);
+    assert.equal(transport.snapshot().presentedTick, sec(5));
+  }
+});

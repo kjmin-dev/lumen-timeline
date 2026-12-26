@@ -870,14 +870,22 @@ export class VoiceScheduler {
   }
 
   /**
-   * Moves the stop to `until` or earlier while playback holds an anchor. A
-   * voice booked past it is cut at its output sample. A later stop needs a new
-   * anchor, because booked voices already end at the earlier one.
+   * Moves the stop to `until`. While playback holds an anchor, an earlier stop
+   * cuts the voices booked past it at its output sample. A later one books
+   * again only the voices that the former stop cut.
    */
   stopAt(until: Tick): void {
+    const later = until > this.until;
     this.until = until;
     const anchor = this.anchor;
     if (!anchor) return;
+    if (later) {
+      for (const voice of this.voices.values())
+        if (voice.complete && (voice.bookedEnd ?? -Infinity) < voice.span.audible.end)
+          this.cancel(voice);
+      this.fill();
+      return;
+    }
     const speed = this.clockSpeed(anchor);
     const origin = anchor.audio - anchor.tick / (hz * speed);
     const rate = this.context.sampleRate;
