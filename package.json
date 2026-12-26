@@ -27,6 +27,7 @@
     "test": "node --conditions=@lumen-timeline/source --test packages/core/test/*.test.ts packages/media/test/*.test.ts packages/timeline/test/*.test.ts packages/sync/test/*.test.ts packages/live/test/*.test.ts apps/live-api/test/*.test.ts packages/react/test/*.test.ts packages/svelte/test/*.test.ts packages/solid/test/*.test.ts packages/vue/test/*.test.ts experiments/sync/*.test.mjs",
     "dist:check": "node scripts/dist-exports.mjs",
     "pack:check": "node scripts/pack-check.mjs",
+    "release:version": "node scripts/release.mjs version",
     "parity": "node scripts/compiler-parity.mjs",
     "api:check": "node scripts/api-snapshot.mjs",
     "api:update": "node scripts/api-snapshot.mjs --update",
