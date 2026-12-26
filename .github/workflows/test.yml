@@ -90,7 +90,7 @@ jobs:
       - run: cargo +1.95.0 clippy --release --locked --manifest-path apps/recorder/Cargo.toml -- -D warnings
       - run: cargo +1.95.0 test --release --locked --manifest-path apps/recorder/Cargo.toml
 
-  # The browser traces in Chromium, in three suites side by side (scripts/traces.mjs).
+  # The browser traces in Chromium (scripts/traces.mjs).
   core:
     needs: plan
     if: needs.plan.outputs.core != '[]'
