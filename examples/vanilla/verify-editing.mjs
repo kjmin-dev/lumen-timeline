@@ -1,5 +1,6 @@
-// Editing whole clips from the keyboard: delete, copy, cut,
-// paste and duplicate, and playing with the space bar. Each check also covers where the keys must do nothing: text entry, selected page
+// Editing whole clips with a real pointer and keyboard: delete, copy, cut,
+// paste and duplicate, marquee selection, and playing with the space
+// bar. Each check also covers where the keys must do nothing: text entry, selected page
 // text, read-only views and hosts that take the shortcuts themselves.
 // Usage: node examples/vanilla/verify-editing.mjs [chromium|firefox|webkit]   (build first)
 import assert from "node:assert/strict";
@@ -89,6 +90,10 @@ try {
   const run = (fn, arg) => page.evaluate(fn, arg);
   const mount = (options) => run((options) => window.lab.mount(options), options);
   const surface = page.locator(".lt-surface");
+  const at = async (seconds, row) => {
+    const box = await surface.boundingBox();
+    return [box.x + seconds * 40, box.y + 33 + row * 67];
+  };
   const press = (key) => page.keyboard.press(key);
   const state = () =>
     run(() => {
@@ -121,6 +126,12 @@ try {
     }, ids);
   const seek = (seconds) =>
     run((s) => window.lab.set({ presentedTick: s * window.lab.hz }), seconds);
+  const drag = async (from, to, release = true) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 5 });
+    if (release) await page.mouse.up();
+  };
 
   // Delete and Backspace.
   await select("a", "b");
@@ -233,13 +244,53 @@ try {
   assert.equal((await state()).said, "Weg: 2 Clips");
   console.log(engine + ": text entry, selected text, read-only and host shortcuts are left alone");
 
-  // Select all.
+  // Marquee selection.
   await mount();
-  await surface.focus();
+  await drag(await at(0.5, 1), await at(6, 0));
+  assert.deepEqual((await state()).selected, ["a", "b"]);
+  await page.keyboard.down("Shift");
+  await drag(await at(11, 2), await at(9, 2));
+  await page.keyboard.up("Shift");
+  assert.deepEqual((await state()).selected, ["a", "b", "c"], "Shift adds");
+  await drag(await at(11, 0), await at(6, 1), false);
+  assert.deepEqual((await state()).selected, ["b"], "the selection follows the marquee");
+  assert.equal(await page.locator(".lt-clip-tools").isHidden(), true);
+  await press("Escape");
+  assert.deepEqual((await state()).selected, ["a", "b", "c"], "Escape brings back what was there");
+  await page.mouse.move(...(await at(1, 1)));
+  await page.mouse.up();
+  assert.deepEqual((await state()).selected, ["a", "b", "c"]);
+  // A clip can go away under a marquee that adds to it.
+  await page.keyboard.down("Shift");
+  await drag(await at(1, 4), await at(6, 4), false);
+  await run(() => {
+    const { editor, commands } = window.lab;
+    editor.dispatch(commands.removeClip({ clipId: "a" }), { history: "ignore" });
+  });
+  await page.mouse.move(...(await at(7, 4)));
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  assert.deepEqual((await state()).selected, ["b", "c"]);
+  // A press whose release never arrived, as when a native menu took it, is over.
+  await run(() => {
+    const target = document.querySelector(".lt-surface");
+    target.addEventListener("pointerdown", (e) => (window.lab.pointer = e.pointerId), {
+      once: true,
+    });
+  });
+  await drag(await at(11, 0), await at(6, 1), false);
+  await run(() => {
+    const init = { pointerId: window.lab.pointer, buttons: 0, bubbles: true };
+    document.querySelector(".lt-surface").dispatchEvent(new PointerEvent("pointermove", init));
+  });
+  assert.deepEqual((await state()).selected, ["b", "c"]);
+  await page.mouse.up();
+  await page.mouse.click(...(await at(12, 0)));
+  assert.deepEqual((await state()).selected, [], "a click on empty space selects nothing");
   await press("ControlOrMeta+a");
-  now = await state();
-  assert.deepEqual([now.selected.length, now.undo], [original.length, 0]);
-  console.log(engine + ": select all takes every clip");
+  assert.equal((await state()).selected.length, original.length - 1);
+  assert.equal((await state()).undo, 0);
+  console.log(engine + ": a marquee selects, Shift adds, Escape cancels, and select all");
 
   // Space.
   await surface.focus();

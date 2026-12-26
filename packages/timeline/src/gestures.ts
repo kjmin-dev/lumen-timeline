@@ -57,11 +57,22 @@ export interface PointerInfo {
   readonly x: number;
   readonly y: number;
   readonly width: number;
+  readonly height: number;
   readonly tick: Tick;
+  /** The height in the scrolled rows, in CSS pixels. */
+  readonly top: number;
   readonly box: Box<Clip> | undefined;
   readonly trackId: string | undefined;
   /** Whether the point lies on a lane drawn as coverage. */
   readonly aggregated: boolean;
+}
+
+/** The part of the rows a marquee covers, in ticks and in CSS pixels of the scrolled rows. */
+export interface MarqueeArea {
+  readonly start: Tick;
+  readonly end: Tick;
+  readonly top: number;
+  readonly bottom: number;
 }
 
 export interface EditingOptions {
@@ -75,6 +86,9 @@ export interface EditingOptions {
   readonly touch: TouchPan;
   readonly getView: () => Viewport;
   readonly setGhost: (clips: readonly Clip[]) => void;
+  readonly setMarquee: (area: MarqueeArea | null) => void;
+  /** The clips a marquee touches, in track order. */
+  readonly clipsUnder: (area: MarqueeArea) => readonly string[];
   readonly actions: ClipActions;
   readonly message: HTMLElement;
   /** Speaks a result through the view's live region. */
@@ -127,6 +141,20 @@ interface Drag {
   at?: ClientPoint & { readonly altKey: boolean };
   /** The edit the preview shows, which a release commits, or none where it was refused. */
   command?: PreviewCommand | undefined;
+}
+
+/** A selection dragged open from empty lane space. */
+interface Marquee {
+  readonly pointer: number;
+  readonly x: number;
+  readonly y: number;
+  readonly tick: Tick;
+  readonly top: number;
+  /** The selection before the press, which a cancel brings back. */
+  readonly before: readonly string[];
+  /** The clips it adds to. */
+  readonly base: readonly string[];
+  at?: ClientPoint;
 }
 
 /**
@@ -294,6 +322,8 @@ export function bindEditing({
   touch,
   getView,
   setGhost,
+  setMarquee,
+  clipsUnder,
   actions,
   message,
   announce,
@@ -328,7 +358,10 @@ export function bindEditing({
   const undoButton = element(history, "[data-undo]", "button");
   const redoButton = element(history, "[data-redo]", "button");
   let drag: Drag | null = null,
+    marquee: Marquee | null = null,
     composing = false;
+  // Set while the marquee itself changes the selection.
+  let selecting = false;
   const playhead = (): Tick =>
     transport.snapshot().requestedTick ?? transport.snapshot().presentedTick;
 
@@ -432,16 +465,63 @@ export function bindEditing({
   // Stretching shows a column cursor, trimming the plain resize arrows.
   const edgeCursor = (): string => (edgeMode() === "stretch" ? "col-resize" : "ew-resize");
   function finish(): void {
-    const old = drag;
-    drag = null;
+    const old = drag ?? marquee;
+    const swept = marquee?.at !== undefined;
+    drag = marquee = null;
     if (old && surface.hasPointerCapture(old.pointer)) surface.releasePointerCapture(old.pointer);
     setGhost([]);
+    if (swept) setMarquee(null);
     surface.style.cursor = "";
   }
   function cancel(reason = ""): void {
     if (!drag) return;
     finish();
     message.textContent = reason;
+  }
+  /** The IDs of clips that are still there, as a remote edit may have removed some. */
+  function present(ids: readonly string[]): readonly string[] {
+    if (!ids.length) return ids;
+    const live = new Set(editor.getSnapshot().clips.map((c) => c.id));
+    return ids.filter((id) => live.has(id));
+  }
+  function selectSwept(ids: readonly string[]): void {
+    const now = editor.session.getSelection();
+    if (ids.length === now.length && ids.every((id, i) => id === now[i])) return;
+    selecting = true;
+    try {
+      editor.session.select(ids);
+    } finally {
+      selecting = false;
+    }
+  }
+  // Ends a marquee and brings back the selection it replaced.
+  function cancelMarquee(): void {
+    if (!marquee) return;
+    const { before } = marquee;
+    finish();
+    selectSwept(present(before));
+  }
+  // Selects what the marquee covers while it is dragged, so a release changes nothing more.
+  function sweep(at: ClientPoint): void {
+    if (!marquee) return;
+    marquee.at = { clientX: at.clientX, clientY: at.clientY };
+    const p = point(at);
+    // Within the view: what lies past its edges is not selected.
+    const top = p.top - p.y + Math.max(0, Math.min(p.height, p.y));
+    const tick = point({
+      clientX: at.clientX - p.x + Math.max(0, Math.min(p.width, p.x)),
+      clientY: at.clientY,
+    }).tick;
+    const area = {
+      start: Math.min(marquee.tick, tick),
+      end: Math.max(marquee.tick, tick),
+      top: Math.min(marquee.top, top),
+      bottom: Math.max(marquee.top, top),
+    };
+    const base = present(marquee.base);
+    const held = new Set(base);
+    setMarquee(area);
+    selectSwept([...base, ...clipsUnder(area).filter((id) => !held.has(id))]);
   }
   // Works out the edit for a pointer position and previews it.
   function show(at: NonNullable<Drag["at"]>): void {
@@ -501,6 +581,12 @@ export function bindEditing({
     setGhost(preview.ok ? preview.placements : []);
   }
   function move(e: PointerEvent): void {
+    if (marquee?.pointer === e.pointerId) {
+      // A native menu can take the release, and the pointer then comes back with no button down.
+      if (e.type === "pointermove" && !(e.buttons & 1)) return cancelMarquee();
+      if (marquee.at || Math.hypot(e.clientX - marquee.x, e.clientY - marquee.y) >= 3) sweep(e);
+      return;
+    }
     if (!drag || drag.pointer !== e.pointerId) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 3) return;
     drag.moved = true;
@@ -510,6 +596,10 @@ export function bindEditing({
   // seen works it out again, so the playhead or the view moving on since the
   // last move changes nothing.
   function release(e: PointerEvent): void {
+    if (marquee?.pointer === e.pointerId) {
+      if (marquee.at?.clientX !== e.clientX || marquee.at.clientY !== e.clientY) move(e);
+      return finish();
+    }
     if (drag?.at?.clientX !== e.clientX || drag.at.clientY !== e.clientY) move(e);
     if (!drag || drag.pointer !== e.pointerId) return;
     const { moved, anchorId, command } = drag;
@@ -530,6 +620,7 @@ export function bindEditing({
     });
   }
   function viewChanged(): void {
+    if (marquee?.at) return sweep(marquee.at);
     if (!drag?.moved || !drag.at) return;
     const { dest, at } = drag;
     if (dest !== undefined && !editor.getSnapshot().tracks.some((t) => t.id === dest))
@@ -545,7 +636,7 @@ export function bindEditing({
       finish();
       touch.add(down);
     }
-    if (drag) return;
+    if (drag || marquee) return;
     if (touch.active) {
       if (e.pointerType === "touch") touch.add(e);
       return;
@@ -557,13 +648,26 @@ export function bindEditing({
     const p = point(e),
       b = p.box;
     if (!b) {
+      const before = editor.session.getSelection();
       const press = (): void => {
-        editor.session.select([]);
+        if (!e.shiftKey) editor.session.select([]);
         events()?.onTrackClick?.({ hit: hitOf(p), x: p.x, y: p.y, originalEvent: e });
       };
       // A finger on empty space may be about to pan, which keeps the selection.
-      if (e.pointerType === "touch") touch.add(e, press);
-      else press();
+      if (e.pointerType === "touch") {
+        touch.add(e, press);
+        return;
+      }
+      press();
+      const { clientX: x, clientY: y } = e;
+      const base = e.shiftKey ? before : [];
+      try {
+        surface.setPointerCapture(e.pointerId);
+      } catch {
+        // The pointer is already gone, so there is nothing to drag.
+        return;
+      }
+      marquee = { pointer: e.pointerId, x, y, tick: p.tick, top: p.top, before, base };
       return;
     }
     const selected = editor.session.getSelection();
@@ -620,7 +724,7 @@ export function bindEditing({
     surface.style.cursor = edge === "move" ? "grabbing" : edgeCursor();
   });
   listen(surface, "pointermove", (e) => {
-    if (drag) {
+    if (drag || marquee) {
       move(e);
       return;
     }
@@ -661,6 +765,7 @@ export function bindEditing({
   for (const type of ["pointercancel", "lostpointercapture"] as const)
     listen(surface, type, (e) => {
       if (drag?.pointer === e.pointerId) cancel();
+      if (marquee?.pointer === e.pointerId) cancelMarquee();
     });
   listen(root, "compositionstart", () => {
     composing = true;
@@ -694,9 +799,10 @@ export function bindEditing({
     if (composing || e.isComposing || e.keyCode === 229 || isTextEntry(e.target)) return;
     if (e.key === "Escape") {
       cancel();
+      cancelMarquee();
       return;
     }
-    if (drag || !shortcuts()) return;
+    if (drag || marquee || !shortcuts()) return;
     const key = shortcutKey(e);
     if (e.target === surface && clipKey(e, key)) {
       e.preventDefault();
@@ -767,6 +873,8 @@ export function bindEditing({
   });
   const offSelection = editor.session.subscribeSelection(() => {
     cancel();
+    // Someone else's selection wins over the marquee's.
+    if (marquee && !selecting) finish();
     buttons();
   });
   const offDoc = editor.subscribe(

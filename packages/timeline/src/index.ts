@@ -13,7 +13,7 @@ import {
 } from "./config.ts";
 import { createClipActions } from "./clip-actions.ts";
 import { bindEditing, handleAt, snapConfig } from "./gestures.ts";
-import type { ClientPoint, PointerInfo } from "./gestures.ts";
+import type { ClientPoint, MarqueeArea, PointerInfo } from "./gestures.ts";
 import {
   clipRadius,
   layoutRow,
@@ -378,7 +378,8 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
   let rows: Row[] = [],
     visible: Row[] = [],
     boxes: Box<Clip>[] = [],
-    ghosts: readonly Clip[] = [];
+    ghosts: readonly Clip[] = [],
+    marquee: MarqueeArea | null = null;
   const packed = new Map<string, Lanes>();
   const diagnostics: Counters = {
     layoutBuilds: 0,
@@ -748,6 +749,17 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       ctx.stroke();
     }
     ctx.restore();
+    if (marquee) {
+      const x0 = Math.max(-2, onGrid(pixelAt(marquee.start, view)));
+      const x1 = Math.min(width + 2, onGrid(pixelAt(marquee.end, view)));
+      const y = onGrid(marquee.top - scrollTop);
+      const h = onGrid(marquee.bottom - scrollTop) - y;
+      ctx.fillStyle = theme.ghostFill;
+      ctx.fillRect(x0, y, x1 - x0, h);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = theme.ghostStroke;
+      ctx.strokeRect(x0 + 0.5, y + 0.5, Math.max(0, x1 - x0 - 1), Math.max(0, h - 1));
+    }
     if (renderOverlay) {
       let byClip: Map<string, Box<Clip>> | undefined;
       ctx.save();
@@ -782,6 +794,7 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       !readOnly &&
       box !== undefined &&
       !ghosts.length &&
+      !marquee &&
       box.y + box.height > 0 &&
       box.y < height;
     if (!shown) {
@@ -1498,7 +1511,9 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       x,
       y,
       width,
+      height,
       tick: tickAt(x, view),
+      top,
       box,
       trackId: row?.track.id,
       aggregated: !box && aggregatedAt(x, y, row),
@@ -1589,6 +1604,20 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
     report: reportEdit,
     announce,
   });
+  // The clips a marquee touches, in track order.
+  function clipsUnder({ start, end, top, bottom }: MarqueeArea): readonly string[] {
+    const { laneHeight, rowInset } = layoutConfig;
+    const found: string[] = [];
+    for (const row of rows) {
+      if (row.top + row.base <= top || row.top >= bottom) continue;
+      const range = { start: Math.max(0, start), end: Math.max(start, end) + 1 };
+      for (const clip of read.clipsIn(range, { trackIds: [row.track.id] })) {
+        const y = laneTop(row.top, row.lanes.get(clip.id) ?? 0, laneHeight, rowInset);
+        if (y < bottom && y + laneHeight - laneGap > top) found.push(clip.id);
+      }
+    }
+    return found;
+  }
   const actions = createClipActions({
     editor,
     readOnly: () => readOnly,
@@ -1627,6 +1656,11 @@ export function mountTimeline(container: HTMLElement, options: TimelineOptions):
       ghosts = next;
       paintOverlay();
     },
+    setMarquee: (next) => {
+      marquee = next;
+      paintOverlay();
+    },
+    clipsUnder,
     actions,
     message,
     announce,

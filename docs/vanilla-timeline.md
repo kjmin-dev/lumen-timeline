@@ -346,7 +346,7 @@ A polite live region announces keyboard/button edits: `"Line split at 00:04.000"
 
 ### Select, copy, and delete clips
 
-With the clip surface focused:
+Drag across empty lane space with a mouse or pen to select every clip the marquee touches. `Shift` adds to the selection; `Escape` restores the previous one. With the clip surface focused:
 
 | Keys                   | Action                                                                                         |
 | ---------------------- | ---------------------------------------------------------------------------------------------- |
@@ -362,7 +362,7 @@ With the clip surface focused:
 - **Clipboard.** Held in memory per editor and shared by its views; the system clipboard is untouched. `Ctrl/Command-C` and `X` stay native while page text is selected.
 - **Limits.** `readOnly` keeps selecting and copying. `shortcuts: false` leaves the keys to the host, which can call the `view` methods.
 
-`npm run verify:editing` (pass `firefox` or `webkit` to `node examples/vanilla/verify-editing.mjs`) checks these keys and methods and `Space`, and that text entry, selected text, `readOnly`, and `shortcuts: false` are left alone.
+`npm run verify:editing` (pass `firefox` or `webkit` to `node examples/vanilla/verify-editing.mjs`) checks these keys and methods, marquees, and `Space`, and that text entry, selected text, `readOnly`, and `shortcuts: false` are left alone.
 
 ### Screen readers and input methods
 
