@@ -133,7 +133,7 @@ Snapshots include `source` (`"edge"` or `"past"`), `live: { edgeTick, atEdge }`,
 
 `createRecordingAudio({ index, url })` exposes recorded audio via:
 
-- **Peaks.** `overview()` fetches completed recorder peak pages from tick zero. Columns of ≥1,024 samples draw directly without decoding, so late joiners skip decoding history.
+- **Peaks.** `overview()` fetches completed recorder peak pages from tick zero. Columns of ≥1,024 samples draw directly without decoding, so late joiners skip decoding history. With `--retain`, peaks start at the first page kept.
 - **Samples.** `reader` decodes (WebCodecs) only the fragments covering a cache chunk plus one preceding warm-up fragment, serving closer zoom levels and project audio. Cache chunks read at the old recording edge re-fetch once the recording grows.
 
 `diagnostics()` returns decoded packet and fetched peak-page counts.
