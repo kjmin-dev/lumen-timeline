@@ -229,11 +229,13 @@
 }
 /* A switch is filled while on and quiet while off. */
 .lt [data-snap],
-.lt [data-stretch] {
+.lt [data-stretch],
+.lt [data-roll] {
   color: var(--lt-faint);
 }
 .lt [data-snap][aria-pressed="true"],
-.lt [data-stretch][aria-pressed="true"] {
+.lt [data-stretch][aria-pressed="true"],
+.lt [data-roll][aria-pressed="true"] {
   background: var(--lt-control-hover);
   color: var(--lt-text);
 }

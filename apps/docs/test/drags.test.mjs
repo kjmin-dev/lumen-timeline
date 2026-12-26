@@ -101,4 +101,55 @@ describe("drags in the example screens", () => {
     assert.ok(Math.abs(after.end - clip.end - (longer - before)) < 0.011);
     assert.deepEqual(errors, []);
   });
+
+  it("roll the cut of a vocal comp between two takes as one edit", async () => {
+    const { page, errors, clips, at } = await open("session");
+    // Bars are 2.4 s: the verse runs from bar 5 to bar 13, and is cut at bar 9.
+    const bar = (number) => (number - 1) * 2.4;
+    await page.evaluate((seconds) => {
+      const { editor, transport } = window.lumenExample;
+      editor.session.select(["vox-verse"]);
+      return transport.seek(seconds * 282_240_000);
+    }, bar(9));
+    await page.getByRole("button", { name: "Split" }).click();
+    const verse = async () =>
+      (await clips())
+        .filter((clip) => clip.trackId === "lead" && clip.start < bar(13) - 0.01)
+        .map(({ start, end }) => [start, end].map((t) => Number((t / 2.4 + 1).toFixed(3))));
+    assert.deepEqual(await verse(), [
+      [5, 9],
+      [9, 13],
+    ]);
+    const mode = (name) => page.locator(`[data-ses-edges="${name}"]`);
+    const pressed = async () => [
+      await mode("trim").getAttribute("aria-pressed"),
+      await mode("roll").getAttribute("aria-pressed"),
+    ];
+    await mode("roll").click();
+    assert.deepEqual(await pressed(), ["false", "true"]);
+    const depth = () => page.evaluate(() => window.lumenExample.editor.history.undoDepth);
+    const edits = await depth();
+    // Two pixels right of the cut, at the opening 20 px a second, in the row above its take lanes.
+    const [x] = await at("lead", bar(9), 20);
+    const row = await page.locator('.lt-label[data-track-id="lead"]').boundingBox();
+    await page.mouse.move(x + 2, row.y + 25);
+    await page.mouse.down();
+    await page.mouse.move(x + 2 + 2.4 * 20, row.y + 25, { steps: 6 });
+    await page.mouse.up();
+    assert.deepEqual(await verse(), [
+      [5, 10],
+      [10, 13],
+    ]);
+    assert.equal(await depth(), edits + 1);
+    await page.getByRole("button", { name: "Undo" }).click();
+    assert.deepEqual(await verse(), [
+      [5, 9],
+      [9, 13],
+    ]);
+    // The key and the toolbar name one mode.
+    await page.locator(".lt-surface").focus();
+    await page.keyboard.press("n");
+    await page.locator('[data-ses-edges="trim"][aria-pressed="true"]').waitFor({ timeout: 5000 });
+    assert.deepEqual(errors, []);
+  });
 });

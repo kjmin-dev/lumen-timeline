@@ -13,6 +13,7 @@ import type {
   PreviewResult,
   Tick,
   TickRange,
+  TrimCommand,
 } from "@lumen-timeline/core";
 import type { ResolvedChrome, ResolvedUiLabels } from "./config.ts";
 import { element, isTag, shortcutKey, tagName, windowOf } from "./dom.ts";
@@ -77,6 +78,11 @@ export interface MarqueeArea {
   readonly bottom: number;
 }
 
+/** The read handle member that finds the clip an edge meets. */
+export interface ClipRead {
+  clipsIn(range: TickRange, options?: ClipQueryOptions): readonly Clip[];
+}
+
 export interface EditingOptions {
   readonly root: HTMLElement;
   readonly surface: HTMLElement;
@@ -110,6 +116,8 @@ export interface EditingOptions {
   readonly events: () => TimelineEvents | undefined;
   /** What an edge drag does now. */
   readonly edgeMode: () => EdgeMode;
+  /** The lane of its track a clip is drawn in. */
+  readonly laneOf: (clip: Clip) => number | undefined;
 }
 
 export interface EditingBinding {
@@ -136,9 +144,12 @@ interface Drag {
   readonly edge: Edge;
   /** An edge drag that changes the clip's rate instead of trimming it. */
   readonly stretch: boolean;
+  /** The clip across the cut that an edge drag rolls: the second of `clips`. */
+  readonly across?: Clip | undefined;
   revision: number;
   readonly anchorTrack: string;
   readonly anchorId: string;
+  /** The clips it changes. The first one's edge is under the pointer of an edge drag. */
   readonly clips: readonly Clip[];
   moved: boolean;
   held?: SnapHold | null | undefined;
@@ -189,6 +200,11 @@ export function handleAt(
   return "move";
 }
 
+/**
+ * How far `clips` go when they are dragged by `delta`. A move snaps either end
+ * of any of them. An edge drag snaps that edge of the first; the others only
+ * give way, so none of them is a target.
+ */
 export function snapDelta(
   delta: number,
   clips: readonly DragClip[],
@@ -220,7 +236,7 @@ export function snapDelta(
       best = { correction, priority, target, origin };
     }
   }
-  for (const c of clips) {
+  for (const c of edge === "move" ? clips : clips.slice(0, 1)) {
     const edges =
       edge === "left"
         ? [c.start]
@@ -306,6 +322,59 @@ export function stretchLength(clip: Clip, edge: "left" | "right", delta: Tick): 
   return Math.max(shortest, Math.min(longest, length));
 }
 
+/**
+ * The clip that `edge` of `clip` meets: on its track, and ending or starting
+ * exactly there. Where several do, as clips mixed on one track can, it is the
+ * one in the same lane. An open clip's end follows its stream, so nothing
+ * meets it.
+ */
+export function clipAcross(
+  clip: Clip,
+  edge: "left" | "right",
+  read: ClipRead,
+  laneOf: (clip: Clip) => number | undefined,
+): Clip | undefined {
+  if (edge === "right" && clip.open === true) return undefined;
+  const cut = edge === "left" ? clip.start : clip.start + clip.duration;
+  const beside = edge === "left" ? { start: cut - 1, end: cut } : { start: cut, end: cut + 1 };
+  if (beside.start < 0) return undefined;
+  const met = read
+    .clipsIn(beside, { trackIds: [clip.trackId] })
+    .filter((c) =>
+      edge === "left" ? c.open !== true && c.start + c.duration === cut : c.start === cut,
+    );
+  const lane = laneOf(clip);
+  return met.find((c) => laneOf(c) === lane) ?? met[0];
+}
+
+/**
+ * How far a roll by `delta` can take the cut between `left` and `right`: until
+ * either is as short as a clip may be, or shows the last of its content.
+ */
+export function rollDelta(left: Clip, right: Clip, delta: Tick, minimum: Tick): Tick {
+  // The timeline ticks that `content` ticks play for, rounded down to fit.
+  const fits = (clip: Clip, content: Tick): Tick => Math.floor(content / (clip.rate ?? 1));
+  let least = minimum - left.duration;
+  let most = right.duration - minimum;
+  if (right.contentBounds)
+    least = Math.max(least, -fits(right, right.contentIn - right.contentBounds.start));
+  if (left.contentBounds)
+    most = Math.min(most, fits(left, left.contentBounds.end - left.contentIn) - left.duration);
+  // The cut can always stay, however the lengths it has now were rounded.
+  return Math.max(Math.min(0, least), Math.min(Math.max(0, most), delta));
+}
+
+/** Moves the cut at `edge` of `clip`, where it meets `across`. */
+const rollClips = (
+  clip: Clip,
+  edge: "left" | "right",
+  across: Clip,
+  delta: Tick,
+): readonly TrimCommand[] => [
+  commands.trimClip({ clipId: clip.id, edge, delta }),
+  commands.trimClip({ clipId: across.id, edge: edge === "left" ? "right" : "left", delta }),
+];
+
 export function snapConfig(snap?: SnapOptions): SnapConfig {
   const config: SnapConfig = { gridTicks: Math.round(hz / 30), tolerancePx: 5, ...snap };
   if (
@@ -343,12 +412,14 @@ export function bindEditing({
   uiLabels,
   events,
   edgeMode,
+  laneOf,
 }: EditingOptions): EditingBinding {
   const win = windowOf(root);
   const toolbar = root.ownerDocument.createElement("form");
   toolbar.className = "lt-edit";
   toolbar.innerHTML = `<label><span data-op-label>Operation</span> <select aria-label="Edit operation"><option value="move">Move</option>
-    <option value="left">Trim start</option><option value="right">Trim end</option><option value="rate">Speed</option></select></label>
+    <option value="left">Trim start</option><option value="right">Trim end</option>
+    <option value="roll-left">Roll start</option><option value="roll-right">Roll end</option><option value="rate">Speed</option></select></label>
     <label><span data-delta-label>Delta (s)</span> <input type="number" value="1" step="any" aria-label="Edit delta in seconds"></label>
     <button type="submit" data-apply>Apply</button><button type="button" data-split>Split at playhead</button>`;
   message.before(toolbar);
@@ -359,6 +430,8 @@ export function bindEditing({
   const moveOption = element(operation, 'option[value="move"]', "option");
   const leftOption = element(operation, 'option[value="left"]', "option");
   const rightOption = element(operation, 'option[value="right"]', "option");
+  const rollLeftOption = element(operation, 'option[value="roll-left"]', "option");
+  const rollRightOption = element(operation, 'option[value="roll-right"]', "option");
   const rateOption = element(operation, 'option[value="rate"]', "option");
   const deltaInput = element(toolbar, "input", "input");
   const applyButton = element(toolbar, "[data-apply]", "button");
@@ -412,6 +485,8 @@ export function bindEditing({
     moveOption.textContent = text.move;
     leftOption.textContent = text.trimStart;
     rightOption.textContent = text.trimEnd;
+    rollLeftOption.textContent = text.rollStart;
+    rollRightOption.textContent = text.rollEnd;
     rateOption.textContent = text.speed;
     valueLabels();
     applyButton.textContent = text.apply;
@@ -420,17 +495,20 @@ export function bindEditing({
     redoButton.textContent = redoButton.title = text.redo;
     buttons();
   }
-  // Speaks where an edited clip now lies.
-  function announceClip(clipId: string): void {
-    const clip = editor.getSnapshot().clips.find((c) => c.id === clipId);
-    if (!clip) return;
-    announce(
-      fillTemplate(uiLabels().clipEdited, {
+  const clipOf = (clipId: string): Clip | undefined =>
+    editor.getSnapshot().clips.find((c) => c.id === clipId);
+  // Speaks where edited clips now lie.
+  function announceClips(...clipIds: readonly string[]): void {
+    const lines = clipIds.flatMap((clipId) => {
+      const clip = clipOf(clipId);
+      if (!clip) return [];
+      return fillTemplate(uiLabels().clipEdited, {
         name: clip.name ?? clip.id,
         start: formatTick(clip.start),
         end: formatTick(clip.start + clip.duration),
-      }),
-    );
+      });
+    });
+    if (lines.length) announce(lines.join("; "));
   }
   function announceHistory(result: EditResult, mode: "undo" | "redo"): void {
     if (result.ok && !result.unchanged)
@@ -447,8 +525,22 @@ export function bindEditing({
         : commands.trimClip({ clipId: first, edge, delta });
     const result = report(editor.dispatch(cmd));
     if (!result.ok || result.unchanged) return;
-    if (ids.length === 1) announceClip(first);
+    if (ids.length === 1) announceClips(first);
     else announce(fillTemplate(uiLabels().clipsMoved, { count: ids.length }));
+  }
+  /** Moves the cut at an edge of the single selected clip. */
+  function roll(edge: "left" | "right", delta: Tick): void {
+    if (readOnly()) return;
+    const ids = editor.session.getSelection();
+    const clip = ids.length === 1 && ids[0] !== undefined ? clipOf(ids[0]) : undefined;
+    if (!clip) return;
+    const across = clipAcross(clip, edge, editor.read(), laneOf);
+    if (!across) {
+      message.textContent = "No clip meets this one there.";
+      return;
+    }
+    const result = report(editor.dispatch(rollClips(clip, edge, across, delta)));
+    if (result.ok && !result.unchanged) announceClips(clip.id, across.id);
   }
   /** Sets the single selected clip's speed, in percent of normal. */
   function retime(percent: number): void {
@@ -459,7 +551,7 @@ export function bindEditing({
     const result = report(
       editor.dispatch(commands.retimeClip({ clipId: only, rate: percent / 100 })),
     );
-    if (result.ok && !result.unchanged) announceClip(only);
+    if (result.ok && !result.unchanged) announceClips(only);
   }
   function split(): void {
     if (readOnly()) return;
@@ -473,8 +565,14 @@ export function bindEditing({
     editor.session.select(result.createdIds);
     announce(fillTemplate(uiLabels().clipSplit, { name, time: formatTick(at) }));
   }
-  // Stretching shows a column cursor, trimming the plain resize arrows.
-  const edgeCursor = (): string => (edgeMode() === "stretch" ? "col-resize" : "ew-resize");
+  /** The clip an edge drag rolls against, in roll mode and where one meets the edge. */
+  const acrossFrom = (clip: Clip, edge: Edge): Clip | undefined =>
+    edge !== "move" && edgeMode() === "roll"
+      ? clipAcross(clip, edge, editor.read(), laneOf)
+      : undefined;
+  // Stretching and rolling show a column cursor, trimming the plain resize arrows.
+  const edgeCursor = (rolls: boolean): string =>
+    rolls || edgeMode() === "stretch" ? "col-resize" : "ew-resize";
   function tell(key: string | null, preview: TimelineEditPreview | null): void {
     if (key === told) return;
     told = key;
@@ -621,22 +719,22 @@ export function bindEditing({
     drag.held = snapped.held;
     const anchor = drag.clips[0];
     if (anchor === undefined) return;
+    const { edge, across } = drag;
     // How far the drag goes: all that tells its previews at one revision apart, with the track.
-    const amount =
-      drag.stretch && drag.edge !== "move"
-        ? stretchLength(anchor, drag.edge, snapped.delta)
-        : snapped.delta;
-    const edit = [
-      drag.edge === "move"
-        ? commands.moveClips({ clipIds: drag.clips.map((c) => c.id), delta: amount, trackId: dest })
-        : drag.stretch
-          ? commands.retimeClip({
-              clipId: anchor.id,
-              duration: amount,
-              anchor: drag.edge === "left" ? "end" : "start",
-            })
-          : commands.trimClip({ clipId: anchor.id, edge: drag.edge, delta: amount }),
-    ];
+    let amount = snapped.delta;
+    let edit: readonly PreviewCommand[];
+    if (edge === "move") {
+      const clipIds = drag.clips.map((c) => c.id);
+      edit = [commands.moveClips({ clipIds, delta: amount, trackId: dest })];
+    } else if (across) {
+      const [left, right] = edge === "left" ? [across, anchor] : [anchor, across];
+      amount = rollDelta(left, right, amount, current.minClipDuration ?? 1);
+      edit = rollClips(anchor, edge, across, amount);
+    } else if (drag.stretch) {
+      amount = stretchLength(anchor, edge, amount);
+      const fixed = edge === "left" ? "end" : "start";
+      edit = [commands.retimeClip({ clipId: anchor.id, duration: amount, anchor: fixed })];
+    } else edit = [commands.trimClip({ clipId: anchor.id, edge, delta: amount })];
     const result = report(editor.preview(edit, { expectedRevision: current.revision }));
     if (result.ok) drag.commands = edit;
     // Before the ghosts are painted, so an overlay the host draws from the preview is in step.
@@ -778,6 +876,8 @@ export function bindEditing({
     if (!selected.includes(b.clip.id) || edge !== "move") editor.session.select([b.clip.id]);
     const ids = new Set(editor.session.getSelection());
     const doc = editor.getSnapshot();
+    const across = acrossFrom(b.clip, edge);
+    const clips = doc.clips.filter((c) => ids.has(c.id));
     drag = {
       down: e,
       pointer: e.pointerId,
@@ -786,14 +886,15 @@ export function bindEditing({
       tick: p.tick,
       edge,
       stretch,
+      across,
       revision: doc.revision,
       anchorTrack: b.clip.trackId,
       anchorId: b.clip.id,
-      clips: doc.clips.filter((c) => ids.has(c.id)),
+      clips: across ? [...clips, across] : clips,
       moved: false,
     };
     surface.setPointerCapture(e.pointerId);
-    surface.style.cursor = edge === "move" ? "grabbing" : edgeCursor();
+    surface.style.cursor = edge === "move" ? "grabbing" : edgeCursor(across !== undefined);
   });
   listen(surface, "pointermove", (e) => {
     if (drag || marquee) {
@@ -806,11 +907,12 @@ export function bindEditing({
       surface.style.cursor = "";
       return;
     }
+    const edge = handleAt(p.box, p.x, p.width);
     surface.style.cursor = readOnly()
       ? "pointer"
-      : handleAt(p.box, p.x, p.width) === "move"
+      : edge === "move"
         ? "grab"
-        : edgeCursor();
+        : edgeCursor(acrossFrom(p.box.clip, edge) !== undefined);
   });
   listen(surface, "pointerup", release);
   // The browser may scroll vertically with a finger, but not with one that drags a clip.
@@ -931,10 +1033,12 @@ export function bindEditing({
       message.textContent = "Enter a time delta in seconds.";
       return;
     }
-    const edge = operation.value;
-    if (edge === "rate") retime(seconds);
-    else if (edge === "move" || edge === "left" || edge === "right")
-      apply(edge, Math.round(seconds * hz));
+    const does = operation.value;
+    const delta = Math.round(seconds * hz);
+    if (does === "rate") retime(seconds);
+    else if (does === "roll-left") roll("left", delta);
+    else if (does === "roll-right") roll("right", delta);
+    else if (does === "move" || does === "left" || does === "right") apply(does, delta);
   });
   listen(splitButton, "click", split);
   listen(undoButton, "click", () => {

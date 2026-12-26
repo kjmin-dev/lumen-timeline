@@ -153,6 +153,12 @@ export interface TimelineLabels {
     readonly audition?: string | undefined;
     /** The toolbar switch that makes edge drags stretch clips. Defaults to "Stretch". */
     readonly stretch?: string | undefined;
+    /** The toolbar switch that makes edge drags roll cuts. Defaults to "Roll". */
+    readonly roll?: string | undefined;
+    /** The edit form's operation that moves the cut at a clip's start. Defaults to "Roll start". */
+    readonly rollStart?: string | undefined;
+    /** The edit form's operation that moves the cut at a clip's end. Defaults to "Roll end". */
+    readonly rollEnd?: string | undefined;
     /** The edit form's operation that sets a clip's speed. Defaults to "Speed". */
     readonly speed?: string | undefined;
     /** The edit form's value label for a speed. Defaults to "Speed (%)". */
@@ -194,6 +200,11 @@ export interface TimelineChrome {
      * flipped with R on the focused clip surface. Off in the `"minimal"` preset.
      */
     readonly stretchToggle?: boolean | undefined;
+    /**
+     * The toolbar switch between trimming and rolling with edge drags, also
+     * flipped with N on the focused clip surface. Off in the `"minimal"` preset.
+     */
+    readonly rollToggle?: boolean | undefined;
     /**
      * The floating toolbar above a single selected clip: split at the playhead,
      * and the take lanes switch for a clip with several candidates. Off in the
@@ -353,9 +364,12 @@ export interface TimelineClipEvent extends TimelinePointerEvent {
 /**
  * What dragging a clip's edge does. `"trim"` reveals or hides content and keeps
  * the clip's speed. `"stretch"` keeps the content and changes the clip's rate,
- * as a `retime` command anchored at the other edge.
+ * as a `retime` command anchored at the other edge. `"roll"` moves the cut
+ * where two clips of a track meet: one gives up what the other takes, as two
+ * `trim` commands in one transaction, and nothing else moves. An edge that
+ * meets no clip is trimmed.
  */
-export type EdgeMode = "trim" | "stretch";
+export type EdgeMode = "trim" | "stretch" | "roll";
 export interface TimelineEvents {
     readonly onClipClick?: ((event: TimelineClipEvent) => void) | undefined;
     readonly onClipDoubleClick?: ((event: TimelineClipEvent) => void) | undefined;
@@ -376,7 +390,7 @@ export interface TimelineEvents {
      * snapshot stays as it was until the release.
      */
     readonly onEditPreview?: ((preview: TimelineEditPreview | null) => void) | undefined;
-    /** The user switched edge drags between trimming and stretching. */
+    /** The user switched what edge drags do. */
     readonly onEdgeModeChange?: ((mode: EdgeMode) => void) | undefined;
     /**
      * The view started or stopped keeping a live transport's edge, or with
@@ -477,9 +491,9 @@ export interface TimelineOptions {
     readonly events?: TimelineEvents | undefined;
     /**
      * What dragging a clip's edge does. Defaults to `"trim"`. The user can flip
-     * it with the toolbar's stretch switch or R; `update` changes it only to a
-     * value other than the one last given, so a host that passes the same value
-     * on every render keeps the user's choice.
+     * it with the toolbar's stretch and roll switches, or R and N; `update`
+     * changes it only to a value other than the one last given, so a host that
+     * passes the same value on every render keeps the user's choice.
      */
     readonly edgeMode?: EdgeMode | undefined;
     /**

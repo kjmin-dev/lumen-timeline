@@ -247,6 +247,7 @@ const SYNC_CHROME = {
   editToolbar: false,
   snapToggle: false,
   stretchToggle: false,
+  rollToggle: false,
   trackControls: false,
 } as const;
 

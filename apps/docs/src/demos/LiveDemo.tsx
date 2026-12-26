@@ -26,6 +26,7 @@ const LIVE_CHROME = {
   editToolbar: false,
   trackControls: false,
   stretchToggle: false,
+  rollToggle: false,
   markerEditor: false,
 } as const;
 

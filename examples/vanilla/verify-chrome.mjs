@@ -3,8 +3,8 @@
 // toolbar, take lanes with their list and audition buttons, the track headers'
 // mute and solo switches, marker flags in the ruler, and the forms that show
 // only while they have something to edit. Then the ways a pointer moves the
-// view and its clips: wheels, pinches, fingers, and drags whose preview is
-// what they commit.
+// view and its clips: wheels, pinches, fingers, which roll cuts too, and drags
+// whose preview is what they commit.
 // Usage: node examples/vanilla/verify-chrome.mjs [chromium|firefox|webkit]   (build first)
 import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright";
@@ -640,6 +640,27 @@ try {
   await swipe(await at(3, 30), await at(5, 97));
   assert.equal((await clip("line")).track, "t2");
   near((await clip("line")).start, 4, "a finger drags a clip");
+  // And in roll mode the cut between two clips.
+  const ends = () =>
+    run(() => {
+      const { editor, hz } = window.lab;
+      return ["line", "cut"].map((id) => {
+        const { start, duration } = editor.getSnapshot().clips.find((c) => c.id === id);
+        return [start / hz, (start + duration) / hz];
+      });
+    });
+  await run(async () => {
+    const { commands } = await import("@lumen-timeline/core");
+    const { editor, view, hz } = window.lab;
+    editor.dispatch(commands.splitClip({ clipId: "line", at: 6 * hz, rightId: "cut" }));
+    view.update({ edgeMode: "roll" });
+  });
+  const [[lineStart], [, cutEnd]] = await ends();
+  await swipe(await at(6 + 2 / 40, 97), await at(7 + 2 / 40, 97));
+  const [rolledLine, rolledCut] = await ends();
+  near(rolledLine[1], 7, "a finger rolls a cut");
+  assert.deepEqual([rolledLine[0], rolledCut], [lineStart, [rolledLine[1], cutEnd]]);
+  await run(() => window.lab.view.update({ edgeMode: "trim" }));
   if (cdp) {
     // At the end of the track list, a swipe further on scrolls the page.
     await run(() => {
