@@ -1,6 +1,7 @@
 // The project behind the dubbing studio example: nine lines of an original scene, each with a
 // source recording, a translation per target language and three voice takes. The recordings
-// named in `voices.ts` are loaded; a line without one is synthesized as a stand-in.
+// named in `voices.ts` are loaded; a line without one is synthesized as a stand-in. Music and
+// effects are one recording, cut to the picture.
 //
 // The picture is cut to the original, so each line has a slot: the time until the next line
 // begins. Whether a dub fits its slot is measured from the timeline, never stored.
@@ -8,7 +9,7 @@ import type { JsonValue, Project } from "@lumen-timeline/core";
 import { DEMO_SAMPLE_RATE } from "../fixtures.ts";
 import { DUB_SCRIPT, type Lang, originalId, ROLES, type ScriptLine, takeId } from "./script.ts";
 import { loadRecordings, sec, VOICE_SAMPLE_RATE } from "./shared.tsx";
-import { ambience, babble, type Note, midi, mixInto, pad, speak } from "./synth.ts";
+import { babble, speak } from "./synth.ts";
 import { VOICES } from "./voices.ts";
 
 export type { Lang } from "./script.ts";
@@ -110,12 +111,15 @@ export const lineAfter = (key: string): Line | undefined =>
 /** A dub this far past its slot is still taken to fit, in seconds. */
 export const SLOT_TOLERANCE = 0.1;
 
-/** When the scene on the monitor reaches each beat of the script, in seconds. */
+/**
+ * When the scene on the monitor reaches each beat of the script, in seconds. The M&E recording is
+ * cut to these: the foghorn, the lamp, the gears that jam and the crank that frees them.
+ */
 export const CUES = {
-  boat: (LINE_BY_KEY.get("05")?.start ?? 10.9) - 1.4,
-  lit: (LINE_BY_KEY.get("06")?.start ?? 14.9) + 1.3,
-  stuck: LINE_BY_KEY.get("07")?.start ?? 18.3,
-  turning: (LINE_BY_KEY.get("08")?.start ?? 21) + 1.6,
+  boat: (LINE_BY_KEY.get("05")?.start ?? 13) - 1.4,
+  lit: (LINE_BY_KEY.get("06")?.start ?? 17.4) + 2.1,
+  stuck: LINE_BY_KEY.get("07")?.start ?? 20.6,
+  turning: (LINE_BY_KEY.get("08")?.start ?? 23.9) + 1.6,
 } as const;
 
 /** How long a dubbed take of a line runs, in seconds. */
@@ -128,6 +132,8 @@ export interface DubAssets {
   readonly assets: Map<string, Float32Array>;
   /** The assets that are recordings, at the recordings' sample rate. */
   readonly recorded: Set<string>;
+  /** The right channel of the stereo assets. */
+  readonly right: Map<string, Float32Array>;
 }
 
 function resample(pcm: Float32Array, from: number, to: number): Float32Array {
@@ -151,9 +157,15 @@ export async function loadDubAssets(): Promise<DubAssets> {
     for (const { id: lang } of LANGS)
       for (const take of [0, 1, 2]) wanted.push(takeId(lang, line.key, take));
   }
-  const loaded = await loadRecordings(wanted.filter((id) => VOICES[id]));
+  const [{ left: loaded }, scene] = await Promise.all([
+    loadRecordings(
+      "voices",
+      wanted.filter((id) => VOICES[id]),
+    ),
+    loadRecordings("scene", ["me"]),
+  ]);
   const assets = new Map<string, Float32Array>();
-  const recorded = new Set<string>(["dx"]);
+  const recorded = new Set<string>(["dx", "me"]);
 
   // DX: every source line where it falls in the scene, as one stem.
   const dx = new Float32Array(SCENE_SECONDS * VOICE_SAMPLE_RATE);
@@ -178,21 +190,8 @@ export async function loadDubAssets(): Promise<DubAssets> {
   });
   assets.set("dx", dx);
 
-  // M&E: surf, a low drone and one foghorn as the radio call begins.
-  const me = ambience(SCENE_SECONDS, 9, 6.2);
-  const third = SCENE_SECONDS / 3;
-  const drone: Note[] = [
-    { beat: 0, beats: third, hz: midi(38) },
-    { beat: 0, beats: third, hz: midi(45) },
-    { beat: third, beats: third, hz: midi(36) },
-    { beat: third, beats: third, hz: midi(43) },
-    { beat: third * 2, beats: third, hz: midi(41) },
-    { beat: third * 2, beats: third, hz: midi(48) },
-    { beat: third * 2, beats: third, hz: midi(57) },
-  ];
-  mixInto(me, pad(drone, 1, SCENE_SECONDS), 0, 1.5);
-  mixInto(me, pad([{ beat: 0, beats: 1.8, hz: 87 }], 1, 2), CUES.boat + 2.9, 3.2);
-  assets.set("me", me);
+  // M&E: the sea, the lighthouse and the score as one stereo stem, or silence without it.
+  assets.set("me", scene.left.get("me") ?? new Float32Array(SCENE_SECONDS * VOICE_SAMPLE_RATE));
 
   LINES.forEach((line, index) => {
     const role = ROLES[line.speaker];
@@ -216,7 +215,7 @@ export async function loadDubAssets(): Promise<DubAssets> {
       }
     }
   });
-  return { assets, recorded };
+  return { assets, recorded, right: scene.right };
 }
 
 /**
@@ -297,7 +296,7 @@ export function createDubProject(view: View): Project {
   });
   clips.push({
     id: "me-bed",
-    name: "Sea · foghorn · score",
+    name: "Sea · lighthouse · score",
     trackId: "me",
     kind: "audio",
     start: 0,
@@ -329,8 +328,8 @@ export function createDubProject(view: View): Project {
     takes,
     markers: [
       { id: "shot-11", start: 0, label: "Shot 11" },
-      { id: "shot-12", start: sec(LINE_BY_KEY.get("05")?.start ?? 10.9), label: "Shot 12 · radio" },
-      { id: "shot-13", start: sec(LINE_BY_KEY.get("07")?.start ?? 18.3), label: "Shot 13" },
+      { id: "shot-12", start: sec(LINE_BY_KEY.get("05")?.start ?? 13), label: "Shot 12 · radio" },
+      { id: "shot-13", start: sec(LINE_BY_KEY.get("07")?.start ?? 20.6), label: "Shot 13" },
     ],
     entityData: { line: data },
   };

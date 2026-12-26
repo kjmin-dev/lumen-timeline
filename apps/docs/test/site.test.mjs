@@ -332,7 +332,7 @@ describe("built documentation site", () => {
       await session.locator('[data-demo-ready="session"]').waitFor({ timeout: 20000 });
       assert.equal(await session.locator(".lt-take").count(), 3);
       await session.locator('[data-ses-cycle="chorus"]').click();
-      await session.locator("[data-example-time]", { hasText: "9.1.1" }).first().waitFor();
+      await session.locator("[data-example-time]", { hasText: "13.1.1" }).first().waitFor();
 
       // 5. Interactive PackageMatrix filter on /packages/
       await page.goto(`${server.url}/packages/`, { waitUntil: "domcontentloaded" });

@@ -20,8 +20,8 @@ import {
   barTick,
   BEAT,
   BPM,
-  createSessionAssets,
   createSessionProject,
+  loadSessionAssets,
 } from "./session-data.ts";
 import {
   clock,
@@ -41,7 +41,7 @@ import {
   ZoomButtons,
 } from "./shared.tsx";
 
-const BASE_ZOOM = 36;
+const BASE_ZOOM = 20;
 const BEAT_TICKS = sec(BEAT);
 const BAR_TICKS = sec(BAR);
 const CHROME: TimelineChrome = {
@@ -180,10 +180,11 @@ function useMeters(host: ExampleHost, session: ExampleSession) {
         if (state.playing && heard) {
           for (const clip of snapshot.clips) {
             if (clip.trackId !== track.id) continue;
-            const source = sourceAt(snapshot, clip, state.presentedTick);
+            const source = sourceAt(snapshot, clip, state.presentedTick, host.rateOf);
             const pcm = source && host.assets.get(source.assetId);
             if (!source || !pcm) continue;
-            const end = Math.min(pcm.length, source.sample + 720);
+            const span = Math.round(host.rateOf(source.assetId) * 0.03);
+            const end = Math.min(pcm.length, source.sample + span);
             for (let i = Math.max(0, source.sample); i < end; i++) {
               peak = Math.max(peak, Math.abs(pcm[i] ?? 0));
             }
@@ -235,7 +236,7 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
   const meter = useMeters(host, session);
   const palette = PALETTES[scheme];
   // Quiet parts keep their shape on a decibel scale.
-  const waveforms = useMemo(() => decibelWaveforms(host.waveforms, -26), [host]);
+  const waveforms = useMemo(() => decibelWaveforms(host.waveforms, -38), [host]);
 
   const selected = snapshot.clips.find((clip) => clip.id === selectedId) ?? null;
   const takes = useMemo(
@@ -341,7 +342,7 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
             <i>Time</i>
           </span>
           <span className="ses-readout">
-            <b>A min</b>
+            <b>C min</b>
             <i>Key</i>
           </span>
         </div>
@@ -496,19 +497,31 @@ function Session({ host, session }: { host: ExampleHost; session: ExampleSession
 
 export default function MusicSession(): ReactElement {
   const [state, setState] = useState<{ host: ExampleHost; session: ExampleSession } | null>(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    const host = createExampleHost(createSessionAssets());
-    const session = createExampleSession(host, createSessionProject(), "session.demo");
-    session.editor.session.select(["vox-verse"]);
-    void session.transport.seek(barTick(5));
-    setState({ host, session });
+    let host: ExampleHost | null = null;
+    let session: ExampleSession | null = null;
+    let gone = false;
+    loadSessionAssets().then(
+      ({ left, right }) => {
+        if (gone) return;
+        host = createExampleHost(left, new Set(left.keys()), right);
+        session = createExampleSession(host, createSessionProject(), "session.demo");
+        session.editor.session.select(["vox-verse"]);
+        void session.transport.seek(barTick(5));
+        setState({ host, session });
+      },
+      () => setFailed(!gone),
+    );
     return () => {
-      session.dispose();
-      host.close();
+      gone = true;
+      session?.dispose();
+      host?.close();
     };
   }, []);
 
-  if (!state) return <Loading label="Synthesizing audio…" />;
+  if (failed) return <Loading label="The recordings did not load. Reload the page to try again." />;
+  if (!state) return <Loading label="Loading audio…" />;
   return <Session host={state.host} session={state.session} />;
 }
