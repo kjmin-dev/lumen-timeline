@@ -1150,9 +1150,9 @@ export default function DubbingStudio(): ReactElement {
     const open = sessions.current;
     let created: ExampleHost | null = null;
     let gone = false;
-    void loadDubAssets().then(({ assets, recorded }) => {
+    void loadDubAssets().then(({ assets, recorded, right }) => {
       if (gone) return;
-      created = createExampleHost(assets, recorded);
+      created = createExampleHost(assets, recorded, right);
       setHost(created);
     });
     return () => {

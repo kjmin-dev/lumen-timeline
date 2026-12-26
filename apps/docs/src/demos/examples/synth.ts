@@ -1,6 +1,6 @@
-// Deterministic mono synthesis for the example screens: speech-like voices, a small band and
-// ambience, all at DEMO_SAMPLE_RATE. Nothing is fetched, and the waveforms the timeline draws
-// are computed from these same samples.
+// Deterministic mono synthesis for the example screens: speech-like voices and the podcast's
+// theme, all at DEMO_SAMPLE_RATE. Nothing is fetched, and the waveforms the timeline draws are
+// computed from these same samples.
 import { DEMO_SAMPLE_RATE as RATE } from "../fixtures.ts";
 
 const TAU = Math.PI * 2;
@@ -170,22 +170,6 @@ export interface Note {
 /** Equal-tempered pitch: `midi(69)` is 440 Hz. */
 export const midi = (note: number): number => 440 * 2 ** ((note - 69) / 12);
 
-/** A round bass: a sine and its octave, plucked. */
-export function bass(notes: readonly Note[], beat: number, seconds: number): Float32Array {
-  const out = new Float32Array(samples(seconds));
-  for (const note of notes) {
-    const start = samples(note.beat * beat);
-    const count = samples(note.beats * beat);
-    for (let i = 0; i < count && start + i < out.length; i++) {
-      const t = i / RATE;
-      const envelope = Math.min(1, i / 60) * Math.exp(-t * 2.4) * Math.min(1, (count - i) / 300);
-      const value = Math.sin(TAU * note.hz * t) + 0.35 * Math.sin(TAU * note.hz * 2 * t);
-      out[start + i] = (out[start + i] ?? 0) + Math.tanh(value * 1.4) * envelope * 0.42;
-    }
-  }
-  return out;
-}
-
 /** An electric piano: struck partials that ring out. */
 export function keys(notes: readonly Note[], beat: number, seconds: number): Float32Array {
   const out = new Float32Array(samples(seconds));
@@ -219,106 +203,6 @@ export function pad(notes: readonly Note[], beat: number, seconds: number): Floa
         0.18 * Math.sin(TAU * note.hz * 2 * t);
       out[start + i] = (out[start + i] ?? 0) + value * envelope * 0.055;
     }
-  }
-  return out;
-}
-
-export interface Singer {
-  readonly seed: number;
-  /** Vibrato depth as a fraction of pitch. */
-  readonly vibrato: number;
-  /** How far, in seconds, the singer lands off the beat. */
-  readonly looseness: number;
-  readonly level: number;
-}
-
-/** A sung line: a voiced tone on an open vowel, with vibrato and a scoop into each note. */
-export function sing(
-  notes: readonly Note[],
-  beat: number,
-  seconds: number,
-  singer: Singer,
-): Float32Array {
-  const next = random(singer.seed);
-  const out = new Float32Array(samples(seconds));
-  for (const note of notes) {
-    const late = (next() - 0.35) * singer.looseness;
-    const start = samples(Math.max(0, note.beat * beat + late));
-    const count = samples(note.beats * beat * (0.86 + next() * 0.1));
-    const dynamics = singer.level * (0.8 + next() * 0.35);
-    const weights: number[] = [];
-    for (let h = 1; h <= 8; h++) {
-      const f = h * note.hz;
-      const a = Math.exp(-(((f - 700) / 300) ** 2)) + 0.5 * Math.exp(-(((f - 1150) / 420) ** 2));
-      weights.push((a + 0.08) / h ** 0.4);
-    }
-    let phase = 0;
-    for (let i = 0; i < count && start + i < out.length; i++) {
-      const t = i / RATE;
-      const scoop = 1 - 0.035 * Math.exp(-t * 28);
-      const wobble = 1 + singer.vibrato * Math.min(1, t * 3) * Math.sin(TAU * 5.4 * t);
-      phase += (TAU * note.hz * scoop * wobble) / RATE;
-      let value = 0;
-      for (let h = 0; h < weights.length; h++) {
-        value += (weights[h] ?? 0) * Math.sin((h + 1) * phase);
-      }
-      const envelope = Math.min(1, i / 700, (count - i) / 1500);
-      out[start + i] = (out[start + i] ?? 0) + value * envelope * dynamics * 0.17;
-    }
-  }
-  return out;
-}
-
-/** One drum hit per step of a pattern string: `k` kick, `s` snare, `h` hat, `.` rest. */
-export function drums(pattern: readonly string[], step: number, seed: number): Float32Array {
-  const next = random(seed);
-  const steps = Math.max(...pattern.map((line) => line.length));
-  const out = new Float32Array(samples(steps * step));
-  for (const line of pattern) {
-    for (let index = 0; index < line.length; index++) {
-      const hit = line[index];
-      const start = samples(index * step);
-      if (hit === "k") {
-        const count = samples(0.22);
-        let phase = 0;
-        for (let i = 0; i < count && start + i < out.length; i++) {
-          const t = i / RATE;
-          phase += (TAU * (46 + 95 * Math.exp(-t * 34))) / RATE;
-          out[start + i] = (out[start + i] ?? 0) + Math.sin(phase) * Math.exp(-t * 15) * 0.62;
-        }
-      } else if (hit === "s") {
-        const count = samples(0.17);
-        for (let i = 0; i < count && start + i < out.length; i++) {
-          const t = i / RATE;
-          const body = Math.sin(TAU * 196 * t) * Math.exp(-t * 30) * 0.3;
-          const snap = (next() * 2 - 1) * Math.exp(-t * 24) * 0.34;
-          out[start + i] = (out[start + i] ?? 0) + body + snap;
-        }
-      } else if (hit === "h" || hit === "H") {
-        const count = samples(hit === "H" ? 0.11 : 0.035);
-        let last = 0;
-        for (let i = 0; i < count && start + i < out.length; i++) {
-          const noise = next() * 2 - 1;
-          const decay = Math.exp((-i / count) * 5);
-          out[start + i] = (out[start + i] ?? 0) + (noise - last) * decay * 0.11;
-          last = noise;
-        }
-      }
-    }
-  }
-  return out;
-}
-
-/** Slow filtered noise, like surf or room tone. */
-export function ambience(seconds: number, seed: number, period = 5.5): Float32Array {
-  const next = random(seed);
-  const out = new Float32Array(samples(seconds));
-  let low = 0;
-  for (let i = 0; i < out.length; i++) {
-    const t = i / RATE;
-    low += (next() * 2 - 1 - low) * 0.06;
-    const swell = 0.35 + 0.65 * Math.sin((Math.PI * (t % period)) / period) ** 2;
-    out[i] = low * swell * 0.5;
   }
   return out;
 }

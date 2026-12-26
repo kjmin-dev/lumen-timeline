@@ -406,19 +406,22 @@ export interface AudioHost {
 
 /**
  * Wraps a browser AudioContext in the structural `AudioContextLike` interface without type
- * assertions, mapping `AudioBufferLike` references back to real `AudioBuffer` instances. The
- * assets are mono, each sampled at `rateOf` its ID.
+ * assertions, mapping `AudioBufferLike` references back to real `AudioBuffer` instances. Each
+ * asset is sampled at `rateOf` its ID, and is mono unless `right` holds a second channel for it.
  */
 export function createAudioHost(
   assets: ReadonlyMap<string, Float32Array>,
   rateOf: RateOf = demoRate,
+  right: ReadonlyMap<string, Float32Array> = new Map(),
 ): AudioHost {
   const native = new AudioContext({ sampleRate: 48000, latencyHint: "playback" });
   const nativeBuffers = new WeakMap<AudioBufferLike, AudioBuffer>();
   const buffers = new Map<string, AudioBufferLike>();
   for (const [id, pcm] of assets) {
-    const audioBuffer = native.createBuffer(1, pcm.length, rateOf(id));
+    const second = right.get(id);
+    const audioBuffer = native.createBuffer(second ? 2 : 1, pcm.length, rateOf(id));
     audioBuffer.getChannelData(0).set(pcm);
+    if (second) audioBuffer.getChannelData(1).set(second);
     const handle: AudioBufferLike = {
       sampleRate: audioBuffer.sampleRate,
       length: audioBuffer.length,

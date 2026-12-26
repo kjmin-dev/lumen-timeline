@@ -47,23 +47,35 @@ export function clock(tick: Tick, digits = 1): string {
 /** Recordings are decoded at this rate, the audio context's own, so playback resamples nothing. */
 export const VOICE_SAMPLE_RATE = 48000;
 
+/** Decoded recordings, by ID, sampled at `VOICE_SAMPLE_RATE`. */
+export interface Recordings {
+  /** The only channel of a mono recording, or the left one of a stereo recording. */
+  readonly left: Map<string, Float32Array>;
+  /** The right channel, for the stereo recordings alone. */
+  readonly right: Map<string, Float32Array>;
+}
+
 /**
- * Fetches and decodes the recordings named, as mono samples at `VOICE_SAMPLE_RATE`. A
- * recording that is missing or does not decode is left out, for the caller to synthesize.
+ * Fetches and decodes the recordings named, from a folder of `public/examples`. A recording that
+ * is missing or does not decode is left out, for the caller to replace.
  */
-export async function loadRecordings(ids: readonly string[]): Promise<Map<string, Float32Array>> {
-  const loaded = new Map<string, Float32Array>();
+export async function loadRecordings(
+  folder: "voices" | "scene" | "session",
+  ids: readonly string[],
+): Promise<Recordings> {
+  const loaded: Recordings = { left: new Map(), right: new Map() };
   if (ids.length === 0) return loaded;
   const decoder = new OfflineAudioContext(1, 1, VOICE_SAMPLE_RATE);
   await Promise.all(
     ids.map(async (id) => {
       try {
-        const response = await fetch(`/examples/voices/${id}.mp3`);
+        const response = await fetch(`/examples/${folder}/${id}.mp3`);
         if (!response.ok) return;
         const buffer = await decoder.decodeAudioData(await response.arrayBuffer());
-        loaded.set(id, buffer.getChannelData(0));
+        loaded.left.set(id, buffer.getChannelData(0));
+        if (buffer.numberOfChannels > 1) loaded.right.set(id, buffer.getChannelData(1));
       } catch {
-        // Synthesized instead.
+        // Left out.
       }
     }),
   );
@@ -80,13 +92,17 @@ export interface ExampleHost {
   readonly close: () => void;
 }
 
-/** `recorded` names the assets sampled at `VOICE_SAMPLE_RATE`; the rest are synthesized. */
+/**
+ * `recorded` names the assets sampled at `VOICE_SAMPLE_RATE`; the rest are synthesized. `right`
+ * holds the second channel of the stereo ones; waveforms and meters read the first.
+ */
 export function createExampleHost(
   assets: ReadonlyMap<string, Float32Array>,
   recorded: ReadonlySet<string> = new Set(),
+  right?: ReadonlyMap<string, Float32Array>,
 ): ExampleHost {
   const rateOf: RateOf = (id) => (recorded.has(id) ? VOICE_SAMPLE_RATE : DEMO_SAMPLE_RATE);
-  const audio = createAudioHost(assets, rateOf);
+  const audio = createAudioHost(assets, rateOf, right);
   const sources = peakSourcesFor(assets, rateOf);
   const waveforms = createWaveformTiles({
     source: (assetId) => sources.get(assetId) ?? null,
@@ -408,7 +424,7 @@ export function ZoomButtons({
   );
 }
 
-/** The frame every example opens in while its audio is synthesized. */
+/** The frame every example opens in while its audio is prepared. */
 export function Loading({ label }: { label: string }): ReactElement {
   return (
     <div className="ex-app ex-loading">

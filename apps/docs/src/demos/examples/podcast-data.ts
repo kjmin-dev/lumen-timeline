@@ -52,7 +52,8 @@ export interface Episode {
 }
 
 export async function loadEpisode(): Promise<Episode> {
-  const loaded = await loadRecordings(
+  const { left: loaded } = await loadRecordings(
+    "voices",
     POD_SCRIPT.map((item) => paragraphId(item.id)).filter((id) => VOICES[id]?.words),
   );
   const recorded = new Set<string>();
