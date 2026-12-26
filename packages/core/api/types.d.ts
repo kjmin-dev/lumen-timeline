@@ -924,6 +924,15 @@ export interface EditorHistory {
     subscribe(listen: (state: HistoryState) => void): Unsubscribe;
     /** Drops the newest entry in one direction. Returns whether one existed. */
     discard(direction: "undo" | "redo"): boolean;
+    /**
+     * Makes history as if `commit` had not happened, for a host that takes it back by other means,
+     * such as `replace`. A recorded transaction's entry goes, unless a redo has since done it again.
+     * The entry an undo or a redo moved goes back to its place among the others, and one undone does
+     * so even after a later transaction cleared redo. Entries that `commit` itself cleared from redo
+     * do not return. The document stays. Returns whether either stack changed: not for a commit that
+     * history does not know or no longer holds.
+     */
+    forget(commit: EditCommit): boolean;
     clear(): void;
 }
 export interface Editor {
